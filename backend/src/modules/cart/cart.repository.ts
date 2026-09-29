@@ -1,0 +1,156 @@
+import type { Cart, CartItem, Prisma } from '../../generated/prisma/client.js';
+import type { PrismaClient } from '../../database/prisma.js';
+
+export type CartRecord = Pick<Cart, 'id' | 'userId'>;
+
+export type CartItemOwnership = Pick<CartItem, 'id' | 'cartId' | 'variantId' | 'quantity'> & {
+  cart: Pick<Cart, 'userId'>;
+};
+
+const cartSelect = {
+  id: true,
+  userId: true,
+} satisfies Prisma.CartSelect;
+
+const cartItemDetailSelect = {
+  id: true,
+  variantId: true,
+  quantity: true,
+  variant: {
+    select: {
+      id: true,
+      sku: true,
+      sizeValue: true,
+      sizeUnit: true,
+      price: true,
+      compareAtPrice: true,
+      isActive: true,
+      inventory: {
+        select: { quantityOnHand: true },
+      },
+      product: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          status: true,
+          deletedAt: true,
+          images: {
+            select: { url: true },
+            orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+            take: 1,
+          },
+        },
+      },
+    },
+  },
+} satisfies Prisma.CartItemSelect;
+
+export type CartItemDetail = Prisma.CartItemGetPayload<{ select: typeof cartItemDetailSelect }>;
+
+export class CartRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  /**
+   * Finds the cart owned by a user.
+   */
+  async getCartByUserId(userId: string): Promise<CartRecord | null> {
+    return this.prisma.cart.findUnique({
+      where: { userId },
+      select: cartSelect,
+    });
+  }
+
+  /**
+   * Creates an empty cart for a user. Upsert keeps concurrent first requests from
+   * failing on the unique `userId` constraint.
+   */
+  async createCartForUser(id: string, userId: string): Promise<CartRecord> {
+    return this.prisma.cart.upsert({
+      where: { userId },
+      create: { id, userId },
+      update: {},
+      select: cartSelect,
+    });
+  }
+
+  /**
+   * Retrieves all items of a cart with the variant, product, primary image and stock needed for display.
+   */
+  async getCartItems(cartId: string): Promise<CartItemDetail[]> {
+    return this.prisma.cartItem.findMany({
+      where: { cartId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: cartItemDetailSelect,
+    });
+  }
+
+  /**
+   * Finds a cart item by ID together with the owning user of its cart.
+   */
+  async getCartItemById(id: string): Promise<CartItemOwnership | null> {
+    return this.prisma.cartItem.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        cartId: true,
+        variantId: true,
+        quantity: true,
+        cart: { select: { userId: true } },
+      },
+    });
+  }
+
+  /**
+   * Finds the cart line of a given variant within a cart.
+   */
+  async getCartItemByVariantId(
+    cartId: string,
+    variantId: string,
+  ): Promise<Pick<CartItem, 'id' | 'quantity'> | null> {
+    return this.prisma.cartItem.findUnique({
+      where: { cartId_variantId: { cartId, variantId } },
+      select: { id: true, quantity: true },
+    });
+  }
+
+  /**
+   * Creates a new cart line.
+   */
+  async addCartItem(data: Prisma.CartItemUncheckedCreateInput): Promise<Pick<CartItem, 'id'>> {
+    return this.prisma.cartItem.create({
+      data,
+      select: { id: true },
+    });
+  }
+
+  /**
+   * Sets the quantity of a cart line.
+   */
+  async updateCartItemQuantity(id: string, quantity: number): Promise<Pick<CartItem, 'id'>> {
+    return this.prisma.cartItem.update({
+      where: { id },
+      data: { quantity },
+      select: { id: true },
+    });
+  }
+
+  /**
+   * Deletes a cart line.
+   */
+  async deleteCartItem(id: string): Promise<void> {
+    await this.prisma.cartItem.delete({
+      where: { id },
+    });
+  }
+
+  /**
+   * Removes every line of a cart and returns how many were deleted.
+   */
+  async clearCart(cartId: string): Promise<number> {
+    const result = await this.prisma.cartItem.deleteMany({
+      where: { cartId },
+    });
+    return result.count;
+  }
+}

@@ -1,0 +1,338 @@
+# ORÈ CARE — Orders Module API Specification
+
+**Document Version:** 1.0.0  
+**Status:** Implemented  
+**Date:** 2026-09-28  
+**Base Path:** `/api/orders` (also mounted under `/api/v1/orders`)  
+**Security:** Bearer JWT Access Token (`authenticate` on all endpoints; admin endpoints additionally require `ADMIN` or `SUPER_ADMIN`)  
+
+---
+
+## 1. Overview
+
+The **Orders Module** turns a user's cart into a **Cash On Delivery** order and lets admins confirm and fulfill it.
+
+Business decisions:
+
+- **Payment:** Cash On Delivery only. No online payments, gateways or Stripe.
+- **Fulfillment:** Home delivery (`fulfillmentType = DELIVERY`). Branch pickup is not part of this module.
+- **Inventory:** Stock is **validated** when the order is placed but **deducted only when an admin confirms** the order, which creates `SALE` inventory movements.
+- **Delivery fee:** Always `0` for now. Delivery pricing belongs to the future Shipping module; the `deliveryFee` field is already on the order.
+- **Currency:** `EGP`.
+
+Prisma models used (no schema changes): `Order`, `OrderItem`, `OrderDelivery` (address snapshot), `OrderStatusHistory`, `Payment`, `Cart`, `CartItem`, `ProductVariant`, `Product`, `ProductImage`, `Brand`, `Address`, `Area`, `City`, `Inventory`, `InventoryMovement`.
+
+---
+
+## 2. Order Flow
+
+```
+Customer cart
+    │  POST /api/orders
+    ▼
+PENDING ──────────────► CANCELLED        (customer: DELETE /api/orders/:id)
+    │  PATCH /:id/confirm  (admin; SALE stock deduction)
+    ▼
+CONFIRMED
+    │  PATCH /:id/status { "status": "PREPARING" }
+    ▼
+PREPARING
+    │  PATCH /:id/status { "status": "OUT_FOR_DELIVERY" }
+    ▼
+OUT_FOR_DELIVERY
+    │  PATCH /:id/status { "status": "DELIVERED" }
+    ▼
+DELIVERED  (COD payment → PAID)
+```
+
+---
+
+## 3. Order Statuses
+
+The existing Prisma enum `OrderStatus` is used as-is:
+
+| Status | Used by this module | Meaning |
+|---|---|---|
+| `PENDING` | ✅ | Placed by customer, awaiting admin confirmation |
+| `CONFIRMED` | ✅ | Confirmed by admin; stock deducted |
+| `PREPARING` | ✅ | Being packed (the "processing" step) |
+| `OUT_FOR_DELIVERY` | ✅ | Handed to courier (the "shipped" step) |
+| `DELIVERED` | ✅ | Delivered and cash collected |
+| `CANCELLED` | ✅ | Cancelled by customer while PENDING |
+| `READY_FOR_PICKUP`, `PICKED_UP` | ❌ | Reserved for branch pickup (not implemented) |
+
+There are no `PROCESSING` / `SHIPPED` values in the schema; `PREPARING` and `OUT_FOR_DELIVERY` fill those roles.
+
+Every transition is recorded in `OrderStatusHistory` (`fromStatus`, `toStatus`, `note`, `changedBy`).
+
+### Allowed admin transitions (`PATCH /:id/status`)
+
+| From | To |
+|---|---|
+| `CONFIRMED` | `PREPARING` |
+| `PREPARING` | `OUT_FOR_DELIVERY` |
+| `OUT_FOR_DELIVERY` | `DELIVERED` |
+
+Any other transition returns `409 CONFLICT`. `PENDING → CONFIRMED` must use `PATCH /:id/confirm`, because confirmation deducts stock. Status values not in the enum return `422`.
+
+---
+
+## 4. COD Payment Flow
+
+| Event | Payment record |
+|---|---|
+| Order placed | `Payment` created: `method = CASH_ON_DELIVERY`, `status = PENDING`, `amount = totalAmount` |
+| Customer cancels (PENDING) | `status → CANCELLED` |
+| Order reaches `DELIVERED` | `status → PAID`, `paidAt = now`, `collectedBy = admin ID` |
+
+---
+
+## 5. Inventory Deduction Rules
+
+1. **Order creation:** stock is checked (`quantity ≤ Inventory.quantityOnHand`) but **not deducted**, and no `InventoryMovement` is created.
+2. **Confirmation:** inside **one database transaction**:
+   1. The order is moved `PENDING → CONFIRMED`. The update is conditional on the current status, so two concurrent confirmations cannot both deduct stock.
+   2. For every order item, the Inventory module (`InventoryService.applyStockMovement`) decrements `quantityOnHand` and creates an `InventoryMovement` with `type = SALE`, `orderId`, `performedBy = admin ID`, `note = "Order <orderNumber> confirmed"`.
+   3. A status history row is written.
+   
+   If **any** item has insufficient stock, or its variant was deactivated or deleted, the whole confirmation is rolled back: the order stays `PENDING` and no stock changes.
+3. **Customer cancellation (PENDING):** no inventory movement, since nothing was deducted.
+
+---
+
+## 6. Endpoints Summary
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `POST` | `/api/orders` | Authenticated | Create order from cart |
+| `GET` | `/api/orders` | Authenticated | List own orders |
+| `GET` | `/api/orders/:id` | Owner or admin | Order details |
+| `DELETE` | `/api/orders/:id` | Owner | Cancel own PENDING order |
+| `GET` | `/api/orders/admin/all` | Admin | List all orders |
+| `PATCH` | `/api/orders/:id/confirm` | Admin | Confirm order & deduct stock |
+| `PATCH` | `/api/orders/:id/status` | Admin | Advance fulfillment status |
+
+---
+
+## 7. Endpoint Specifications
+
+### 7.1 Create Order (`POST /api/orders`)
+
+```http
+POST /api/orders
+Authorization: Bearer <jwt-access-token>
+Content-Type: application/json
+
+{
+  "addressId": "01923e38-5678-7def-8901-abcdef056789",
+  "notes": "Please call before arriving"
+}
+```
+
+| Field | Rules |
+|---|---|
+| `addressId` | Required UUID; must belong to the user; area and city must be active and deliverable |
+| `notes` | Optional, 1–500 characters |
+
+Validation performed on every cart item: the product exists, is `ACTIVE` and not deleted; the variant is active; the price is greater than 0; and the quantity is within current stock.
+
+On success (single transaction): creates `Order` (PENDING), `OrderItem` snapshots, `OrderDelivery` address snapshot, `Payment` (COD, PENDING), and a status history row, then removes the ordered lines from the cart.
+
+**Order item snapshots** keep historical data even if the product changes later: `productName`, `brandName`, `sku`, `sizeLabel` (e.g. `"30 ML"`), `keyIngredient`, `imageUrl`, `unitPrice`, `originalUnitPrice`, `quantity`, `lineTotal`.
+
+#### Response (`201 Created`)
+
+```json
+{
+  "success": true,
+  "message": "Order placed successfully",
+  "data": {
+    "id": "01923f10-0000-7000-8000-00000000o001",
+    "orderNumber": "ORE-20260928-9F3A1C7B",
+    "status": "PENDING",
+    "fulfillmentType": "DELIVERY",
+    "currency": "EGP",
+    "subtotalAmount": 800.97,
+    "discountAmount": 0,
+    "deliveryFee": 0,
+    "totalAmount": 800.97,
+    "customer": { "name": "Sarah Nour", "phone": "+201011112222" },
+    "notes": "Please call before arriving",
+    "deliveryAddress": {
+      "recipientName": "Sarah Nour",
+      "recipientPhone": "01011112222",
+      "cityName": "Cairo",
+      "areaName": "New Cairo",
+      "street": "90th Street",
+      "building": "12",
+      "floor": "3",
+      "apartment": "302",
+      "landmark": "Near the mall"
+    },
+    "payment": { "method": "CASH_ON_DELIVERY", "status": "PENDING", "amount": 800.97, "paidAt": null },
+    "items": [
+      {
+        "id": "01923f10-0000-7000-8000-00000000i001",
+        "productId": "01923e30-0000-7000-8000-00000000p001",
+        "variantId": "01923e38-1234-7abc-8901-abcdef012345",
+        "productName": "Hydrating Serum",
+        "brandName": "ORÈ Labs",
+        "sku": "ORE-SER-30ML",
+        "sizeLabel": "30 ML",
+        "imageUrl": "https://cdn.orecare.com/products/hydrating-serum.jpg",
+        "unitPrice": 250.5,
+        "quantity": 2,
+        "lineTotal": 501
+      }
+    ],
+    "statusHistory": [
+      { "fromStatus": null, "toStatus": "PENDING", "note": null, "createdAt": "2026-09-28T14:00:00.000Z" }
+    ],
+    "placedAt": "2026-09-28T14:00:00.000Z",
+    "completedAt": null,
+    "cancelledAt": null,
+    "cancelReason": null
+  }
+}
+```
+
+#### Errors
+
+| Status | Message | When |
+|---|---|---|
+| `400` | `Cart is empty` | No cart or no items |
+| `400` | `Selected address is not available for delivery` | Area/city inactive or not deliverable |
+| `404` | `Address not found` | Address missing or owned by another user |
+| `409` | `Some items in your cart are unavailable` | See `details.items[]` with `reason: UNAVAILABLE \| INSUFFICIENT_STOCK` |
+| `422` | `Request validation failed` | Invalid body |
+
+```json
+{
+  "success": false,
+  "message": "Some items in your cart are unavailable",
+  "code": "CONFLICT",
+  "error": {
+    "code": "CONFLICT",
+    "message": "Some items in your cart are unavailable",
+    "details": {
+      "items": [
+        { "cartItemId": "…", "sku": "ORE-CLN-150ML", "reason": "INSUFFICIENT_STOCK", "available": 5, "requested": 6 }
+      ]
+    }
+  }
+}
+```
+
+### 7.2 List Own Orders (`GET /api/orders?page=1&limit=20`)
+
+```json
+{
+  "success": true,
+  "message": "Orders retrieved successfully",
+  "data": {
+    "items": [
+      {
+        "id": "01923f10-0000-7000-8000-00000000o001",
+        "orderNumber": "ORE-20260928-9F3A1C7B",
+        "status": "PENDING",
+        "totalAmount": 800.97,
+        "currency": "EGP",
+        "itemCount": 2,
+        "paymentStatus": "PENDING",
+        "placedAt": "2026-09-28T14:00:00.000Z"
+      }
+    ],
+    "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+  }
+}
+```
+
+Newest first. `limit` is 1–100 (default 20).
+
+### 7.3 Order Details (`GET /api/orders/:id`)
+
+Returns the full order shape from 7.1. Customers get `404` for orders they don't own. Admins can view any order.
+
+### 7.4 Cancel Order (`DELETE /api/orders/:id`)
+
+Only the owner, only while `PENDING`. Sets `status = CANCELLED`, `cancelledAt`, `cancelReason = "Cancelled by customer"`, and moves the payment to `CANCELLED`. No inventory movement.
+
+| Status | When |
+|---|---|
+| `200` | Cancelled; returns the updated order |
+| `404` | Order missing or owned by another user |
+| `409` | Order is not `PENDING` |
+
+### 7.5 List All Orders — Admin (`GET /api/orders/admin/all`)
+
+Query: `page` (default 1), `limit` (1–100, default 20), `status` (optional, any `OrderStatus`). Same response shape as 7.2.
+
+```http
+GET /api/orders/admin/all?status=PENDING&page=1&limit=50
+Authorization: Bearer <admin-jwt>
+```
+
+### 7.6 Confirm Order — Admin (`PATCH /api/orders/:id/confirm`)
+
+No body. Returns the updated order with `status: "CONFIRMED"`.
+
+| Status | When |
+|---|---|
+| `200` | Confirmed; stock deducted; SALE movements created |
+| `404` | Order not found |
+| `409` | Order is not `PENDING` |
+| `409` | `Insufficient stock for SKU <sku>` with `details: { sku, available, requested }` |
+| `409` | `Product variant for SKU <sku> is no longer available` |
+
+### 7.7 Update Status — Admin (`PATCH /api/orders/:id/status`)
+
+```http
+PATCH /api/orders/01923f10-0000-7000-8000-00000000o001/status
+Authorization: Bearer <admin-jwt>
+Content-Type: application/json
+
+{ "status": "OUT_FOR_DELIVERY", "note": "Courier: Mahmoud" }
+```
+
+| Field | Rules |
+|---|---|
+| `status` | Required; must be the next allowed status (section 3) |
+| `note` | Optional, 1–255 characters; stored in status history |
+
+Side effects:
+- `OUT_FOR_DELIVERY` sets `OrderDelivery.dispatchedAt`.
+- `DELIVERED` sets `Order.completedAt` and `OrderDelivery.deliveredAt`, and marks the COD payment `PAID` (`paidAt`, `collectedBy`).
+
+Invalid transition example (`409`):
+
+```json
+{
+  "success": false,
+  "message": "Invalid status transition from CONFIRMED to DELIVERED.",
+  "code": "CONFLICT",
+  "error": {
+    "code": "CONFLICT",
+    "message": "Invalid status transition from CONFIRMED to DELIVERED.",
+    "details": { "currentStatus": "CONFIRMED", "allowedNextStatus": "PREPARING" }
+  }
+}
+```
+
+---
+
+## 8. Security
+
+- All endpoints require a valid Bearer token (`401` otherwise).
+- Customers can only create, list, view and cancel **their own** orders. Foreign orders return `404` so order IDs cannot be probed.
+- `GET /admin/all`, `PATCH /:id/confirm` and `PATCH /:id/status` require `ADMIN` or `SUPER_ADMIN` (`403` for customers). The role check runs before validation.
+- Responses exclude `userId`, payment collector IDs and other internal fields; admin identity is stored in `OrderStatusHistory.changedBy`, `InventoryMovement.performedBy` and `Payment.collectedBy`.
+
+---
+
+## 9. Not Implemented (future modules)
+
+- Online payment gateways
+- Delivery fee calculation / shipping (Shipping module)
+- Coupons and discounts (`discountAmount` is always `0`)
+- Branch pickup flow (`READY_FOR_PICKUP`, `PICKED_UP`)
+- Admin cancellation of confirmed orders with `ORDER_CANCELLED` restock

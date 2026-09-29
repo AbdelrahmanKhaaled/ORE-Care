@@ -1,0 +1,47 @@
+import type { RequestHandler, Router } from 'express';
+
+import { createAuthMiddleware } from '../../common/middlewares/auth.middleware.js';
+import type { PrismaClient } from '../../database/prisma.js';
+import { InventoryRepository } from '../inventory/inventory.repository.js';
+import { InventoryService } from '../inventory/inventory.service.js';
+import { CartController } from './cart.controller.js';
+import { CartRepository } from './cart.repository.js';
+import { createCartRoutes } from './cart.routes.js';
+import { CartService } from './cart.service.js';
+
+export interface CartModuleDependencies {
+  database: PrismaClient;
+  inventoryService?: InventoryService;
+  authMiddleware?: RequestHandler;
+}
+
+export interface CartModule {
+  router: Router;
+  service: CartService;
+  repository: CartRepository;
+  controller: CartController;
+}
+
+/**
+ * Initializes and wires the Cart Feature Module.
+ */
+export function createCartModule({
+  database,
+  inventoryService,
+  authMiddleware,
+}: CartModuleDependencies): CartModule {
+  const repository = new CartRepository(database);
+  const inventory = inventoryService ?? new InventoryService(new InventoryRepository(database));
+  const service = new CartService(repository, inventory);
+  const controller = new CartController(service);
+
+  const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });
+  const router = createCartRoutes(controller, auth);
+
+  return {
+    router,
+    service,
+    repository,
+    controller,
+  };
+}

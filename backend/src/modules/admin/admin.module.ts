@@ -1,0 +1,111 @@
+import type { RequestHandler, Router } from 'express';
+
+import { createAuthMiddleware } from '../../common/middlewares/auth.middleware.js';
+import type { PrismaClient } from '../../database/prisma.js';
+import { AuditController } from '../audit/audit.controller.js';
+import { AuditRepository } from '../audit/audit.repository.js';
+import { AuditService } from '../audit/audit.service.js';
+import type { InventoryService } from '../inventory/inventory.service.js';
+import type { OrdersService } from '../orders/orders.service.js';
+import { createPermissionsModule } from '../permissions/permissions.module.js';
+import type { ReviewsService } from '../reviews/reviews.service.js';
+import { createAdminRoutes, type AdminControllers } from './admin.routes.js';
+import { AnalyticsController } from './analytics/analytics.controller.js';
+import { AnalyticsRepository } from './analytics/analytics.repository.js';
+import { AnalyticsService } from './analytics/analytics.service.js';
+import { AdminBrandsController } from './brands/brands.controller.js';
+import { AdminBrandsRepository } from './brands/brands.repository.js';
+import { AdminBrandsService } from './brands/brands.service.js';
+import { AdminCategoriesController } from './categories/categories.controller.js';
+import { AdminCategoriesRepository } from './categories/categories.repository.js';
+import { AdminCategoriesService } from './categories/categories.service.js';
+import { DashboardController } from './dashboard/dashboard.controller.js';
+import { DashboardRepository } from './dashboard/dashboard.repository.js';
+import { DashboardService } from './dashboard/dashboard.service.js';
+import { AdminInventoryController } from './inventory/inventory.controller.js';
+import { AdminInventoryRepository } from './inventory/inventory.repository.js';
+import { AdminInventoryService } from './inventory/inventory.service.js';
+import { AdminOrdersController } from './orders/orders.controller.js';
+import { AdminOrdersRepository } from './orders/orders.repository.js';
+import { AdminOrdersService } from './orders/orders.service.js';
+import { AdminProductsController } from './products/products.controller.js';
+import { AdminProductsRepository } from './products/products.repository.js';
+import { AdminProductsService } from './products/products.service.js';
+import { AdminReviewsController } from './reviews/reviews.controller.js';
+import { AdminReviewsRepository } from './reviews/reviews.repository.js';
+import { AdminReviewsService } from './reviews/reviews.service.js';
+import { AdminUsersController } from './users/users.controller.js';
+import { AdminUsersRepository } from './users/users.repository.js';
+import { AdminUsersService } from './users/users.service.js';
+
+export interface AdminModuleDependencies {
+  database: PrismaClient;
+  authMiddleware?: RequestHandler;
+  /** Existing feature services reused so business rules live in one place. */
+  ordersService: OrdersService;
+  inventoryService: InventoryService;
+  reviewsService: ReviewsService;
+}
+
+export interface AdminServices {
+  dashboard: DashboardService;
+  products: AdminProductsService;
+  categories: AdminCategoriesService;
+  brands: AdminBrandsService;
+  orders: AdminOrdersService;
+  users: AdminUsersService;
+  inventory: AdminInventoryService;
+  reviews: AdminReviewsService;
+  analytics: AnalyticsService;
+}
+
+export interface AdminModule {
+  router: Router;
+  services: AdminServices;
+  controllers: AdminControllers;
+}
+
+/**
+ * Initializes and wires the Admin Feature Module (all sub-modules).
+ */
+export function createAdminModule({
+  database,
+  authMiddleware,
+  ordersService,
+  inventoryService,
+  reviewsService,
+}: AdminModuleDependencies): AdminModule {
+  const auditService = new AuditService(new AuditRepository(database));
+  const permissions = createPermissionsModule({ database, auditService });
+
+  const services: AdminServices = {
+    dashboard: new DashboardService(new DashboardRepository(database), ordersService),
+    products: new AdminProductsService(new AdminProductsRepository(database), auditService),
+    categories: new AdminCategoriesService(new AdminCategoriesRepository(database), auditService),
+    brands: new AdminBrandsService(new AdminBrandsRepository(database)),
+    orders: new AdminOrdersService(new AdminOrdersRepository(database), ordersService, auditService),
+    users: new AdminUsersService(new AdminUsersRepository(database), auditService),
+    inventory: new AdminInventoryService(new AdminInventoryRepository(database), inventoryService, auditService),
+    reviews: new AdminReviewsService(new AdminReviewsRepository(database), reviewsService, auditService),
+    analytics: new AnalyticsService(new AnalyticsRepository(database)),
+  };
+
+  const controllers: AdminControllers = {
+    dashboard: new DashboardController(services.dashboard),
+    products: new AdminProductsController(services.products),
+    categories: new AdminCategoriesController(services.categories),
+    brands: new AdminBrandsController(services.brands),
+    orders: new AdminOrdersController(services.orders),
+    users: new AdminUsersController(services.users),
+    inventory: new AdminInventoryController(services.inventory),
+    reviews: new AdminReviewsController(services.reviews),
+    analytics: new AnalyticsController(services.analytics),
+    permissions: permissions.controller,
+    audit: new AuditController(auditService),
+  };
+
+  const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });
+  const router = createAdminRoutes(controllers, auth, permissions.permit);
+
+  return { router, services, controllers };
+}

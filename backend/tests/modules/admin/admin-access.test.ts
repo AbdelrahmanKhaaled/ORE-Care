@@ -1,0 +1,211 @@
+import type { Express } from 'express';
+import request from 'supertest';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { generateUuidV7 } from '@/common/utils/uuid.js';
+
+import { bearer, buildFullApp, createPrismaStub, grantAllAdminPermissions, makeUser, registerUsers, type PrismaStub } from './admin.test-helpers.js';
+
+const ID = generateUuidV7();
+
+const ADMIN_ROUTES: Array<['get' | 'post' | 'patch' | 'delete', string]> = [
+  ['get', '/dashboard'],
+  ['get', '/analytics'],
+  ['get', '/products'],
+  ['post', '/products'],
+  ['get', `/products/${ID}`],
+  ['patch', `/products/${ID}`],
+  ['delete', `/products/${ID}`],
+  ['get', '/categories'],
+  ['post', '/categories'],
+  ['get', `/categories/${ID}`],
+  ['patch', `/categories/${ID}`],
+  ['delete', `/categories/${ID}`],
+  ['get', '/brands'],
+  ['post', '/brands'],
+  ['get', `/brands/${ID}`],
+  ['patch', `/brands/${ID}`],
+  ['delete', `/brands/${ID}`],
+  ['get', '/orders'],
+  ['get', `/orders/${ID}`],
+  ['patch', `/orders/${ID}/status`],
+  ['get', '/users'],
+  ['get', `/users/${ID}`],
+  ['patch', `/users/${ID}/status`],
+  ['get', '/inventory'],
+  ['get', `/inventory/${ID}/movements`],
+  ['patch', `/inventory/${ID}/adjust`],
+  ['get', '/reviews'],
+  ['patch', `/reviews/${ID}/status`],
+];
+
+function stubEmptyDashboard(db: PrismaStub) {
+  db.user!.count!.mockResolvedValue(0);
+  db.order!.groupBy!.mockResolvedValue([]);
+  db.order!.aggregate!.mockResolvedValue({ _sum: { totalAmount: null } });
+  db.productVariant!.findMany!.mockResolvedValue([]);
+  db.productVariant!.count!.mockResolvedValue(0);
+  db.order!.findMany!.mockResolvedValue([]);
+  db.order!.count!.mockResolvedValue(0);
+}
+
+describe('Admin Module – access control & dashboard', () => {
+  let app: Express;
+  let db: PrismaStub;
+  let customer: ReturnType<typeof makeUser>;
+  let admin: ReturnType<typeof makeUser>;
+  let superAdmin: ReturnType<typeof makeUser>;
+  let suspendedAdmin: ReturnType<typeof makeUser>;
+
+  beforeEach(() => {
+    db = createPrismaStub();
+    customer = makeUser('CUSTOMER');
+    admin = makeUser('ADMIN');
+    superAdmin = makeUser('SUPER_ADMIN');
+    suspendedAdmin = makeUser('ADMIN', { status: 'SUSPENDED' });
+    registerUsers(db, [customer.user, admin.user, superAdmin.user, suspendedAdmin.user]);
+    grantAllAdminPermissions(db);
+    app = buildFullApp(db);
+  });
+
+  // ===========================================================================
+  // 1. PERMISSIONS
+  // ===========================================================================
+  describe('Permissions', () => {
+    it.each(ADMIN_ROUTES)('%s %s requires authentication (401)', async (method, path) => {
+      const res = await request(app)[method](`/api/admin${path}`).send({});
+      expect(res.status).toBe(401);
+    });
+
+    it.each(ADMIN_ROUTES)('%s %s is forbidden for CUSTOMER (403)', async (method, path) => {
+      const res = await request(app)[method](`/api/admin${path}`).set(bearer(customer.token)).send({});
+
+      expect(res.status).toBe(403);
+      expect(res.body.success).toBe(false);
+    });
+
+    it('does not touch any admin data for a forbidden request', async () => {
+      await request(app).get('/api/admin/products').set(bearer(customer.token));
+      await request(app).get('/api/admin/users').set(bearer(customer.token));
+
+      expect(db.product!.findMany).not.toHaveBeenCalled();
+      expect(db.user!.findMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects a suspended admin', async () => {
+      const res = await request(app).get('/api/admin/dashboard').set(bearer(suspendedAdmin.token));
+      expect(res.status).toBe(403);
+    });
+
+    it('allows ADMIN and SUPER_ADMIN', async () => {
+      stubEmptyDashboard(db);
+
+      const asAdmin = await request(app).get('/api/admin/dashboard').set(bearer(admin.token));
+      const asSuper = await request(app).get('/api/admin/dashboard').set(bearer(superAdmin.token));
+
+      expect(asAdmin.status).toBe(200);
+      expect(asSuper.status).toBe(200);
+    });
+
+    it('is also mounted under the configured API prefix', async () => {
+      stubEmptyDashboard(db);
+      const res = await request(app).get('/api/v1/admin/dashboard').set(bearer(admin.token));
+      expect(res.status).toBe(200);
+    });
+
+    it('validates input only after the role check (422 for admins)', async () => {
+      const res = await request(app).get('/api/admin/products/not-a-uuid').set(bearer(admin.token));
+
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    });
+  });
+
+  // ===========================================================================
+  // 2. DASHBOARD
+  // ===========================================================================
+  describe('Dashboard', () => {
+    it('returns totals, low stock and recent orders', async () => {
+      const serumVariant = generateUuidV7();
+      const tonerVariant = generateUuidV7();
+      const productId = generateUuidV7();
+
+      db.user!.count!.mockResolvedValue(42);
+      db.order!.groupBy!.mockResolvedValue([
+        { status: 'PENDING', _count: { _all: 3 } },
+        { status: 'DELIVERED', _count: { _all: 5 } },
+        { status: 'CANCELLED', _count: { _all: 2 } },
+      ]);
+      db.order!.aggregate!.mockResolvedValue({ _sum: { totalAmount: '1500.50' } });
+      db.productVariant!.findMany!.mockResolvedValue([
+        {
+          id: serumVariant,
+          sku: 'SERUM-30',
+          product: { id: productId, name: 'Serum' },
+          inventory: { quantityOnHand: 2, lowStockThreshold: 5 },
+        },
+        { id: tonerVariant, sku: 'TONER-100', product: { id: productId, name: 'Toner' }, inventory: null },
+      ]);
+      db.productVariant!.count!.mockResolvedValue(2);
+      db.order!.findMany!.mockResolvedValue([
+        {
+          id: generateUuidV7(),
+          orderNumber: 'ORE-20260928-AAAA1111',
+          status: 'PENDING',
+          totalAmount: '250.00',
+          currency: 'EGP',
+          placedAt: new Date('2026-09-28T10:00:00Z'),
+          _count: { items: 2 },
+          payments: [{ status: 'PENDING' }],
+        },
+      ]);
+      db.order!.count!.mockResolvedValue(10);
+
+      const res = await request(app).get('/api/admin/dashboard').set(bearer(admin.token));
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.totals).toEqual({
+        users: 42,
+        orders: 10,
+        revenue: 1500.5,
+        pendingOrders: 3,
+        deliveredOrders: 5,
+        lowStockVariants: 2,
+      });
+      expect(res.body.data.currency).toBe('EGP');
+      expect(res.body.data.lowStock).toEqual([
+        {
+          variantId: serumVariant,
+          sku: 'SERUM-30',
+          productId,
+          productName: 'Serum',
+          quantityOnHand: 2,
+          lowStockThreshold: 5,
+        },
+        {
+          variantId: tonerVariant,
+          sku: 'TONER-100',
+          productId,
+          productName: 'Toner',
+          quantityOnHand: 0,
+          lowStockThreshold: 5,
+        },
+      ]);
+      expect(res.body.data.recentOrders).toHaveLength(1);
+      expect(res.body.data.recentOrders[0]).toMatchObject({ orderNumber: 'ORE-20260928-AAAA1111', totalAmount: 250 });
+    });
+
+    it('counts customers only and realised revenue only', async () => {
+      stubEmptyDashboard(db);
+
+      const res = await request(app).get('/api/admin/dashboard').set(bearer(admin.token));
+
+      expect(res.body.data.totals.revenue).toBe(0);
+      expect(db.user!.count).toHaveBeenCalledWith({ where: { role: 'CUSTOMER', deletedAt: null } });
+      expect(db.order!.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { status: { in: ['DELIVERED', 'PICKED_UP'] } } }),
+      );
+      expect(db.order!.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 0, take: 5 }));
+    });
+  });
+});

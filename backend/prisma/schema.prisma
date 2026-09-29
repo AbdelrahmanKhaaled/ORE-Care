@@ -1,0 +1,1262 @@
+// ORÈ CARE — Prisma Schema
+// Database: MySQL 8 (InnoDB, utf8mb4_unicode_ci)
+// Generated from: docs/database/erd-final.md
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  importFileExtension    = "js"
+  generatedFileExtension = "ts"
+  runtime                = "nodejs"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum Gender {
+  FEMALE
+  MALE
+  PREFER_NOT_TO_SAY
+}
+
+enum OtpPurpose {
+  REGISTRATION
+  LOGIN
+  PASSWORD_RESET
+  PHONE_CHANGE
+}
+
+enum OtpChannel {
+  WHATSAPP
+  SMS
+}
+
+enum AgeRange {
+  AGE_18_25
+  AGE_25_35
+  AGE_35_PLUS
+}
+
+enum ProductPreference {
+  NATURAL
+  PREMIUM
+  SIMPLE_ROUTINE
+}
+
+enum AiSessionStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum AiMetricType {
+  HYDRATION
+  BRIGHTNESS
+  PORES
+  SENSITIVITY
+  TEXTURE
+}
+
+enum RoutinePeriod {
+  MORNING
+  NIGHT
+}
+
+enum RoutineStepType {
+  CLEANSER
+  TONER
+  SERUM
+  MOISTURIZER
+  SUNSCREEN
+  TREATMENT
+  OTHER
+}
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum SizeUnit {
+  ML
+  G
+  OZ
+  PCS
+}
+
+enum InventoryMovementType {
+  RESTOCK
+  SALE
+  ORDER_CANCELLED
+  ADJUSTMENT
+  RETURN
+}
+
+enum DealType {
+  FLASH_SALE
+  SEASONAL
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+  FREE_DELIVERY
+}
+
+enum BannerPlacement {
+  HOME_CAROUSEL
+  CATEGORIES
+  BRANDS
+  DEALS
+}
+
+enum BannerLinkType {
+  PRODUCT
+  CATEGORY
+  BRAND
+  DEAL
+  URL
+  NONE
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  READY_FOR_PICKUP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  PICKED_UP
+  CANCELLED
+}
+
+enum FulfillmentType {
+  DELIVERY
+  PICKUP
+}
+
+enum DeliveryMethod {
+  STANDARD
+}
+
+enum PaymentMethod {
+  CASH_ON_DELIVERY
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  CANCELLED
+}
+
+enum ReviewStatus {
+  PUBLISHED
+  HIDDEN
+}
+
+enum NotificationType {
+  ORDER_STATUS
+  PROMOTION
+  ROUTINE
+  SYSTEM
+}
+
+// =============================================================================
+// 1. IDENTITY, ACCESS & PROFILES
+// =============================================================================
+
+model User {
+  id               String     @id @db.Char(36)
+  fullName         String     @map("full_name") @db.VarChar(120)
+  phoneCountryCode String     @map("phone_country_code") @db.VarChar(5)
+  phoneNumber      String     @map("phone_number") @db.VarChar(20)
+  phoneE164        String     @unique(map: "uq_users_phone_e164") @map("phone_e164") @db.VarChar(20)
+  email            String?    @unique(map: "uq_users_email") @map("email") @db.VarChar(191)
+  passwordHash     String     @map("password_hash") @db.VarChar(255)
+  role             UserRole   @default(CUSTOMER)
+  status           UserStatus @default(ACTIVE)
+  phoneVerifiedAt  DateTime?  @map("phone_verified_at")
+  termsAcceptedAt  DateTime?  @map("terms_accepted_at")
+  lastLoginAt      DateTime?  @map("last_login_at")
+  createdAt        DateTime   @default(now()) @map("created_at")
+  updatedAt        DateTime   @updatedAt @map("updated_at")
+  deletedAt        DateTime?  @map("deleted_at")
+
+  profile                     UserProfile?
+  otpVerifications            OtpVerification[]
+  refreshTokens               RefreshToken[]
+  adminAuditLogs              AdminAuditLog[]
+  adminPermissions            AdminPermission[]
+  addresses                   Address[]
+  skinProfile                 SkinProfile?
+  skinQuestionnaireResponses  SkinQuestionnaireResponse[]
+  aiAnalysisSessions          AiAnalysisSession[]
+  routines                    Routine[]
+  cart                        Cart?
+  wishlistItems               WishlistItem[]
+  orders                      Order[]
+  productReviews              ProductReview[]
+  orderReviews                OrderReview[]
+  notifications               Notification[]
+  createdCoupons              Coupon[]                    @relation("CouponCreator")
+  couponRedemptions           CouponRedemption[]
+  performedInventoryMovements InventoryMovement[]         @relation("InventoryPerformer")
+  changedOrderStatusHistory   OrderStatusHistory[]        @relation("StatusChanger")
+  collectedPayments           Payment[]                   @relation("PaymentCollector")
+  updatedAppSettings          AppSetting[]                @relation("SettingsUpdater")
+
+  @@index([role], map: "idx_users_role")
+  @@index([deletedAt], map: "idx_users_deleted_at")
+  @@map("users")
+}
+
+model UserProfile {
+  userId          String    @id @map("user_id") @db.Char(36)
+  avatarUrl       String?   @map("avatar_url") @db.VarChar(500)
+  gender          Gender?
+  dateOfBirth     DateTime? @map("date_of_birth") @db.Date
+  preferredAreaId String?   @map("preferred_area_id") @db.Char(36)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  user          User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  preferredArea Area? @relation(fields: [preferredAreaId], references: [id], onDelete: SetNull)
+
+  @@index([preferredAreaId], map: "idx_user_profiles_preferred_area")
+  @@map("user_profiles")
+}
+
+model OtpVerification {
+  id          String     @id @db.Char(36)
+  userId      String?    @map("user_id") @db.Char(36)
+  phoneE164   String     @map("phone_e164") @db.VarChar(20)
+  purpose     OtpPurpose
+  channel     OtpChannel @default(WHATSAPP)
+  codeHash    String     @map("code_hash") @db.VarChar(255)
+  attempts    Int        @default(0) @db.TinyInt
+  maxAttempts Int        @default(5) @map("max_attempts") @db.TinyInt
+  expiresAt   DateTime   @map("expires_at")
+  consumedAt  DateTime?  @map("consumed_at")
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([phoneE164, purpose, createdAt], map: "idx_otp_phone_purpose_created")
+  @@index([expiresAt], map: "idx_otp_expires_at")
+  @@map("otp_verifications")
+}
+
+model RefreshToken {
+  id           String    @id @db.Char(36)
+  userId       String    @map("user_id") @db.Char(36)
+  tokenHash    String    @unique(map: "uq_refresh_tokens_token_hash") @map("token_hash") @db.Char(64)
+  userAgent    String?   @map("user_agent") @db.VarChar(255)
+  ipAddress    String?   @map("ip_address") @db.VarChar(45)
+  expiresAt    DateTime  @map("expires_at")
+  revokedAt    DateTime? @map("revoked_at")
+  replacedById String?   @map("replaced_by_id") @db.Char(36)
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy RefreshToken?  @relation("TokenRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces   RefreshToken[] @relation("TokenRotation")
+
+  @@index([userId], map: "idx_refresh_tokens_user_id")
+  @@index([expiresAt], map: "idx_refresh_tokens_expires_at")
+  @@map("refresh_tokens")
+}
+
+model PermissionModule {
+  id          String   @id @db.Char(36)
+  name        String   @db.VarChar(100)
+  code        String   @unique(map: "uq_permission_modules_code") @db.VarChar(50)
+  description String?  @db.VarChar(255)
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  permissions Permission[]
+
+  @@map("permission_modules")
+}
+
+model Permission {
+  id          String   @id @db.Char(36)
+  moduleId    String   @map("module_id") @db.Char(36)
+  name        String   @db.VarChar(120)
+  code        String   @unique(map: "uq_permissions_code") @db.VarChar(80)
+  description String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  module           PermissionModule  @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  adminPermissions AdminPermission[]
+
+  @@index([moduleId], map: "idx_permissions_module_id")
+  @@map("permissions")
+}
+
+model AdminPermission {
+  id           String   @id @db.Char(36)
+  userId       String   @map("user_id") @db.Char(36)
+  permissionId String   @map("permission_id") @db.Char(36)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, permissionId], map: "uq_admin_permissions_user_permission")
+  @@index([permissionId], map: "idx_admin_permissions_permission_id")
+  @@map("admin_permissions")
+}
+
+/// Sensitive admin actions. `adminId` keeps the existing `actor_user_id` column
+/// so admin-login rows written before this migration stay valid.
+model AdminAuditLog {
+  id         String   @id @db.Char(36)
+  adminId    String?  @map("actor_user_id") @db.Char(36)
+  action     String   @db.VarChar(100)
+  module     String   @default("SYSTEM") @db.VarChar(50)
+  entityType String?  @map("entity_type") @db.VarChar(50)
+  entityId   String?  @map("entity_id") @db.Char(36)
+  oldValue   Json?    @map("old_value")
+  newValue   Json?    @map("new_value")
+  /// Legacy payload used by admin login (`ADMIN_LOGIN`). New actions use oldValue/newValue.
+  changes    Json?
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  userAgent  String?  @map("user_agent") @db.VarChar(500)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  admin User? @relation(fields: [adminId], references: [id], onDelete: SetNull)
+
+  @@index([adminId], map: "idx_admin_audit_logs_actor")
+  @@index([action], map: "idx_admin_audit_logs_action")
+  @@index([module], map: "idx_admin_audit_logs_module")
+  @@index([entityType, entityId], map: "idx_admin_audit_logs_entity")
+  @@index([createdAt], map: "idx_admin_audit_logs_created_at")
+  @@map("admin_audit_logs")
+}
+
+// =============================================================================
+// 2. LOCATIONS, ADDRESSES & BRANCHES
+// =============================================================================
+
+model City {
+  id        String   @id @db.Char(36)
+  name      String   @unique(map: "uq_cities_name") @db.VarChar(100)
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  areas Area[]
+
+  @@map("cities")
+}
+
+model Area {
+  id            String   @id @db.Char(36)
+  cityId        String   @map("city_id") @db.Char(36)
+  name          String   @db.VarChar(100)
+  deliveryFee   Decimal? @map("delivery_fee") @db.Decimal(12, 2)
+  isDeliverable Boolean  @default(true) @map("is_deliverable")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  city         City          @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  addresses    Address[]
+  branches     Branch[]
+  userProfiles UserProfile[]
+
+  @@unique([cityId, name], map: "uq_areas_city_name")
+  @@map("areas")
+}
+
+model Address {
+  id             String   @id @db.Char(36)
+  userId         String   @map("user_id") @db.Char(36)
+  areaId         String   @map("area_id") @db.Char(36)
+  label          String   @default("Home") @db.VarChar(50)
+  recipientName  String   @map("recipient_name") @db.VarChar(120)
+  recipientPhone String   @map("recipient_phone") @db.VarChar(20)
+  street         String   @db.VarChar(150)
+  building       String   @db.VarChar(50)
+  floor          String?  @db.VarChar(20)
+  apartment      String?  @db.VarChar(20)
+  landmark       String?  @db.VarChar(255)
+  latitude       Decimal? @db.Decimal(10, 7)
+  longitude      Decimal? @db.Decimal(10, 7)
+  isDefault      Boolean  @default(false) @map("is_default")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  area            Area            @relation(fields: [areaId], references: [id], onDelete: Restrict)
+  orderDeliveries OrderDelivery[]
+
+  @@index([userId, isDefault], map: "idx_addresses_user_default")
+  @@index([areaId], map: "idx_addresses_area_id")
+  @@map("addresses")
+}
+
+model Branch {
+  id          String    @id @db.Char(36)
+  areaId      String    @map("area_id") @db.Char(36)
+  name        String    @db.VarChar(120)
+  slug        String    @unique(map: "uq_branches_slug") @db.VarChar(140)
+  addressLine String    @map("address_line") @db.VarChar(255)
+  phone       String?   @db.VarChar(20)
+  latitude    Decimal   @db.Decimal(10, 7)
+  longitude   Decimal   @db.Decimal(10, 7)
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  area         Area                @relation(fields: [areaId], references: [id], onDelete: Restrict)
+  openingHours BranchOpeningHour[]
+  orderPickups OrderPickup[]
+
+  @@index([areaId], map: "idx_branches_area_id")
+  @@index([isActive], map: "idx_branches_is_active")
+  @@map("branches")
+}
+
+model BranchOpeningHour {
+  branchId  String    @map("branch_id") @db.Char(36)
+  dayOfWeek Int       @map("day_of_week") @db.TinyInt
+  opensAt   DateTime? @map("opens_at") @db.Time(0)
+  closesAt  DateTime? @map("closes_at") @db.Time(0)
+  isClosed  Boolean   @default(false) @map("is_closed")
+
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([branchId, dayOfWeek])
+  @@map("branch_opening_hours")
+}
+
+// =============================================================================
+// 3. SKIN PROFILE, QUESTIONNAIRE, AI & ROUTINES
+// =============================================================================
+
+model SkinType {
+  id          String   @id @db.Char(36)
+  code        String   @unique(map: "uq_skin_types_code") @db.VarChar(50)
+  name        String   @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  iconUrl     String?  @map("icon_url") @db.VarChar(500)
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  questionnaireResponses SkinQuestionnaireResponse[]
+  productSkinTypes       ProductSkinType[]
+
+  @@map("skin_types")
+}
+
+model SkinConcern {
+  id          String   @id @db.Char(36)
+  code        String   @unique(map: "uq_skin_concerns_code") @db.VarChar(50)
+  name        String   @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  iconUrl     String?  @map("icon_url") @db.VarChar(500)
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  questionnaireResponseConcerns QuestionnaireResponseConcern[]
+  productSkinConcerns           ProductSkinConcern[]
+
+  @@map("skin_concerns")
+}
+
+model BeautyGoal {
+  id        String   @id @db.Char(36)
+  code      String   @unique(map: "uq_beauty_goals_code") @db.VarChar(50)
+  name      String   @db.VarChar(100)
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  questionnaireResponseGoals QuestionnaireResponseGoal[]
+  productBeautyGoals         ProductBeautyGoal[]
+
+  @@map("beauty_goals")
+}
+
+model SkinQuestionnaireResponse {
+  id                String            @id @db.Char(36)
+  userId            String            @map("user_id") @db.Char(36)
+  skinTypeId        String            @map("skin_type_id") @db.Char(36)
+  ageRange          AgeRange          @map("age_range")
+  productPreference ProductPreference @map("product_preference")
+  submittedAt       DateTime          @default(now()) @map("submitted_at")
+
+  user              User                           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skinType          SkinType                       @relation(fields: [skinTypeId], references: [id], onDelete: Restrict)
+  concerns          QuestionnaireResponseConcern[]
+  goals             QuestionnaireResponseGoal[]
+  skinProfiles      SkinProfile[]
+  aiAnalysisSession AiAnalysisSession?
+
+  @@index([userId, submittedAt], map: "idx_sqr_user_submitted")
+  @@map("skin_questionnaire_responses")
+}
+
+model QuestionnaireResponseConcern {
+  responseId    String @map("response_id") @db.Char(36)
+  skinConcernId String @map("skin_concern_id") @db.Char(36)
+
+  response    SkinQuestionnaireResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  skinConcern SkinConcern               @relation(fields: [skinConcernId], references: [id], onDelete: Restrict)
+
+  @@id([responseId, skinConcernId])
+  @@index([skinConcernId], map: "idx_qrc_concern_id")
+  @@map("questionnaire_response_concerns")
+}
+
+model QuestionnaireResponseGoal {
+  responseId   String @map("response_id") @db.Char(36)
+  beautyGoalId String @map("beauty_goal_id") @db.Char(36)
+
+  response   SkinQuestionnaireResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  beautyGoal BeautyGoal                @relation(fields: [beautyGoalId], references: [id], onDelete: Restrict)
+
+  @@id([responseId, beautyGoalId])
+  @@index([beautyGoalId], map: "idx_qrg_goal_id")
+  @@map("questionnaire_response_goals")
+}
+
+model SkinProfile {
+  id                String   @id @db.Char(36)
+  userId            String   @unique(map: "uq_skin_profiles_user_id") @map("user_id") @db.Char(36)
+  currentResponseId String   @map("current_response_id") @db.Char(36)
+  latestSessionId   String?  @map("latest_session_id") @db.Char(36)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  user            User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentResponse SkinQuestionnaireResponse @relation(fields: [currentResponseId], references: [id], onDelete: Cascade)
+  latestSession   AiAnalysisSession?        @relation(fields: [latestSessionId], references: [id], onDelete: SetNull)
+
+  @@map("skin_profiles")
+}
+
+model AiAnalysisSession {
+  id                      String          @id @db.Char(36)
+  userId                  String          @map("user_id") @db.Char(36)
+  questionnaireResponseId String          @unique(map: "uq_ai_sessions_response_id") @map("questionnaire_response_id") @db.Char(36)
+  status                  AiSessionStatus @default(PENDING)
+  provider                String          @default("mock") @db.VarChar(50)
+  modelVersion            String?         @map("model_version") @db.VarChar(50)
+  headlineGoal            String?         @map("headline_goal") @db.VarChar(100)
+  reportSummary           String?         @map("report_summary") @db.Text
+  rawOutput               Json?           @map("raw_output")
+  errorMessage            String?         @map("error_message") @db.VarChar(500)
+  startedAt               DateTime?       @map("started_at")
+  completedAt             DateTime?       @map("completed_at")
+  createdAt               DateTime        @default(now()) @map("created_at")
+
+  user                  User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questionnaireResponse SkinQuestionnaireResponse @relation(fields: [questionnaireResponseId], references: [id], onDelete: Cascade)
+  skinProfiles          SkinProfile[]
+  metrics               AiAnalysisMetric[]
+  recommendations       AiRecommendation[]
+  routines              Routine[]
+
+  @@index([userId, createdAt], map: "idx_ai_sessions_user_created")
+  @@map("ai_analysis_sessions")
+}
+
+model AiAnalysisMetric {
+  sessionId String       @map("session_id") @db.Char(36)
+  metric    AiMetricType
+  score     Int          @db.TinyInt
+
+  session AiAnalysisSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, metric])
+  @@map("ai_analysis_metrics")
+}
+
+model AiRecommendation {
+  id         String   @id @db.Char(36)
+  sessionId  String   @map("session_id") @db.Char(36)
+  productId  String   @map("product_id") @db.Char(36)
+  rank       Int      @db.SmallInt
+  matchScore Decimal? @map("match_score") @db.Decimal(5, 2)
+  reason     String?  @db.VarChar(255)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  session AiAnalysisSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  product Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, productId], map: "uq_ai_rec_session_product")
+  @@index([productId], map: "idx_ai_rec_product_id")
+  @@map("ai_recommendations")
+}
+
+model Routine {
+  id        String   @id @db.Char(36)
+  userId    String   @map("user_id") @db.Char(36)
+  sessionId String?  @map("session_id") @db.Char(36)
+  name      String   @default("My AI Routine") @db.VarChar(100)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session AiAnalysisSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  steps   RoutineStep[]
+
+  @@index([userId, isActive], map: "idx_routines_user_active")
+  @@map("routines")
+}
+
+model RoutineStep {
+  id          String          @id @db.Char(36)
+  routineId   String          @map("routine_id") @db.Char(36)
+  period      RoutinePeriod
+  stepOrder   Int             @map("step_order") @db.TinyInt
+  stepType    RoutineStepType @map("step_type")
+  productId   String          @map("product_id") @db.Char(36)
+  benefitText String?         @map("benefit_text") @db.VarChar(255)
+
+  routine Routine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([routineId, period, stepOrder], map: "uq_routine_steps_order")
+  @@index([productId], map: "idx_routine_steps_product")
+  @@map("routine_steps")
+}
+
+// =============================================================================
+// 4. CATALOG & INVENTORY (VARIANTS & N:M CATEGORIES)
+// =============================================================================
+
+model Category {
+  id          String    @id @db.Char(36)
+  parentId    String?   @map("parent_id") @db.Char(36)
+  name        String    @db.VarChar(100)
+  slug        String    @unique(map: "uq_categories_slug") @db.VarChar(120)
+  description String?   @db.VarChar(500)
+  imageUrl    String?   @map("image_url") @db.VarChar(500)
+  sortOrder   Int       @default(0) @map("sort_order")
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  parent            Category?         @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children          Category[]        @relation("CategoryHierarchy")
+  productCategories ProductCategory[]
+
+  @@unique([parentId, name], map: "uq_categories_parent_name")
+  @@index([isActive], map: "idx_categories_is_active")
+  @@map("categories")
+}
+
+model Brand {
+  id          String    @id @db.Char(36)
+  name        String    @unique(map: "uq_brands_name") @db.VarChar(100)
+  slug        String    @unique(map: "uq_brands_slug") @db.VarChar(120)
+  logoUrl     String?   @map("logo_url") @db.VarChar(500)
+  bannerUrl   String?   @map("banner_url") @db.VarChar(500)
+  tagline     String?   @db.VarChar(255)
+  description String?   @db.Text
+  sortOrder   Int       @default(0) @map("sort_order")
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  products Product[]
+
+  @@index([isActive], map: "idx_brands_is_active")
+  @@map("brands")
+}
+
+model Product {
+  id               String        @id @db.Char(36)
+  brandId          String        @map("brand_id") @db.Char(36)
+  name             String        @db.VarChar(200)
+  slug             String        @unique(map: "uq_products_slug") @db.VarChar(220)
+  shortDescription String?       @map("short_description") @db.VarChar(500)
+  description      String?       @db.Text
+  howToUse         String?       @map("how_to_use") @db.Text
+  ingredients      String?       @db.Text
+  keyIngredient    String?       @map("key_ingredient") @db.VarChar(100)
+  status           ProductStatus @default(DRAFT)
+  isFeatured       Boolean       @default(false) @map("is_featured")
+  ratingAvg        Decimal       @default(0.00) @map("rating_avg") @db.Decimal(3, 2)
+  ratingCount      Int           @default(0) @map("rating_count")
+  purchaseCount    Int           @default(0) @map("purchase_count")
+  publishedAt      DateTime?     @map("published_at")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+  deletedAt        DateTime?     @map("deleted_at")
+
+  brand             Brand                @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  categories        ProductCategory[]
+  variants          ProductVariant[]
+  images            ProductImage[]
+  tags              ProductTag[]
+  skinTypes         ProductSkinType[]
+  skinConcerns      ProductSkinConcern[]
+  beautyGoals       ProductBeautyGoal[]
+  dealProducts      DealProduct[]
+  wishlistItems     WishlistItem[]
+  orderItems        OrderItem[]
+  aiRecommendations AiRecommendation[]
+  routineSteps      RoutineStep[]
+  productReviews    ProductReview[]
+
+  @@index([status, deletedAt], map: "idx_products_listing")
+  @@index([brandId, status], map: "idx_products_brand")
+  @@index([ratingAvg], map: "idx_products_rating")
+  @@index([createdAt], map: "idx_products_created")
+  @@fulltext([name, keyIngredient, shortDescription], map: "ft_products_search")
+  @@map("products")
+}
+
+model ProductCategory {
+  productId  String @map("product_id") @db.Char(36)
+  categoryId String @map("category_id") @db.Char(36)
+
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([productId, categoryId])
+  @@index([categoryId], map: "idx_product_categories_category")
+  @@map("product_categories")
+}
+
+model ProductVariant {
+  id             String    @id @db.Char(36)
+  productId      String    @map("product_id") @db.Char(36)
+  sku            String    @unique(map: "uq_product_variants_sku") @db.VarChar(64)
+  sizeValue      Decimal?  @map("size_value") @db.Decimal(8, 2)
+  sizeUnit       SizeUnit? @map("size_unit")
+  price          Decimal   @db.Decimal(12, 2)
+  compareAtPrice Decimal?  @map("compare_at_price") @db.Decimal(12, 2)
+  isActive       Boolean   @default(true) @map("is_active")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  product            Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  inventory          Inventory?
+  inventoryMovements InventoryMovement[]
+  cartItems          CartItem[]
+  orderItems         OrderItem[]
+
+  @@index([productId, isActive], map: "idx_product_variants_product")
+  @@index([price], map: "idx_product_variants_price")
+  @@map("product_variants")
+}
+
+model ProductImage {
+  id        String   @id @db.Char(36)
+  productId String   @map("product_id") @db.Char(36)
+  url       String   @db.VarChar(500)
+  altText   String?  @map("alt_text") @db.VarChar(255)
+  sortOrder Int      @default(0) @map("sort_order") @db.TinyInt
+  isPrimary Boolean  @default(false) @map("is_primary")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, sortOrder], map: "uq_product_images_order")
+  @@map("product_images")
+}
+
+model Tag {
+  id        String   @id @db.Char(36)
+  name      String   @unique(map: "uq_tags_name") @db.VarChar(60)
+  slug      String   @unique(map: "uq_tags_slug") @db.VarChar(80)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  productTags ProductTag[]
+
+  @@map("tags")
+}
+
+model ProductTag {
+  productId String @map("product_id") @db.Char(36)
+  tagId     String @map("tag_id") @db.Char(36)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tag     Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([productId, tagId])
+  @@index([tagId], map: "idx_product_tags_tag")
+  @@map("product_tags")
+}
+
+model ProductSkinType {
+  productId  String @map("product_id") @db.Char(36)
+  skinTypeId String @map("skin_type_id") @db.Char(36)
+
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  skinType SkinType @relation(fields: [skinTypeId], references: [id], onDelete: Restrict)
+
+  @@id([productId, skinTypeId])
+  @@index([skinTypeId], map: "idx_pst_skin_type")
+  @@map("product_skin_types")
+}
+
+model ProductSkinConcern {
+  productId     String @map("product_id") @db.Char(36)
+  skinConcernId String @map("skin_concern_id") @db.Char(36)
+
+  product     Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  skinConcern SkinConcern @relation(fields: [skinConcernId], references: [id], onDelete: Restrict)
+
+  @@id([productId, skinConcernId])
+  @@index([skinConcernId], map: "idx_psc_skin_concern")
+  @@map("product_skin_concerns")
+}
+
+model ProductBeautyGoal {
+  productId    String @map("product_id") @db.Char(36)
+  beautyGoalId String @map("beauty_goal_id") @db.Char(36)
+
+  product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  beautyGoal BeautyGoal @relation(fields: [beautyGoalId], references: [id], onDelete: Restrict)
+
+  @@id([productId, beautyGoalId])
+  @@index([beautyGoalId], map: "idx_pbg_beauty_goal")
+  @@map("product_beauty_goals")
+}
+
+model Inventory {
+  variantId         String   @id @map("variant_id") @db.Char(36)
+  quantityOnHand    Int      @default(0) @map("quantity_on_hand")
+  lowStockThreshold Int      @default(5) @map("low_stock_threshold")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([quantityOnHand], map: "idx_inventory_quantity")
+  @@map("inventory")
+}
+
+model InventoryMovement {
+  id            String                @id @db.Char(36)
+  variantId     String                @map("variant_id") @db.Char(36)
+  type          InventoryMovementType
+  quantityDelta Int                   @map("quantity_delta")
+  quantityAfter Int                   @map("quantity_after")
+  orderId       String?               @map("order_id") @db.Char(36)
+  performedBy   String?               @map("performed_by") @db.Char(36)
+  note          String?               @db.VarChar(255)
+  createdAt     DateTime              @default(now()) @map("created_at")
+
+  variant         ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  order           Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  performedByUser User?          @relation("InventoryPerformer", fields: [performedBy], references: [id], onDelete: SetNull)
+
+  @@index([variantId, createdAt], map: "idx_inv_mov_variant_created")
+  @@index([orderId], map: "idx_inv_mov_order")
+  @@map("inventory_movements")
+}
+
+// =============================================================================
+// 5. PROMOTIONS & MARKETING
+// =============================================================================
+
+model Deal {
+  id        String   @id @db.Char(36)
+  name      String   @db.VarChar(120)
+  slug      String   @unique(map: "uq_deals_slug") @db.VarChar(140)
+  type      DealType @default(FLASH_SALE)
+  startsAt  DateTime @map("starts_at")
+  endsAt    DateTime @map("ends_at")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  dealProducts DealProduct[]
+
+  @@index([isActive, startsAt, endsAt], map: "idx_deals_active_window")
+  @@map("deals")
+}
+
+model DealProduct {
+  dealId        String   @map("deal_id") @db.Char(36)
+  productId     String   @map("product_id") @db.Char(36)
+  dealPrice     Decimal  @map("deal_price") @db.Decimal(12, 2)
+  quantityLimit Int?     @map("quantity_limit")
+  sortOrder     Int      @default(0) @map("sort_order")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  deal    Deal    @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([dealId, productId])
+  @@index([productId], map: "idx_deal_products_product")
+  @@map("deal_products")
+}
+
+model Coupon {
+  id                String       @id @db.Char(36)
+  code              String       @unique(map: "uq_coupons_code") @db.VarChar(40)
+  description       String?      @db.VarChar(255)
+  discountType      DiscountType @map("discount_type")
+  discountValue     Decimal      @default(0.00) @map("discount_value") @db.Decimal(12, 2)
+  maxDiscountAmount Decimal?     @map("max_discount_amount") @db.Decimal(12, 2)
+  minOrderAmount    Decimal?     @map("min_order_amount") @db.Decimal(12, 2)
+  usageLimitTotal   Int?         @map("usage_limit_total")
+  usageLimitPerUser Int?         @map("usage_limit_per_user")
+  timesUsed         Int          @default(0) @map("times_used")
+  startsAt          DateTime?    @map("starts_at")
+  endsAt            DateTime?    @map("ends_at")
+  isActive          Boolean      @default(true) @map("is_active")
+  createdBy         String?      @map("created_by") @db.Char(36)
+  createdAt         DateTime     @default(now()) @map("created_at")
+  updatedAt         DateTime     @updatedAt @map("updated_at")
+  deletedAt         DateTime?    @map("deleted_at")
+
+  createdByUser User?              @relation("CouponCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  redemptions   CouponRedemption[]
+  carts         Cart[]
+  orders        Order[]
+
+  @@index([isActive], map: "idx_coupons_is_active")
+  @@map("coupons")
+}
+
+model CouponRedemption {
+  id             String   @id @db.Char(36)
+  couponId       String   @map("coupon_id") @db.Char(36)
+  userId         String   @map("user_id") @db.Char(36)
+  orderId        String   @unique(map: "uq_coupon_redemptions_order_id") @map("order_id") @db.Char(36)
+  discountAmount Decimal  @map("discount_amount") @db.Decimal(12, 2)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([couponId, userId], map: "idx_coupon_red_coupon_user")
+  @@map("coupon_redemptions")
+}
+
+model Banner {
+  id        String          @id @db.Char(36)
+  title     String          @db.VarChar(150)
+  subtitle  String?         @db.VarChar(255)
+  imageUrl  String          @map("image_url") @db.VarChar(500)
+  ctaLabel  String?         @map("cta_label") @db.VarChar(60)
+  placement BannerPlacement
+  linkType  BannerLinkType  @default(NONE) @map("link_type")
+  linkValue String?         @map("link_value") @db.VarChar(500)
+  sortOrder Int             @default(0) @map("sort_order")
+  startsAt  DateTime?       @map("starts_at")
+  endsAt    DateTime?       @map("ends_at")
+  isActive  Boolean         @default(true) @map("is_active")
+  createdAt DateTime        @default(now()) @map("created_at")
+  updatedAt DateTime        @updatedAt @map("updated_at")
+
+  @@index([placement, isActive, sortOrder], map: "idx_banners_placement_active")
+  @@map("banners")
+}
+
+// =============================================================================
+// 6. CART & WISHLIST (VARIANT-BASED CART, PRODUCT-BASED WISHLIST)
+// =============================================================================
+
+model Cart {
+  id        String   @id @db.Char(36)
+  userId    String   @unique(map: "uq_carts_user_id") @map("user_id") @db.Char(36)
+  couponId  String?  @map("coupon_id") @db.Char(36)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  coupon Coupon?    @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  items  CartItem[]
+
+  @@map("carts")
+}
+
+model CartItem {
+  id        String   @id @db.Char(36)
+  cartId    String   @map("cart_id") @db.Char(36)
+  variantId String   @map("variant_id") @db.Char(36)
+  quantity  Int      @default(1) @db.SmallInt
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  cart    Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, variantId], map: "uq_cart_items_cart_variant")
+  @@index([variantId], map: "idx_cart_items_variant_id")
+  @@map("cart_items")
+}
+
+model WishlistItem {
+  userId    String   @map("user_id") @db.Char(36)
+  productId String   @map("product_id") @db.Char(36)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId])
+  @@index([productId], map: "idx_wishlist_items_product")
+  @@map("wishlist_items")
+}
+
+// =============================================================================
+// 7. ORDERS, PAYMENTS, DELIVERY & PICKUP
+// =============================================================================
+
+model Order {
+  id              String          @id @db.Char(36)
+  orderNumber     String          @unique(map: "uq_orders_order_number") @map("order_number") @db.VarChar(30)
+  userId          String          @map("user_id") @db.Char(36)
+  status          OrderStatus     @default(PENDING)
+  fulfillmentType FulfillmentType @map("fulfillment_type")
+  currency        String          @db.Char(3)
+  subtotalAmount  Decimal         @map("subtotal_amount") @db.Decimal(12, 2)
+  discountAmount  Decimal         @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
+  deliveryFee     Decimal         @default(0.00) @map("delivery_fee") @db.Decimal(12, 2)
+  totalAmount     Decimal         @map("total_amount") @db.Decimal(12, 2)
+  couponId        String?         @map("coupon_id") @db.Char(36)
+  couponCode      String?         @map("coupon_code") @db.VarChar(40)
+  customerName    String          @map("customer_name") @db.VarChar(120)
+  customerPhone   String          @map("customer_phone") @db.VarChar(20)
+  notes           String?         @db.VarChar(500)
+  placedAt        DateTime        @default(now()) @map("placed_at")
+  completedAt     DateTime?       @map("completed_at")
+  cancelledAt     DateTime?       @map("cancelled_at")
+  cancelReason    String?         @map("cancel_reason") @db.VarChar(255)
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  user               User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  coupon             Coupon?              @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  items              OrderItem[]
+  statusHistory      OrderStatusHistory[]
+  delivery           OrderDelivery?
+  pickup             OrderPickup?
+  payments           Payment[]
+  orderReview        OrderReview?
+  couponRedemption   CouponRedemption?
+  inventoryMovements InventoryMovement[]
+
+  @@index([userId, placedAt], map: "idx_orders_user_placed")
+  @@index([status, placedAt], map: "idx_orders_status_placed")
+  @@index([placedAt], map: "idx_orders_placed")
+  @@map("orders")
+}
+
+model OrderItem {
+  id                String   @id @db.Char(36)
+  orderId           String   @map("order_id") @db.Char(36)
+  productId         String?  @map("product_id") @db.Char(36)
+  variantId         String?  @map("variant_id") @db.Char(36)
+  productName       String   @map("product_name") @db.VarChar(200)
+  brandName         String   @map("brand_name") @db.VarChar(100)
+  sku               String   @db.VarChar(64)
+  sizeLabel         String?  @map("size_label") @db.VarChar(30)
+  keyIngredient     String?  @map("key_ingredient") @db.VarChar(100)
+  imageUrl          String?  @map("image_url") @db.VarChar(500)
+  unitPrice         Decimal  @map("unit_price") @db.Decimal(12, 2)
+  originalUnitPrice Decimal? @map("original_unit_price") @db.Decimal(12, 2)
+  quantity          Int      @db.SmallInt
+  lineTotal         Decimal  @map("line_total") @db.Decimal(12, 2)
+
+  order         Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product       Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant       ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  productReview ProductReview?
+
+  @@index([orderId], map: "idx_order_items_order_id")
+  @@index([productId], map: "idx_order_items_product_id")
+  @@index([variantId], map: "idx_order_items_variant_id")
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id         String       @id @db.Char(36)
+  orderId    String       @map("order_id") @db.Char(36)
+  fromStatus OrderStatus? @map("from_status")
+  toStatus   OrderStatus  @map("to_status")
+  note       String?      @db.VarChar(255)
+  changedBy  String?      @map("changed_by") @db.Char(36)
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  order         Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  changedByUser User? @relation("StatusChanger", fields: [changedBy], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt], map: "idx_osh_order_created")
+  @@map("order_status_history")
+}
+
+model OrderDelivery {
+  orderId             String         @id @map("order_id") @db.Char(36)
+  addressId           String?        @map("address_id") @db.Char(36)
+  recipientName       String         @map("recipient_name") @db.VarChar(120)
+  recipientPhone      String         @map("recipient_phone") @db.VarChar(20)
+  cityName            String         @map("city_name") @db.VarChar(100)
+  areaName            String         @map("area_name") @db.VarChar(100)
+  street              String         @db.VarChar(150)
+  building            String         @db.VarChar(50)
+  floor               String?        @db.VarChar(20)
+  apartment           String?        @db.VarChar(20)
+  landmark            String?        @db.VarChar(255)
+  latitude            Decimal?       @db.Decimal(10, 7)
+  longitude           Decimal?       @db.Decimal(10, 7)
+  method              DeliveryMethod @default(STANDARD)
+  estimatedDeliveryAt DateTime?      @map("estimated_delivery_at")
+  courierName         String?        @map("courier_name") @db.VarChar(120)
+  courierPhone        String?        @map("courier_phone") @db.VarChar(20)
+  dispatchedAt        DateTime?      @map("dispatched_at")
+  deliveredAt         DateTime?      @map("delivered_at")
+  createdAt           DateTime       @default(now()) @map("created_at")
+  updatedAt           DateTime       @updatedAt @map("updated_at")
+
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  address Address? @relation(fields: [addressId], references: [id], onDelete: SetNull)
+
+  @@index([addressId], map: "idx_order_deliveries_address_id")
+  @@map("order_deliveries")
+}
+
+model OrderPickup {
+  orderId          String    @id @map("order_id") @db.Char(36)
+  branchId         String    @map("branch_id") @db.Char(36)
+  branchName       String    @map("branch_name") @db.VarChar(120)
+  branchAddress    String    @map("branch_address") @db.VarChar(255)
+  pickupCode       String    @map("pickup_code") @db.VarChar(10)
+  estimatedReadyAt DateTime? @map("estimated_ready_at")
+  readyAt          DateTime? @map("ready_at")
+  pickedUpAt       DateTime? @map("picked_up_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@index([branchId], map: "idx_order_pickups_branch_id")
+  @@map("order_pickups")
+}
+
+model Payment {
+  id                String        @id @db.Char(36)
+  orderId           String        @map("order_id") @db.Char(36)
+  method            PaymentMethod @default(CASH_ON_DELIVERY)
+  status            PaymentStatus @default(PENDING)
+  amount            Decimal       @db.Decimal(12, 2)
+  currency          String        @db.Char(3)
+  paidAt            DateTime?     @map("paid_at")
+  collectedBy       String?       @map("collected_by") @db.Char(36)
+  provider          String?       @db.VarChar(50)
+  providerReference String?       @map("provider_reference") @db.VarChar(191)
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  order           Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  collectedByUser User? @relation("PaymentCollector", fields: [collectedBy], references: [id], onDelete: SetNull)
+
+  @@unique([provider, providerReference], map: "uq_payments_provider_ref")
+  @@index([orderId], map: "idx_payments_order_id")
+  @@index([status], map: "idx_payments_status")
+  @@map("payments")
+}
+
+// =============================================================================
+// 8. REVIEWS, NOTIFICATIONS & SYSTEM
+// =============================================================================
+
+model ProductReview {
+  id          String       @id @db.Char(36)
+  productId   String       @map("product_id") @db.Char(36)
+  userId      String       @map("user_id") @db.Char(36)
+  orderItemId String?      @unique(map: "uq_product_reviews_order_item") @map("order_item_id") @db.Char(36)
+  rating      Int          @db.TinyInt
+  comment     String?      @db.Text
+  status      ReviewStatus @default(PUBLISHED)
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  product   Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderItem OrderItem? @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, productId], map: "uq_product_reviews_user_product")
+  @@index([productId, status, createdAt], map: "idx_product_reviews_product_status")
+  @@map("product_reviews")
+}
+
+model OrderReview {
+  id        String   @id @db.Char(36)
+  orderId   String   @unique(map: "uq_order_reviews_order_id") @map("order_id") @db.Char(36)
+  userId    String   @map("user_id") @db.Char(36)
+  rating    Int      @db.TinyInt
+  comment   String?  @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("order_reviews")
+}
+
+model Notification {
+  id        String           @id @db.Char(36)
+  userId    String           @map("user_id") @db.Char(36)
+  type      NotificationType
+  title     String           @db.VarChar(150)
+  body      String           @db.VarChar(500)
+  data      Json?
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt], map: "idx_notifications_user_created")
+  @@index([userId, readAt], map: "idx_notifications_user_read")
+  @@map("notifications")
+}
+
+model AppSetting {
+  key       String   @id @db.VarChar(100)
+  value     Json
+  updatedBy String?  @map("updated_by") @db.Char(36)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  updatedByUser User? @relation("SettingsUpdater", fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@map("app_settings")
+}

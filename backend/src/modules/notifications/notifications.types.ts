@@ -1,0 +1,41 @@
+import type { Prisma } from '../../generated/prisma/client.js';
+import type { NotificationType } from '../../generated/prisma/enums.js';
+
+/** Input used by other modules to notify a user. */
+export interface CreateNotificationInput {
+  userId: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  /** Client payload such as deep-link ids, e.g. `{ orderId }`. */
+  data?: Prisma.InputJsonValue;
+}
+
+export interface NotificationResponse {
+  id: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  data: Prisma.JsonValue | null;
+  isRead: boolean;
+  readAt: Date | null;
+  createdAt: Date;
+}
+
+export interface PaginatedNotificationsResponse {
+  items: NotificationResponse[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface UnreadCountResponse {
+  unreadCount: number;
+}
+
+export interface MarkAllReadResponse {
+  updatedCount: number;
+}

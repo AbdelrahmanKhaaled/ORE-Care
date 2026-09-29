@@ -1,0 +1,264 @@
+import { Router, type RequestHandler } from 'express';
+
+import { authenticate as defaultAuthenticate } from '../../common/middlewares/auth.middleware.js';
+import { validate } from '../../common/middlewares/validation.middleware.js';
+import type { UsersController } from './users.controller.js';
+import {
+  addressIdParamSchema,
+  createAddressSchema,
+  updateAddressSchema,
+  updateProfileSchema,
+} from './users.validation.js';
+
+export function createUsersRoutes(
+  controller: UsersController,
+  authMiddleware: RequestHandler = defaultAuthenticate,
+): Router {
+  const router = Router();
+
+  // Enforce authentication on all user routes
+  router.use(authMiddleware);
+
+  /**
+   * @openapi
+   * /users/me:
+   *   get:
+   *     summary: Get current authenticated user profile
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: User profile retrieved successfully
+   *       401:
+   *         description: Unauthorized - missing or invalid token
+   *       404:
+   *         description: User not found
+   */
+  router.get('/me', controller.getProfile);
+
+  /**
+   * @openapi
+   * /users/me:
+   *   patch:
+   *     summary: Update profile details for current user
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             properties:
+   *               fullName:
+   *                 type: string
+   *               email:
+   *                 type: string
+   *               avatarUrl:
+   *                 type: string
+   *               gender:
+   *                 type: string
+   *                 enum: [FEMALE, MALE, PREFER_NOT_TO_SAY]
+   *               dateOfBirth:
+   *                 type: string
+   *                 format: date
+   *               preferredAreaId:
+   *                 type: string
+   *     responses:
+   *       200:
+   *         description: Profile updated successfully
+   *       400:
+   *         description: Validation error
+   *       401:
+   *         description: Unauthorized
+   *       409:
+   *         description: Email conflict
+   */
+  router.patch('/me', validate({ body: updateProfileSchema }), controller.updateProfile);
+
+  /**
+   * @openapi
+   * /users/addresses:
+   *   get:
+   *     summary: List all saved addresses for current user
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: List of user addresses
+   *       401:
+   *         description: Unauthorized
+   */
+  router.get('/addresses', controller.getAddresses);
+
+  /**
+   * @openapi
+   * /users/addresses:
+   *   post:
+   *     summary: Create a new shipping address
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [areaId, recipientName, recipientPhone, street, building]
+   *             properties:
+   *               areaId:
+   *                 type: string
+   *               label:
+   *                 type: string
+   *                 default: Home
+   *               recipientName:
+   *                 type: string
+   *               recipientPhone:
+   *                 type: string
+   *               street:
+   *                 type: string
+   *               building:
+   *                 type: string
+   *               floor:
+   *                 type: string
+   *               apartment:
+   *                 type: string
+   *               landmark:
+   *                 type: string
+   *               isDefault:
+   *                 type: boolean
+   *     responses:
+   *       201:
+   *         description: Address created successfully
+   *       400:
+   *         description: Validation error or invalid area
+   *       401:
+   *         description: Unauthorized
+   */
+  router.post('/addresses', validate({ body: createAddressSchema }), controller.createAddress);
+
+  /**
+   * @openapi
+   * /users/addresses/{id}:
+   *   patch:
+   *     summary: Update an existing address
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - in: path
+   *         name: id
+   *         required: true
+   *         schema:
+   *           type: string
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             properties:
+   *               areaId:
+   *                 type: string
+   *               label:
+   *                 type: string
+   *               recipientName:
+   *                 type: string
+   *               recipientPhone:
+   *                 type: string
+   *               street:
+   *                 type: string
+   *               building:
+   *                 type: string
+   *               floor:
+   *                 type: string
+   *               apartment:
+   *                 type: string
+   *               landmark:
+   *                 type: string
+   *               isDefault:
+   *                 type: boolean
+   *     responses:
+   *       200:
+   *         description: Address updated successfully
+   *       400:
+   *         description: Validation error
+   *       401:
+   *         description: Unauthorized
+   *       403:
+   *         description: Forbidden - cannot edit another user's address
+   *       404:
+   *         description: Address not found
+   */
+  router.patch(
+    '/addresses/:id',
+    validate({ params: addressIdParamSchema, body: updateAddressSchema }),
+    controller.updateAddress,
+  );
+
+  /**
+   * @openapi
+   * /users/addresses/{id}:
+   *   delete:
+   *     summary: Delete an address
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - in: path
+   *         name: id
+   *         required: true
+   *         schema:
+   *           type: string
+   *     responses:
+   *       200:
+   *         description: Address deleted successfully
+   *       401:
+   *         description: Unauthorized
+   *       403:
+   *         description: Forbidden - cannot delete another user's address
+   *       404:
+   *         description: Address not found
+   */
+  router.delete(
+    '/addresses/:id',
+    validate({ params: addressIdParamSchema }),
+    controller.deleteAddress,
+  );
+
+  /**
+   * @openapi
+   * /users/addresses/{id}/default:
+   *   patch:
+   *     summary: Set an address as the default address
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - in: path
+   *         name: id
+   *         required: true
+   *         schema:
+   *           type: string
+   *     responses:
+   *       200:
+   *         description: Default address set successfully
+   *       401:
+   *         description: Unauthorized
+   *       403:
+   *         description: Forbidden - cannot modify another user's address
+   *       404:
+   *         description: Address not found
+   */
+  router.patch(
+    '/addresses/:id/default',
+    validate({ params: addressIdParamSchema }),
+    controller.setDefaultAddress,
+  );
+
+  return router;
+}

@@ -1,0 +1,101 @@
+import type { Request, Response } from 'express';
+
+import { AppError } from '../../common/errors/AppError.js';
+import { getValidated } from '../../common/middlewares/validation.middleware.js';
+import { sendSuccess } from '../../common/utils/response.js';
+import type { OrderActor, OrdersService } from './orders.service.js';
+import type {
+  AdminOrderListQueryInput,
+  CreateOrderBodyInput,
+  OrderIdParamInput,
+  OrderListQueryInput,
+  UpdateOrderStatusBodyInput,
+} from './orders.validation.js';
+
+export class OrdersController {
+  constructor(private readonly ordersService: OrdersService) {}
+
+  /**
+   * Creates a cash-on-delivery order from the current user's cart.
+   * POST /api/orders
+   */
+  createOrder = async (req: Request, res: Response): Promise<void> => {
+    const actor = this.requireActor(req);
+    const body = getValidated<CreateOrderBodyInput>(req, 'body');
+    const result = await this.ordersService.createOrder(actor.id, body);
+    sendSuccess(res, result, 'Order placed successfully', 201);
+  };
+
+  /**
+   * Lists the current user's orders.
+   * GET /api/orders
+   */
+  getMyOrders = async (req: Request, res: Response): Promise<void> => {
+    const actor = this.requireActor(req);
+    const query = getValidated<OrderListQueryInput>(req, 'query');
+    const result = await this.ordersService.getMyOrders(actor.id, query);
+    sendSuccess(res, result, 'Orders retrieved successfully', 200);
+  };
+
+  /**
+   * Retrieves order details (own orders for customers, any order for admins).
+   * GET /api/orders/:id
+   */
+  getOrderDetails = async (req: Request, res: Response): Promise<void> => {
+    const actor = this.requireActor(req);
+    const params = getValidated<OrderIdParamInput>(req, 'params');
+    const result = await this.ordersService.getOrderDetails(actor, params.id);
+    sendSuccess(res, result, 'Order retrieved successfully', 200);
+  };
+
+  /**
+   * Cancels the current user's pending order.
+   * DELETE /api/orders/:id
+   */
+  cancelOrder = async (req: Request, res: Response): Promise<void> => {
+    const actor = this.requireActor(req);
+    const params = getValidated<OrderIdParamInput>(req, 'params');
+    const result = await this.ordersService.cancelOrder(actor.id, params.id);
+    sendSuccess(res, result, 'Order cancelled successfully', 200);
+  };
+
+  /**
+   * Lists all orders with pagination and optional status filter.
+   * GET /api/orders/admin/all
+   */
+  getAllOrders = async (req: Request, res: Response): Promise<void> => {
+    const query = getValidated<AdminOrderListQueryInput>(req, 'query');
+    const result = await this.ordersService.getAllOrders(query);
+    sendSuccess(res, result, 'Orders retrieved successfully', 200);
+  };
+
+  /**
+   * Confirms a pending order and deducts inventory.
+   * PATCH /api/orders/:id/confirm
+   */
+  confirmOrder = async (req: Request, res: Response): Promise<void> => {
+    const actor = this.requireActor(req);
+    const params = getValidated<OrderIdParamInput>(req, 'params');
+    const result = await this.ordersService.confirmOrder(actor.id, params.id);
+    sendSuccess(res, result, 'Order confirmed successfully', 200);
+  };
+
+  /**
+   * Advances an order along the fulfillment lifecycle.
+   * PATCH /api/orders/:id/status
+   */
+  updateOrderStatus = async (req: Request, res: Response): Promise<void> => {
+    const actor = this.requireActor(req);
+    const params = getValidated<OrderIdParamInput>(req, 'params');
+    const body = getValidated<UpdateOrderStatusBodyInput>(req, 'body');
+    const result = await this.ordersService.updateOrderStatus(actor.id, params.id, body);
+    sendSuccess(res, result, 'Order status updated successfully', 200);
+  };
+
+  private requireActor(req: Request): OrderActor {
+    if (!req.user) {
+      throw AppError.unauthorized('Authentication required');
+    }
+    return { id: req.user.id, role: req.user.role };
+  }
+}

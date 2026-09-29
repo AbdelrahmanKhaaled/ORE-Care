@@ -1,0 +1,276 @@
+import type {
+  Address,
+  Area,
+  City,
+  Prisma,
+  User,
+  UserProfile,
+} from '../../generated/prisma/client.js';
+import type { PrismaClient } from '../../database/prisma.js';
+import type { Gender } from '../../generated/prisma/enums.js';
+
+export type UserWithProfileAndArea = User & {
+  profile: (UserProfile & { preferredArea?: (Area & { city?: City | null }) | null }) | null;
+};
+
+export type AddressWithArea = Address & {
+  area: Area & { city?: City | null };
+};
+
+export interface UpdateUserProfilePayload {
+  fullName?: string;
+  email?: string | null;
+  profile?: {
+    avatarUrl?: string | null;
+    gender?: Gender | null;
+    dateOfBirth?: Date | null;
+    preferredAreaId?: string | null;
+  };
+}
+
+export class UsersRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  /**
+   * Finds a user by ID with attached user profile and preferred area details.
+   */
+  async getUserById(id: string): Promise<UserWithProfileAndArea | null> {
+    return this.prisma.user.findUnique({
+      where: { id },
+      include: {
+        profile: {
+          include: {
+            preferredArea: {
+              include: {
+                city: true,
+              },
+            },
+          },
+        },
+      },
+    }) as Promise<UserWithProfileAndArea | null>;
+  }
+
+  /**
+   * Finds a user's profile by userId.
+   */
+  async getUserProfile(userId: string): Promise<(UserProfile & { preferredArea?: (Area & { city?: City | null }) | null }) | null> {
+    return this.prisma.userProfile.findUnique({
+      where: { userId },
+      include: {
+        preferredArea: {
+          include: {
+            city: true,
+          },
+        },
+      },
+    }) as Promise<(UserProfile & { preferredArea?: (Area & { city?: City | null }) | null }) | null>;
+  }
+
+  /**
+   * Finds a user by email to check for uniqueness conflicts.
+   */
+  async findUserByEmail(email: string): Promise<User | null> {
+    return this.prisma.user.findUnique({
+      where: { email },
+    });
+  }
+
+  /**
+   * Updates user and userProfile in the database.
+   */
+  async updateUserProfile(
+    userId: string,
+    payload: UpdateUserProfilePayload,
+  ): Promise<UserWithProfileAndArea> {
+    const updateUserData: Prisma.UserUpdateInput = {};
+    if (payload.fullName !== undefined) updateUserData.fullName = payload.fullName;
+    if (payload.email !== undefined) updateUserData.email = payload.email;
+
+    if (payload.profile) {
+      updateUserData.profile = {
+        upsert: {
+          create: {
+            avatarUrl: payload.profile.avatarUrl,
+            gender: payload.profile.gender,
+            dateOfBirth: payload.profile.dateOfBirth,
+            preferredAreaId: payload.profile.preferredAreaId,
+          },
+          update: {
+            avatarUrl: payload.profile.avatarUrl,
+            gender: payload.profile.gender,
+            dateOfBirth: payload.profile.dateOfBirth,
+            preferredAreaId: payload.profile.preferredAreaId,
+          },
+        },
+      };
+    }
+
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: updateUserData,
+      include: {
+        profile: {
+          include: {
+            preferredArea: {
+              include: {
+                city: true,
+              },
+            },
+          },
+        },
+      },
+    }) as Promise<UserWithProfileAndArea>;
+  }
+
+  /**
+   * Retrieves all addresses owned by a user, ordered by isDefault DESC and createdAt DESC.
+   */
+  async getUserAddresses(userId: string): Promise<AddressWithArea[]> {
+    return this.prisma.address.findMany({
+      where: { userId },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      include: {
+        area: {
+          include: {
+            city: true,
+          },
+        },
+      },
+    }) as Promise<AddressWithArea[]>;
+  }
+
+  /**
+   * Finds a specific address by its unique ID with area and city information.
+   */
+  async getAddressById(id: string): Promise<AddressWithArea | null> {
+    return this.prisma.address.findUnique({
+      where: { id },
+      include: {
+        area: {
+          include: {
+            city: true,
+          },
+        },
+      },
+    }) as Promise<AddressWithArea | null>;
+  }
+
+  /**
+   * Creates a new address record.
+   */
+  async createAddress(data: Prisma.AddressUncheckedCreateInput): Promise<AddressWithArea> {
+    return this.prisma.address.create({
+      data,
+      include: {
+        area: {
+          include: {
+            city: true,
+          },
+        },
+      },
+    }) as Promise<AddressWithArea>;
+  }
+
+  /**
+   * Updates an address record by ID.
+   */
+  async updateAddress(
+    id: string,
+    data: Prisma.AddressUncheckedUpdateInput,
+  ): Promise<AddressWithArea> {
+    return this.prisma.address.update({
+      where: { id },
+      data,
+      include: {
+        area: {
+          include: {
+            city: true,
+          },
+        },
+      },
+    }) as Promise<AddressWithArea>;
+  }
+
+  /**
+   * Deletes an address by its ID.
+   */
+  async deleteAddress(id: string): Promise<Address> {
+    return this.prisma.address.delete({
+      where: { id },
+    });
+  }
+
+  /**
+   * Unsets the default flag on all addresses belonging to the user.
+   */
+  async clearDefaultAddresses(userId: string, exceptAddressId?: string): Promise<Prisma.BatchPayload> {
+    return this.prisma.address.updateMany({
+      where: {
+        userId,
+        ...(exceptAddressId ? { id: { not: exceptAddressId } } : {}),
+        isDefault: true,
+      },
+      data: {
+        isDefault: false,
+      },
+    });
+  }
+
+  /**
+   * Sets a specific address as default while clearing default flags on all other user addresses.
+   */
+  async setDefaultAddress(userId: string, addressId: string): Promise<AddressWithArea> {
+    await this.clearDefaultAddresses(userId, addressId);
+
+    return this.prisma.address.update({
+      where: { id: addressId },
+      data: { isDefault: true },
+      include: {
+        area: {
+          include: {
+            city: true,
+          },
+        },
+      },
+    }) as Promise<AddressWithArea>;
+  }
+
+  /**
+   * Counts the total number of addresses owned by a user.
+   */
+  async countUserAddresses(userId: string): Promise<number> {
+    return this.prisma.address.count({
+      where: { userId },
+    });
+  }
+
+  /**
+   * Finds the most recently created address for a user.
+   */
+  async findFirstUserAddress(userId: string): Promise<AddressWithArea | null> {
+    return this.prisma.address.findFirst({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        area: {
+          include: {
+            city: true,
+          },
+        },
+      },
+    }) as Promise<AddressWithArea | null>;
+  }
+
+  /**
+   * Looks up an area by its ID including city relation.
+   */
+  async findAreaById(id: string): Promise<(Area & { city?: City | null }) | null> {
+    return this.prisma.area.findUnique({
+      where: { id },
+      include: {
+        city: true,
+      },
+    });
+  }
+}
