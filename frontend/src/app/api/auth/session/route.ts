@@ -1,8 +1,14 @@
 import { NextResponse } from "next/server";
 
 import { REFRESH_COOKIE } from "@/lib/constants";
-import { backendPost, readRefreshToken, refreshCookieOptions, userFromAccessToken } from "@/lib/server-api";
-import type { AuthTokens } from "@/types/auth";
+import {
+  backendGetOptional,
+  backendPost,
+  readRefreshToken,
+  refreshCookieOptions,
+  userFromAccessToken,
+} from "@/lib/server-api";
+import type { AdminUser, AuthTokens } from "@/types/auth";
 import { ApiError } from "@/types/api-error";
 
 /** Restores an admin session from the httpOnly refresh cookie and rotates it. */
@@ -14,7 +20,9 @@ export async function GET() {
 
   try {
     const tokens = await backendPost<AuthTokens>("/auth/refresh", { refreshToken });
-    const user = userFromAccessToken(tokens.accessToken);
+    // The JWT has no display name, so the header would show the email after a reload without this lookup.
+    const profile = await backendGetOptional<Partial<AdminUser>>("/users/me", tokens.accessToken);
+    const user = userFromAccessToken(tokens.accessToken, profile);
     const response = NextResponse.json({
       success: true,
       data: { user, accessToken: tokens.accessToken },
@@ -22,17 +30,19 @@ export async function GET() {
     response.cookies.set(REFRESH_COOKIE, tokens.refreshToken, refreshCookieOptions());
     return response;
   } catch (error) {
-    const response =
-      error instanceof ApiError
-        ? NextResponse.json(
-            { success: false, message: error.message, code: error.code, errors: error.errors },
-            { status: error.status || 401 },
-          )
-        : NextResponse.json(
-            { success: false, message: "Unable to reach the ORÈ CARE API", code: "NETWORK_ERROR", errors: [] },
-            { status: 502 },
-          );
-    response.cookies.delete(REFRESH_COOKIE);
-    return response;
+    // Only a rejected token ends the session; an unreachable API keeps the cookie so a retry can succeed.
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      const response = NextResponse.json(
+        { success: false, message: error.message, code: error.code, errors: error.errors },
+        { status: error.status === 403 ? 403 : 401 },
+      );
+      response.cookies.delete(REFRESH_COOKIE);
+      return response;
+    }
+
+    return NextResponse.json(
+      { success: false, message: "Unable to reach the ORÈ CARE API", code: "NETWORK_ERROR", errors: [] },
+      { status: 503 },
+    );
   }
 }

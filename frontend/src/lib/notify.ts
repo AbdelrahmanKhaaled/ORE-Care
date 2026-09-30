@@ -9,3 +9,7 @@ export function notifyError(error: unknown, fallback = "Something went wrong") {
 export function notifySuccess(message: string) {
   toast.success(message);
 }
+
+export function notifyWarning(message: string) {
+  toast.warning(message);
+}

@@ -410,7 +410,7 @@ export function createAdminRoutes(
    * /admin/orders/{id}/status:
    *   patch:
    *     summary: Move an order to the next status
-   *     description: CONFIRMED confirms a PENDING order (deducts stock); later statuses follow the order flow.
+   *     description: CONFIRMED confirms a PENDING order (deducts stock); CANCELLED cancels a PENDING order (note becomes the cancel reason); later statuses follow the order flow.
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
@@ -424,7 +424,7 @@ export function createAdminRoutes(
    *             type: object
    *             required: [status]
    *             properties:
-   *               status: { type: string, enum: [CONFIRMED, PREPARING, OUT_FOR_DELIVERY, DELIVERED] }
+   *               status: { type: string, enum: [CONFIRMED, PREPARING, OUT_FOR_DELIVERY, DELIVERED, CANCELLED] }
    *               note: { type: string, maxLength: 255 }
    *     responses:
    *       200:

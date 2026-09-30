@@ -8,6 +8,7 @@ import { generateUuidV7 } from '@/common/utils/uuid.js';
 import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
 import type { PrismaClient } from '@/database/prisma.js';
+import { createOrdersModule } from '@/modules/orders/orders.module.js';
 
 type Role = 'CUSTOMER' | 'ADMIN' | 'SUPER_ADMIN';
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -65,6 +66,7 @@ function createInMemoryOrdersPrisma() {
 
   const toOrderDetail = (order: Row) => ({
     ...order,
+    user: { email: byId(state.users, order.userId)?.email ?? null },
     items: state.orderItems
       .filter((i) => i.orderId === order.id)
       .sort((a, b) => a.id.localeCompare(b.id))
@@ -193,7 +195,9 @@ function createInMemoryOrdersPrisma() {
               totalAmount: o.totalAmount,
               currency: o.currency,
               placedAt: o.placedAt,
-              payments: detail.payments.map((p) => ({ status: p.status })),
+              customerName: o.customerName,
+              customerPhone: o.customerPhone,
+              payments: detail.payments.map((p) => ({ method: p.method, status: p.status })),
               _count: { items: detail.items.length },
             };
           }),
@@ -421,7 +425,7 @@ describe('Orders Module Integration Tests', () => {
         discountAmount: 0,
         deliveryFee: 0,
         totalAmount: 800.97,
-        customer: { name: 'Sarah Nour', phone: expect.stringMatching(/^\+2010/) },
+        customer: { name: 'Sarah Nour', phone: expect.stringMatching(/^\+2010/), email: null },
         payment: { method: 'CASH_ON_DELIVERY', status: 'PENDING', amount: 800.97, paidAt: null },
         deliveryAddress: {
           recipientName: 'Sarah Nour',
@@ -580,6 +584,9 @@ describe('Orders Module Integration Tests', () => {
         totalAmount: 800.97,
         currency: 'EGP',
         itemCount: 2,
+        customerName: expect.any(String),
+        customerPhone: expect.any(String),
+        paymentMethod: 'CASH_ON_DELIVERY',
         paymentStatus: 'PENDING',
         placedAt: expect.any(String),
       });
@@ -619,6 +626,33 @@ describe('Orders Module Integration Tests', () => {
       const res = await request(app).delete(`/api/orders/${order.id}`).set(auth(customer.token));
 
       expect(res.status).toBe(409);
+      expect(db.state.orders[0]?.status).toBe('CONFIRMED');
+    });
+
+    it('admin cancels any PENDING order with a reason and no inventory movements', async () => {
+      const order = await placeDefaultOrder();
+      const { service } = createOrdersModule({ database: db as unknown as PrismaClient });
+
+      const detail = await service.cancelOrderAsAdmin(admin.id, order.id, 'Customer unreachable');
+
+      expect(detail.status).toBe('CANCELLED');
+      expect(detail.cancelReason).toBe('Customer unreachable');
+      expect(detail.payment?.status).toBe('CANCELLED');
+      expect(detail.statusHistory.at(-1)).toMatchObject({
+        fromStatus: 'PENDING',
+        toStatus: 'CANCELLED',
+        note: 'Customer unreachable',
+      });
+      expect(db.state.statusHistory.at(-1)?.changedBy).toBe(admin.id);
+      expect(db.state.movements).toHaveLength(0);
+    });
+
+    it('admin cannot cancel a CONFIRMED order (409)', async () => {
+      const order = await placeDefaultOrder();
+      await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
+      const { service } = createOrdersModule({ database: db as unknown as PrismaClient });
+
+      await expect(service.cancelOrderAsAdmin(admin.id, order.id)).rejects.toMatchObject({ statusCode: 409 });
       expect(db.state.orders[0]?.status).toBe('CONFIRMED');
     });
   });

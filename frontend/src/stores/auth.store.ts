@@ -2,7 +2,12 @@ import { create } from "zustand";
 
 import type { AdminUser } from "@/types/auth";
 
-export type AuthStatus = "unknown" | "authenticated" | "anonymous";
+/**
+ * - `unknown`: session restore has not finished yet.
+ * - `unavailable`: a refresh cookie exists but the API could not be reached, so the
+ *   session is neither confirmed nor revoked. The cookie is kept and the shell offers a retry.
+ */
+export type AuthStatus = "unknown" | "authenticated" | "anonymous" | "unavailable";
 
 interface AuthState {
   status: AuthStatus;
@@ -10,6 +15,8 @@ interface AuthState {
   accessToken: string | null;
   setSession: (user: AdminUser, accessToken: string) => void;
   clearSession: () => void;
+  markRestoring: () => void;
+  markUnavailable: () => void;
 }
 
 /**
@@ -23,4 +30,6 @@ export const useAuthStore = create<AuthState>((set) => ({
   accessToken: null,
   setSession: (user, accessToken) => set({ status: "authenticated", user, accessToken }),
   clearSession: () => set({ status: "anonymous", user: null, accessToken: null }),
+  markRestoring: () => set({ status: "unknown" }),
+  markUnavailable: () => set({ status: "unavailable", accessToken: null }),
 }));

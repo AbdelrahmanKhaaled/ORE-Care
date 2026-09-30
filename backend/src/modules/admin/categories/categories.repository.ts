@@ -13,6 +13,7 @@ const categorySelect = {
   createdAt: true,
   updatedAt: true,
   deletedAt: true,
+  parent: { select: { id: true, name: true } },
   _count: {
     select: {
       productCategories: { where: { product: { deletedAt: null } } },

@@ -159,6 +159,7 @@ function toCategoryResponse(category: AdminCategoryRecord): AdminCategoryRespons
   return {
     id: category.id,
     parentId: category.parentId,
+    parent: category.parent ? { id: category.parent.id, name: category.parent.name } : null,
     name: category.name,
     slug: category.slug,
     description: category.description,

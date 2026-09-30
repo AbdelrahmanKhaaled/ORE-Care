@@ -131,7 +131,13 @@ export function buildFullApp(db: PrismaStub): Express {
 }
 
 export interface ServiceMocks {
-  ordersService: { getAllOrders: Mock; getOrderDetails: Mock; confirmOrder: Mock; updateOrderStatus: Mock };
+  ordersService: {
+    getAllOrders: Mock;
+    getOrderDetails: Mock;
+    confirmOrder: Mock;
+    updateOrderStatus: Mock;
+    cancelOrderAsAdmin: Mock;
+  };
   inventoryService: { adjustStock: Mock; getVariantMovements: Mock };
   reviewsService: { moderateReview: Mock };
 }
@@ -143,6 +149,7 @@ export function createServiceMocks(): ServiceMocks {
       getOrderDetails: vi.fn(),
       confirmOrder: vi.fn(),
       updateOrderStatus: vi.fn(),
+      cancelOrderAsAdmin: vi.fn(),
     },
     inventoryService: { adjustStock: vi.fn(), getVariantMovements: vi.fn() },
     reviewsService: { moderateReview: vi.fn() },

@@ -18,9 +18,12 @@ function hashPassword(password: string): string {
 }
 
 export async function seedAdmin(prisma: PrismaClient): Promise<AdminSeedResult> {
+  // const email = process.env.DEV_ADMIN_EMAIL ?? 'admind@orecare.com';
   const email = process.env.DEV_ADMIN_EMAIL ?? 'admin@orecare.com';
   const phoneE164 = process.env.DEV_ADMIN_PHONE ?? '+201000000000';
-  const plainPassword = process.env.DEV_ADMIN_PASSWORD ?? 'Admin@OreCare2026!';
+  const plainPassword = process.env.DEV_ADMIN_PASSWORD ?? 'Admin@123456';
+  // const plainPassword = process.env.DEV_ADMIN_PASSWORD ?? 'Admind@OreCare2026!';
+  // const plainPassword = process.env.DEV_ADMIN_PASSWORD ?? 'Admin!@#123';
   const fullName = 'ORÈ CARE Administrator';
 
   // Find preferred area (e.g. New Cairo)

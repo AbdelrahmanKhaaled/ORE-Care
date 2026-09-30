@@ -74,7 +74,10 @@ export interface AdminProductSummary {
   brand: AdminLabel;
   primaryImage: string | null;
   variantCount: number;
+  skus: string[];
+  categories: AdminLabel[];
   minPrice: number | null;
+  maxPrice: number | null;
   totalStock: number;
   ratingAvg: number;
   ratingCount: number;
@@ -116,6 +119,7 @@ export interface AdminProductDetail extends AdminProductSummary {
 export interface AdminCategoryResponse {
   id: string;
   parentId: string | null;
+  parent: AdminLabel | null;
   name: string;
   slug: string;
   description: string | null;

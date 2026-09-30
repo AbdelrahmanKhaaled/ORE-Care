@@ -19,6 +19,9 @@ export interface OrderSummaryResponse {
   totalAmount: number;
   currency: string;
   itemCount: number;
+  customerName: string;
+  customerPhone: string;
+  paymentMethod: PaymentMethod | null;
   paymentStatus: PaymentStatus | null;
   placedAt: Date | string;
 }
@@ -69,6 +72,7 @@ export interface OrderDetailResponse {
   customer: {
     name: string;
     phone: string;
+    email: string | null;
   };
   notes: string | null;
   deliveryAddress: OrderAddressSnapshot | null;

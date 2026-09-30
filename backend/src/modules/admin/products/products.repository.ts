@@ -17,7 +17,11 @@ const productSummarySelect = {
   deletedAt: true,
   brand: { select: { id: true, name: true } },
   images: { select: { url: true }, orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }], take: 1 },
-  variants: { select: { price: true, isActive: true, inventory: { select: { quantityOnHand: true } } } },
+  variants: {
+    select: { sku: true, price: true, isActive: true, inventory: { select: { quantityOnHand: true } } },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  },
+  categories: { select: { category: { select: { id: true, name: true } } } },
 } satisfies Prisma.ProductSelect;
 
 const labelSelect = { id: true, code: true, name: true } satisfies Prisma.SkinTypeSelect;
@@ -110,7 +114,11 @@ export class AdminProductsRepository {
       ...(filters.brandId !== undefined && { brandId: filters.brandId }),
       ...(filters.categoryId !== undefined && { categories: { some: { categoryId: filters.categoryId } } }),
       ...(filters.search !== undefined && {
-        OR: [{ name: { contains: filters.search } }, { slug: { contains: filters.search } }],
+        OR: [
+          { name: { contains: filters.search } },
+          { slug: { contains: filters.search } },
+          { variants: { some: { sku: { contains: filters.search } } } },
+        ],
       }),
     };
 

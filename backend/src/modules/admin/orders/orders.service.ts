@@ -44,7 +44,9 @@ export class AdminOrdersService {
     const updated =
       input.status === OrderStatus.CONFIRMED
         ? await this.ordersService.confirmOrder(actor.id, orderId)
-        : await this.ordersService.updateOrderStatus(actor.id, orderId, input);
+        : input.status === OrderStatus.CANCELLED
+          ? await this.ordersService.cancelOrderAsAdmin(actor.id, orderId, input.note)
+          : await this.ordersService.updateOrderStatus(actor.id, orderId, input);
 
     await this.auditService.log({
       ...audit,

@@ -2,7 +2,7 @@ import axios, { type AxiosError, type InternalAxiosRequestConfig } from "axios";
 
 import { publicEnv } from "@/lib/env";
 import { useAuthStore } from "@/stores/auth.store";
-import { ApiError } from "@/types/api-error";
+import { ApiError, isApiError } from "@/types/api-error";
 import type { LoginResult } from "@/types/auth";
 
 interface RetriableConfig extends InternalAxiosRequestConfig {
@@ -28,8 +28,11 @@ api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     const config = error.config as RetriableConfig | undefined;
-    if (error.response?.status !== 401 || !config || config._retry) {
-      throw ApiError.fromBody(error.response?.status ?? 0, error.response?.data ?? error.message);
+    if (!error.response) {
+      throw new ApiError("Unable to reach the ORÈ CARE API", 0, "NETWORK_ERROR");
+    }
+    if (error.response.status !== 401 || !config || config._retry) {
+      throw ApiError.fromBody(error.response.status, error.response.data);
     }
 
     config._retry = true;
@@ -43,7 +46,11 @@ api.interceptors.response.use(
   },
 );
 
-/** Calls the same-origin refresh route, which rotates the httpOnly cookie. */
+/**
+ * Calls the same-origin refresh route, which rotates the httpOnly cookie.
+ * A revoked or expired session (401/403) signs the user out; a network failure is
+ * rethrown untouched so a flaky connection never ends a valid session.
+ */
 export async function refreshAccessToken(): Promise<string | null> {
   if (!refreshInFlight) {
     refreshInFlight = restoreSession()
@@ -55,11 +62,52 @@ export async function refreshAccessToken(): Promise<string | null> {
         useAuthStore.getState().setSession(session.user, session.accessToken);
         return session.accessToken;
       })
+      .catch((error: unknown) => {
+        if (isSessionRejected(error)) {
+          useAuthStore.getState().clearSession();
+          return null;
+        }
+        throw error;
+      })
       .finally(() => {
         refreshInFlight = null;
       });
   }
   return refreshInFlight;
+}
+
+/** First-load restore used by `AuthProvider` and the shell's "try again" button. */
+export async function bootstrapSession(): Promise<void> {
+  const store = useAuthStore.getState();
+  if (store.status === "unavailable") store.markRestoring();
+
+  try {
+    const session = await restoreSession();
+    if (session) store.setSession(session.user, session.accessToken);
+    else store.clearSession();
+  } catch (error) {
+    if (isSessionRejected(error)) store.clearSession();
+    else store.markUnavailable();
+  }
+}
+
+let endSessionInFlight: Promise<void> | null = null;
+
+/** Ends the session everywhere: clears the refresh cookie first so the route proxy lets `/login` render. */
+export function endSession(): Promise<void> {
+  if (!endSessionInFlight) {
+    endSessionInFlight = fetch("/api/auth/logout", { method: "POST" })
+      .then(() => undefined, () => undefined)
+      .finally(() => {
+        useAuthStore.getState().clearSession();
+        endSessionInFlight = null;
+      });
+  }
+  return endSessionInFlight;
+}
+
+function isSessionRejected(error: unknown): boolean {
+  return isApiError(error) && (error.status === 401 || error.status === 403);
 }
 
 let sessionInFlight: Promise<LoginResult | null> | null = null;

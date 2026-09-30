@@ -280,6 +280,7 @@ export const ADMIN_ORDER_TARGET_STATUSES = [
   OrderStatus.PREPARING,
   OrderStatus.OUT_FOR_DELIVERY,
   OrderStatus.DELIVERED,
+  OrderStatus.CANCELLED,
 ] as const;
 
 export const adminOrderStatusSchema = z.object({

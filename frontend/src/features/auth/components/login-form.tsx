@@ -22,6 +22,12 @@ const loginSchema = z.object({
 
 type LoginValues = z.infer<typeof loginSchema>;
 
+/** Only same-origin absolute paths are accepted, so `?next=` cannot redirect off-site. */
+function safeNextPath(search: string): string {
+  const next = new URLSearchParams(search).get("next");
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
+}
+
 export function LoginForm() {
   const router = useRouter();
   const setSession = useAuthStore((state) => state.setSession);
@@ -40,7 +46,7 @@ export function LoginForm() {
     try {
       const session = await loginAdmin(values);
       setSession(session.user, session.accessToken);
-      router.replace("/");
+      router.replace(safeNextPath(window.location.search));
     } catch (error) {
       notifyError(error, "Sign in failed");
     }
@@ -66,7 +72,14 @@ export function LoginForm() {
         <Field data-invalid={errors.password ? true : undefined}>
           <div className="flex items-center justify-between gap-2">
             <FieldLabel htmlFor="current-password">Password</FieldLabel>
-            <Button type="button" variant="ghost" size="xs" onClick={() => setShowPassword((current) => !current)}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-pressed={showPassword}
+              aria-controls="current-password"
+              onClick={() => setShowPassword((current) => !current)}
+            >
               {showPassword ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
               {showPassword ? "Hide" : "Show"}
             </Button>

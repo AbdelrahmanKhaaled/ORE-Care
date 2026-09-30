@@ -73,6 +73,22 @@ const SKIN_CONCERNS = [
     sortOrder: 8,
     isActive: true,
   },
+  {
+    code: 'AGING',
+    name: 'Premature Aging & Loss of Elasticity',
+    description: 'Loss of firmness, structural collagen thinning, and deep expression contours.',
+    iconUrl: '/assets/icons/skin-concerns/wrinkles.svg',
+    sortOrder: 9,
+    isActive: true,
+  },
+  {
+    code: 'PIGMENTATION',
+    name: 'Hyperpigmentation & Melasma',
+    description: 'Persistent dark patches, sun-induced pigmentation, and localized discoloration.',
+    iconUrl: '/assets/icons/skin-concerns/dark-spots.svg',
+    sortOrder: 10,
+    isActive: true,
+  },
 ];
 
 export async function seedSkinConcerns(prisma: PrismaClient): Promise<SeedResult> {

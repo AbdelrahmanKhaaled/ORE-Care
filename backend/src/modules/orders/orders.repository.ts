@@ -82,6 +82,7 @@ const orderDetailSelect = {
   totalAmount: true,
   customerName: true,
   customerPhone: true,
+  user: { select: { email: true } },
   notes: true,
   placedAt: true,
   completedAt: true,
@@ -136,10 +137,12 @@ const orderSummarySelect = {
   totalAmount: true,
   currency: true,
   placedAt: true,
+  customerName: true,
+  customerPhone: true,
   payments: {
     orderBy: { createdAt: 'desc' },
     take: 1,
-    select: { status: true },
+    select: { method: true, status: true },
   },
   _count: { select: { items: true } },
 } satisfies Prisma.OrderSelect;

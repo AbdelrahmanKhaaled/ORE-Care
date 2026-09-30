@@ -29,6 +29,7 @@ interface BrandFixture {
 interface CategoryFixture {
   id: string;
   parentId: string | null;
+  parent?: { id: string; name: string } | null;
   name: string;
   slug: string;
   description: string | null;
@@ -216,7 +217,10 @@ describe('Admin Module – catalog management', () => {
         brand: { id: brand.id, name: 'Glow Lab' },
         primaryImage: 'https://cdn.example.com/a.jpg',
         variantCount: 3,
+        skus: ['SKU-1', 'SKU-1', 'SKU-1'],
+        categories: [],
         minPrice: 199.99,
+        maxPrice: 350,
         totalStock: 10,
         ratingAvg: 4.5,
       });
@@ -226,6 +230,8 @@ describe('Admin Module – catalog management', () => {
           where: expect.objectContaining({ deletedAt: null, status: 'DRAFT', OR: expect.any(Array) }),
         }),
       );
+      const where = db.product!.findMany!.mock.calls[0]![0].where;
+      expect(where.OR).toContainEqual({ variants: { some: { sku: { contains: 'serum' } } } });
     });
 
     it('can include soft-deleted products', async () => {
@@ -438,13 +444,18 @@ describe('Admin Module – catalog management', () => {
     });
 
     it('lists categories with product and child counts', async () => {
-      db.category!.findMany!.mockResolvedValue([categoryFixture({ _count: { productCategories: 4, children: 1 } })]);
-      db.category!.count!.mockResolvedValue(1);
+      const parent = { id: generateUuidV7(), name: 'Skincare' };
+      db.category!.findMany!.mockResolvedValue([
+        categoryFixture({ parentId: parent.id, parent, _count: { productCategories: 4, children: 1 } }),
+        categoryFixture({ slug: 'skincare' }),
+      ]);
+      db.category!.count!.mockResolvedValue(2);
 
       const res = await get('/categories?isActive=true');
 
       expect(res.status).toBe(200);
-      expect(res.body.data.items[0]).toMatchObject({ name: 'Serums', productCount: 4, childCount: 1 });
+      expect(res.body.data.items[0]).toMatchObject({ name: 'Serums', productCount: 4, childCount: 1, parent });
+      expect(res.body.data.items[1].parent).toBeNull();
       expect(res.body.data.items[0]).not.toHaveProperty('deletedAt');
     });
 

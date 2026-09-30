@@ -117,13 +117,31 @@ describe('Admin Module – operations', () => {
       });
     });
 
+    it('cancels a pending order via admin cancellation with the note as reason', async () => {
+      services.ordersService.cancelOrderAsAdmin.mockResolvedValue({ ...detail, status: 'CANCELLED' });
+
+      const res = await as(admin.token).patch(`/orders/${orderId}/status`, {
+        status: 'CANCELLED',
+        note: 'Customer unreachable',
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.status).toBe('CANCELLED');
+      expect(services.ordersService.cancelOrderAsAdmin).toHaveBeenCalledWith(
+        admin.user.id,
+        orderId,
+        'Customer unreachable',
+      );
+      expect(services.ordersService.updateOrderStatus).not.toHaveBeenCalled();
+    });
+
     it('propagates business errors from the Orders module', async () => {
       services.ordersService.confirmOrder.mockRejectedValue(AppError.conflict('Insufficient stock'));
       const res = await as(admin.token).patch(`/orders/${orderId}/status`, { status: 'CONFIRMED' });
       expect(res.status).toBe(409);
     });
 
-    it.each(['PENDING', 'CANCELLED', 'PICKED_UP', 'SHIPPED'])('rejects target status %s (422)', async (status) => {
+    it.each(['PENDING', 'PICKED_UP', 'SHIPPED'])('rejects target status %s (422)', async (status) => {
       const res = await as(admin.token).patch(`/orders/${orderId}/status`, { status });
       expect(res.status).toBe(422);
     });

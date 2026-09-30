@@ -22,7 +22,12 @@ export const metadata: Metadata = {
     default: publicEnv.NEXT_PUBLIC_APP_NAME,
     template: `%s | ${publicEnv.NEXT_PUBLIC_APP_NAME}`,
   },
-  description: "ORÈ CARE admin dashboard.",
+  description: "ORÈ CARE clinical skincare operations and admin workspace.",
+  icons: {
+    icon: "/images/ore-care-logo.png",
+    shortcut: "/images/ore-care-logo.png",
+    apple: "/images/ore-care-logo.png",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

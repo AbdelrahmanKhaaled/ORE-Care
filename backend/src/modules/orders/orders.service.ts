@@ -196,49 +196,7 @@ export class OrdersService {
    * stock is only deducted on confirmation.
    */
   async cancelOrder(userId: string, orderId: string): Promise<OrderDetailResponse> {
-    await this.ordersRepository.runInTransaction(async (tx) => {
-      const order = await this.ordersRepository.getOrderById(orderId, tx);
-
-      if (!order || order.userId !== userId) {
-        throw AppError.notFound('Order not found');
-      }
-
-      if (order.status !== OrderStatus.PENDING) {
-        throw AppError.conflict(`Only PENDING orders can be cancelled (current status: ${order.status})`);
-      }
-
-      await this.transitionOrThrow(
-        orderId,
-        OrderStatus.PENDING,
-        {
-          status: OrderStatus.CANCELLED,
-          cancelledAt: new Date(),
-          cancelReason: 'Cancelled by customer',
-        },
-        tx,
-      );
-
-      await this.ordersRepository.updateOrderPayments(
-        orderId,
-        PaymentStatus.PENDING,
-        { status: PaymentStatus.CANCELLED },
-        tx,
-      );
-
-      await this.ordersRepository.createStatusHistory(
-        {
-          id: generateUuidV7(),
-          orderId,
-          fromStatus: OrderStatus.PENDING,
-          toStatus: OrderStatus.CANCELLED,
-          note: 'Cancelled by customer',
-          changedBy: userId,
-        },
-        tx,
-      );
-    });
-
-    return this.getOrderResponseOrFail(orderId);
+    return this.cancelPendingOrder(orderId, userId, 'Cancelled by customer', userId);
   }
 
   // ---------------------------------------------------------------------------
@@ -293,6 +251,14 @@ export class OrdersService {
     });
 
     return this.getOrderResponseOrFail(orderId);
+  }
+
+  /**
+   * Cancels any customer's PENDING order on their behalf. Confirmed orders have already
+   * deducted stock, so they cannot be cancelled here.
+   */
+  async cancelOrderAsAdmin(adminId: string, orderId: string, note?: string): Promise<OrderDetailResponse> {
+    return this.cancelPendingOrder(orderId, adminId, note ?? 'Cancelled by admin');
   }
 
   /**
@@ -365,6 +331,57 @@ export class OrdersService {
   // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------
+
+  /**
+   * PENDING -> CANCELLED. No inventory movement is created because stock is only
+   * deducted on confirmation. `ownerId` restricts the order to one customer.
+   */
+  private async cancelPendingOrder(
+    orderId: string,
+    actorId: string,
+    reason: string,
+    ownerId?: string,
+  ): Promise<OrderDetailResponse> {
+    await this.ordersRepository.runInTransaction(async (tx) => {
+      const order = await this.ordersRepository.getOrderById(orderId, tx);
+
+      if (!order || (ownerId !== undefined && order.userId !== ownerId)) {
+        throw AppError.notFound('Order not found');
+      }
+
+      if (order.status !== OrderStatus.PENDING) {
+        throw AppError.conflict(`Only PENDING orders can be cancelled (current status: ${order.status})`);
+      }
+
+      await this.transitionOrThrow(
+        orderId,
+        OrderStatus.PENDING,
+        { status: OrderStatus.CANCELLED, cancelledAt: new Date(), cancelReason: reason },
+        tx,
+      );
+
+      await this.ordersRepository.updateOrderPayments(
+        orderId,
+        PaymentStatus.PENDING,
+        { status: PaymentStatus.CANCELLED },
+        tx,
+      );
+
+      await this.ordersRepository.createStatusHistory(
+        {
+          id: generateUuidV7(),
+          orderId,
+          fromStatus: OrderStatus.PENDING,
+          toStatus: OrderStatus.CANCELLED,
+          note: reason,
+          changedBy: actorId,
+        },
+        tx,
+      );
+    });
+
+    return this.getOrderResponseOrFail(orderId);
+  }
 
   private assertCartItemsOrderable(items: CheckoutCartItem[]): void {
     const problems: UnavailableCartItem[] = [];
@@ -519,6 +536,9 @@ export class OrdersService {
       totalAmount: Number(order.totalAmount),
       currency: order.currency,
       itemCount: order._count.items,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      paymentMethod: order.payments[0]?.method ?? null,
       paymentStatus: order.payments[0]?.status ?? null,
       placedAt: order.placedAt,
     };
@@ -540,6 +560,7 @@ export class OrdersService {
       customer: {
         name: order.customerName,
         phone: order.customerPhone,
+        email: order.user?.email ?? null,
       },
       notes: order.notes,
       deliveryAddress: order.delivery

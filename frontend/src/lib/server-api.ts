@@ -55,6 +55,21 @@ export async function backendPost<TData>(path: string, body: unknown): Promise<T
   return payload.data;
 }
 
+/** Authenticated GET used for best-effort profile lookups; returns `undefined` on any failure. */
+export async function backendGetOptional<TData>(path: string, accessToken: string): Promise<TData | undefined> {
+  try {
+    const response = await fetch(`${publicEnv.NEXT_PUBLIC_API_URL}${path}`, {
+      method: "GET",
+      headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+    });
+    const payload: unknown = await response.json();
+    return response.ok && isSuccess<TData>(payload) ? payload.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function userFromAccessToken(accessToken: string, profile?: Partial<AdminUser>): AdminUser {
   const claims = decodeJwt(accessToken);
   if (!claims.userId || !isAdminRole(claims.role)) {
