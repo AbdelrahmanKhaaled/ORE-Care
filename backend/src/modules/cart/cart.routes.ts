@@ -2,6 +2,7 @@ import { Router, type RequestHandler } from 'express';
 
 import { authenticate as defaultAuthenticate } from '../../common/middlewares/auth.middleware.js';
 import { validate } from '../../common/middlewares/validation.middleware.js';
+import { applyCouponSchema } from '../coupons/coupons.validation.js';
 import type { CartController } from './cart.controller.js';
 import {
   addCartItemSchema,
@@ -162,6 +163,58 @@ export function createCartRoutes(
     validate({ params: cartItemIdParamSchema }),
     controller.removeItem,
   );
+
+  /**
+   * @openapi
+   * /cart/coupon:
+   *   post:
+   *     summary: Apply a coupon code to the current user's cart
+   *     description: >
+   *       The code is matched case-insensitively and validated against the cart (active, dates, minimum
+   *       order, total and per-customer limits). The discount is computed server-side and returned in
+   *       `summary.couponDiscount` / `summary.total` and in `coupon`. A rejected code leaves the current
+   *       coupon in place. Repeated failed attempts are rate limited (429, reason COUPON_ATTEMPTS_EXCEEDED).
+   *     tags: [Cart]
+   *     security:
+   *       - BearerAuth: []
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [code]
+   *             properties:
+   *               code: { type: string, maxLength: 40 }
+   *     responses:
+   *       200:
+   *         description: Updated cart with the coupon applied
+   *       400:
+   *         description: The cart is empty (reason CART_EMPTY)
+   *       401:
+   *         description: Unauthorized
+   *       409:
+   *         description: >
+   *           Coupon refused; `details.reason` is one of COUPON_NOT_FOUND, COUPON_INACTIVE, COUPON_NOT_STARTED,
+   *           COUPON_EXPIRED, COUPON_USAGE_LIMIT_REACHED, COUPON_PER_USER_LIMIT_REACHED, COUPON_MIN_ORDER_NOT_MET
+   *           (with minOrderAmount and shortfallAmount)
+   *       422:
+   *         description: Validation error
+   *       429:
+   *         description: Too many failed attempts
+   *   delete:
+   *     summary: Remove the coupon from the current user's cart
+   *     tags: [Cart]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: Updated cart without a coupon
+   *       401:
+   *         description: Unauthorized
+   */
+  router.post('/coupon', validate({ body: applyCouponSchema }), controller.applyCoupon);
+  router.delete('/coupon', controller.removeCoupon);
 
   return router;
 }

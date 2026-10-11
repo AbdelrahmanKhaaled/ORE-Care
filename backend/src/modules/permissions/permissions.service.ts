@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { AppError } from '../../common/errors/AppError.js';
 import { hashPassword } from '../../common/utils/password.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
@@ -7,7 +9,13 @@ import type { AuditService } from '../audit/audit.service.js';
 import type { AuditActorContext } from '../audit/audit.types.js';
 import type { AdminActor } from '../admin/admin.types.js';
 import type { PermissionsRepository, PermissionRecord } from './permissions.repository.js';
-import type { AdminPermissionView, CreatedAdmin, PermissionModuleGroup, PermissionSummary } from './permissions.types.js';
+import type {
+  AdminPermissionView,
+  CreatedAdmin,
+  MyPermissionsView,
+  PermissionModuleGroup,
+  PermissionSummary,
+} from './permissions.types.js';
 import type { CreateAdminBodyInput, UpdateAdminPermissionsBodyInput } from './permissions.validation.js';
 
 function isUniqueConstraintError(error: unknown): boolean {
@@ -23,6 +31,13 @@ function toSummary(permission: PermissionRecord): PermissionSummary {
   return { code: permission.code, name: permission.name, description: permission.description };
 }
 
+const FULL_ACCESS_VERSION = 'full-access';
+
+/** Stable token for a permission set, independent of order. */
+export function permissionsVersion(codes: readonly string[]): string {
+  return createHash('sha256').update([...codes].sort().join(',')).digest('hex').slice(0, 16);
+}
+
 export class PermissionsService {
   constructor(
     private readonly permissionsRepository: PermissionsRepository,
@@ -34,6 +49,7 @@ export class PermissionsService {
     return modules.map((module) => ({
       module: module.name,
       code: module.code,
+      description: module.description,
       permissions: module.permissions.map(toSummary),
     }));
   }
@@ -41,7 +57,7 @@ export class PermissionsService {
   async getAdminPermissions(userId: string): Promise<AdminPermissionView> {
     const account = await this.requireAccount(userId);
     if (account.role === UserRole.SUPER_ADMIN) {
-      return { userId: account.id, role: account.role, fullAccess: true, permissions: [] };
+      return { userId: account.id, role: account.role, fullAccess: true, version: FULL_ACCESS_VERSION, permissions: [] };
     }
 
     const assigned = await this.permissionsRepository.listAssigned(userId);
@@ -49,12 +65,25 @@ export class PermissionsService {
       userId: account.id,
       role: account.role,
       fullAccess: false,
+      version: permissionsVersion(assigned.map((permission) => permission.code)),
       permissions: assigned.map((permission) => ({
         code: permission.code,
         name: permission.name,
         description: permission.description,
         module: permission.moduleName,
       })),
+    };
+  }
+
+  /** Reads the role from the database, not the token, so a demoted account sees no access. */
+  async getMyPermissions(actor: AdminActor): Promise<MyPermissionsView> {
+    const view = await this.getAdminPermissions(actor.id);
+    return {
+      userId: view.userId,
+      role: view.role,
+      fullAccess: view.fullAccess,
+      version: view.version,
+      permissions: view.permissions.map((permission) => permission.code),
     };
   }
 
@@ -66,8 +95,9 @@ export class PermissionsService {
     this.assertSuperAdmin(actor);
 
     const email = input.email.toLowerCase();
-    const phone = normalizePhone(input.phone);
-    const permissions = await this.resolvePermissions(input.permissions);
+    const phone = this.parsePhone(input.phone);
+    const role = input.role ?? UserRole.ADMIN;
+    const permissions = role === UserRole.SUPER_ADMIN ? [] : await this.resolvePermissions(input.permissions ?? []);
 
     const existing = await this.permissionsRepository.findByEmailOrPhone(email, phone.phoneE164);
     if (existing) {
@@ -86,6 +116,7 @@ export class PermissionsService {
         phoneCountryCode: phone.countryCode,
         phoneNumber: phone.nationalNumber,
         phoneE164: phone.phoneE164,
+        role,
         permissionIds: permissions.map((permission) => permission.id),
       });
     } catch (error) {
@@ -142,6 +173,11 @@ export class PermissionsService {
     const previousCodes = await this.permissionsRepository.replacePermissions(
       userId,
       permissions.map((permission) => permission.id),
+      (currentCodes) => {
+        if (input.expectedVersion && input.expectedVersion !== permissionsVersion(currentCodes)) {
+          throw AppError.conflict('These permissions were changed by someone else. Reload them and try again.');
+        }
+      },
     );
     const nextCodes = permissions.map((permission) => permission.code).sort();
 
@@ -156,6 +192,17 @@ export class PermissionsService {
     });
 
     return this.getAdminPermissions(userId);
+  }
+
+  private parsePhone(raw: string) {
+    try {
+      return normalizePhone(raw);
+    } catch (error) {
+      if (error instanceof AppError) {
+        throw AppError.validation([{ location: 'body', path: 'phone', message: error.message }]);
+      }
+      throw error;
+    }
   }
 
   private assertSuperAdmin(actor: AdminActor): void {

@@ -1,13 +1,20 @@
 import { Router, type RequestHandler } from 'express';
 
 import { authenticate as defaultAuthenticate } from '../../common/middlewares/auth.middleware.js';
+import type { PermissionGuard } from '../../common/middlewares/permission.middleware.js';
 import { requireRole } from '../../common/middlewares/role.middleware.js';
 import { validate } from '../../common/middlewares/validation.middleware.js';
 import { createAuditRoutes } from '../audit/audit.routes.js';
 import type { AuditController } from '../audit/audit.controller.js';
+import type { AdminCouponsController } from '../coupons/coupons.controller.js';
+import { createAdminCouponsRoutes } from '../coupons/coupons.routes.js';
+import type { AdminLoyaltyController } from '../loyalty/loyalty.controller.js';
+import { createAdminLoyaltyRoutes } from '../loyalty/loyalty.routes.js';
 import { PermissionCode } from '../permissions/permissions.catalog.js';
 import type { PermissionsController } from '../permissions/permissions.controller.js';
 import { createPermissionsRoutes } from '../permissions/permissions.routes.js';
+import type { UploadsController } from '../uploads/uploads.controller.js';
+import { createUploadsRoutes } from '../uploads/uploads.routes.js';
 import type { AnalyticsController } from './analytics/analytics.controller.js';
 import type { AdminBrandsController } from './brands/brands.controller.js';
 import type { AdminCategoriesController } from './categories/categories.controller.js';
@@ -41,6 +48,28 @@ import {
   variantIdParamSchema,
 } from './admin.validation.js';
 
+/**
+ * Brand and category lists are lookups for the product screens (filters and
+ * the product form) and the category parent picker, so product and category
+ * editors may read them without the brand/category view permission. Detail
+ * and write endpoints keep their own codes.
+ */
+const BRAND_LOOKUP_CODES = [
+  PermissionCode.BRANDS_VIEW,
+  PermissionCode.PRODUCTS_VIEW,
+  PermissionCode.PRODUCTS_CREATE,
+  PermissionCode.PRODUCTS_UPDATE,
+] as const;
+
+const CATEGORY_LOOKUP_CODES = [
+  PermissionCode.CATEGORIES_VIEW,
+  PermissionCode.CATEGORIES_CREATE,
+  PermissionCode.CATEGORIES_UPDATE,
+  PermissionCode.PRODUCTS_VIEW,
+  PermissionCode.PRODUCTS_CREATE,
+  PermissionCode.PRODUCTS_UPDATE,
+] as const;
+
 export interface AdminControllers {
   dashboard: DashboardController;
   products: AdminProductsController;
@@ -53,6 +82,9 @@ export interface AdminControllers {
   analytics: AnalyticsController;
   permissions: PermissionsController;
   audit: AuditController;
+  loyalty: AdminLoyaltyController;
+  coupons: AdminCouponsController;
+  uploads: UploadsController;
 }
 
 /**
@@ -67,17 +99,34 @@ export interface AdminControllers {
 export function createAdminRoutes(
   controllers: AdminControllers,
   authMiddleware: RequestHandler = defaultAuthenticate,
-  permit: (permissionCode: string) => RequestHandler,
+  permit: PermissionGuard,
 ): Router {
   const router = Router();
-  const { dashboard, products, categories, brands, orders, users, inventory, reviews, analytics, permissions, audit } =
-    controllers;
+  const {
+    dashboard,
+    products,
+    categories,
+    brands,
+    orders,
+    users,
+    inventory,
+    reviews,
+    analytics,
+    permissions,
+    audit,
+    loyalty,
+    coupons,
+    uploads,
+  } = controllers;
 
   // Every admin endpoint requires an authenticated ADMIN or SUPER_ADMIN.
   // Route-level permit() runs before validate() so a missing permission never reaches Zod.
   router.use(authMiddleware, requireRole('ADMIN', 'SUPER_ADMIN'));
   router.use(createPermissionsRoutes(permissions, permit));
   router.use(createAuditRoutes(audit, permit));
+  router.use(createAdminLoyaltyRoutes(loyalty, permit));
+  router.use(createAdminCouponsRoutes(coupons, permit));
+  router.use(createUploadsRoutes(uploads, permit));
 
   // ---------------------------------------------------------------------------
   // Dashboard & analytics
@@ -105,7 +154,8 @@ export function createAdminRoutes(
    * @openapi
    * /admin/analytics:
    *   get:
-   *     summary: Sales, top products/categories, customer and skin statistics
+   *     summary: Sales summary and trend, top products/categories, customer and skin statistics
+   *     description: The sales trend is bucketed by day (≤ 62 days), week (≤ 1 year) or month, in UTC.
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
@@ -291,7 +341,7 @@ export function createAdminRoutes(
    *       409:
    *         description: Category has sub-categories
    */
-  router.get('/categories', permit(PermissionCode.CATEGORIES_VIEW), validate({ query: categoryListQuerySchema }), categories.list);
+  router.get('/categories', permit(CATEGORY_LOOKUP_CODES), validate({ query: categoryListQuerySchema }), categories.list);
   router.post('/categories', permit(PermissionCode.CATEGORIES_CREATE), validate({ body: createCategorySchema }), categories.create);
   router.get('/categories/:id', permit(PermissionCode.CATEGORIES_VIEW), validate({ params: idParamSchema }), categories.getById);
   router.patch(
@@ -363,7 +413,7 @@ export function createAdminRoutes(
    *       409:
    *         description: Brand still has products
    */
-  router.get('/brands', permit(PermissionCode.BRANDS_VIEW), validate({ query: brandListQuerySchema }), brands.list);
+  router.get('/brands', permit(BRAND_LOOKUP_CODES), validate({ query: brandListQuerySchema }), brands.list);
   router.post('/brands', permit(PermissionCode.BRANDS_CREATE), validate({ body: createBrandSchema }), brands.create);
   router.get('/brands/:id', permit(PermissionCode.BRANDS_VIEW), validate({ params: idParamSchema }), brands.getById);
   router.patch(
@@ -523,7 +573,8 @@ export function createAdminRoutes(
    *       - BearerAuth: []
    *     parameters:
    *       - { in: query, name: search, schema: { type: string }, description: SKU or product name }
-   *       - { in: query, name: lowStock, schema: { type: boolean } }
+   *       - { in: query, name: lowStock, schema: { type: boolean }, description: At or below threshold, including empty }
+   *       - { in: query, name: stockStatus, schema: { type: string, enum: [low, out] }, description: "low = 1..threshold, out = 0" }
    *     responses:
    *       200:
    *         description: Paginated inventory
@@ -537,7 +588,7 @@ export function createAdminRoutes(
    *       - { in: path, name: variantId, required: true, schema: { type: string, format: uuid } }
    *     responses:
    *       200:
-   *         description: Paginated movements
+   *         description: Variant stock summary plus paginated movements with performer names
    *       404:
    *         description: Variant not found
    * /admin/inventory/{variantId}/adjust:
@@ -583,6 +634,7 @@ export function createAdminRoutes(
    *     security:
    *       - BearerAuth: []
    *     parameters:
+   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: Reviewer name, product name or comment }
    *       - { in: query, name: status, schema: { type: string, enum: [PUBLISHED, HIDDEN] } }
    *       - { in: query, name: productId, schema: { type: string, format: uuid } }
    *       - { in: query, name: rating, schema: { type: integer, minimum: 1, maximum: 5 } }

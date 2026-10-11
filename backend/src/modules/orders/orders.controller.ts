@@ -3,17 +3,25 @@ import type { Request, Response } from 'express';
 import { AppError } from '../../common/errors/AppError.js';
 import { getValidated } from '../../common/middlewares/validation.middleware.js';
 import { sendSuccess } from '../../common/utils/response.js';
+import { OrderStatus } from '../../generated/prisma/enums.js';
+import { auditContextFromRequest } from '../audit/audit.context.js';
+import type { AuditService } from '../audit/audit.service.js';
+import { orderStatusAuditEntry, previousStatusOf } from './orders.audit.js';
 import type { OrderActor, OrdersService } from './orders.service.js';
 import type {
   AdminOrderListQueryInput,
   CreateOrderBodyInput,
+  CreateOrderReviewBodyInput,
   OrderIdParamInput,
   OrderListQueryInput,
   UpdateOrderStatusBodyInput,
 } from './orders.validation.js';
 
 export class OrdersController {
-  constructor(private readonly ordersService: OrdersService) {}
+  constructor(
+    private readonly ordersService: OrdersService,
+    private readonly auditService: AuditService,
+  ) {}
 
   /**
    * Creates a cash-on-delivery order from the current user's cart.
@@ -24,6 +32,17 @@ export class OrdersController {
     const body = getValidated<CreateOrderBodyInput>(req, 'body');
     const result = await this.ordersService.createOrder(actor.id, body);
     sendSuccess(res, result, 'Order placed successfully', 201);
+  };
+
+  /**
+   * Prices the current cart for an address without placing the order.
+   * POST /api/orders/preview
+   */
+  previewOrder = async (req: Request, res: Response): Promise<void> => {
+    const actor = this.requireActor(req);
+    const body = getValidated<CreateOrderBodyInput>(req, 'body');
+    const result = await this.ordersService.previewOrder(actor.id, body);
+    sendSuccess(res, result, 'Order preview calculated successfully', 200);
   };
 
   /**
@@ -60,6 +79,29 @@ export class OrdersController {
   };
 
   /**
+   * Rates the current user's delivered order.
+   * POST /api/orders/:id/review
+   */
+  createOrderReview = async (req: Request, res: Response): Promise<void> => {
+    const actor = this.requireActor(req);
+    const params = getValidated<OrderIdParamInput>(req, 'params');
+    const body = getValidated<CreateOrderReviewBodyInput>(req, 'body');
+    const result = await this.ordersService.createOrderReview(actor.id, params.id, body);
+    sendSuccess(res, result, 'Order rated successfully', 201);
+  };
+
+  /**
+   * Adds the products of the current user's order to their cart at today's prices.
+   * POST /api/orders/:id/reorder
+   */
+  reorder = async (req: Request, res: Response): Promise<void> => {
+    const actor = this.requireActor(req);
+    const params = getValidated<OrderIdParamInput>(req, 'params');
+    const result = await this.ordersService.reorder(actor.id, params.id);
+    sendSuccess(res, result, 'Order products added to your cart', 200);
+  };
+
+  /**
    * Lists all orders with pagination and optional status filter.
    * GET /api/orders/admin/all
    */
@@ -77,6 +119,10 @@ export class OrdersController {
     const actor = this.requireActor(req);
     const params = getValidated<OrderIdParamInput>(req, 'params');
     const result = await this.ordersService.confirmOrder(actor.id, params.id);
+    await this.auditService.log({
+      ...auditContextFromRequest(req),
+      ...orderStatusAuditEntry(result, OrderStatus.PENDING),
+    });
     sendSuccess(res, result, 'Order confirmed successfully', 200);
   };
 
@@ -89,6 +135,10 @@ export class OrdersController {
     const params = getValidated<OrderIdParamInput>(req, 'params');
     const body = getValidated<UpdateOrderStatusBodyInput>(req, 'body');
     const result = await this.ordersService.updateOrderStatus(actor.id, params.id, body);
+    await this.auditService.log({
+      ...auditContextFromRequest(req),
+      ...orderStatusAuditEntry(result, previousStatusOf(result), body.note),
+    });
     sendSuccess(res, result, 'Order status updated successfully', 200);
   };
 

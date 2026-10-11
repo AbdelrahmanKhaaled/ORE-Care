@@ -59,6 +59,9 @@ function createInMemoryInventoryPrisma() {
   const variants: VariantFixture[] = [];
   const inventories: InventoryFixture[] = [];
   const movements: MovementFixture[] = [];
+  const grants: Array<{ userId: string; code: string }> = [];
+  const auditLogs: Array<Record<string, unknown>> = [];
+  const auditControl = { fail: false };
 
   const mockPrisma = {
     $queryRaw: vi.fn().mockResolvedValue([{ 1: 1 }]),
@@ -76,6 +79,11 @@ function createInMemoryInventoryPrisma() {
     }),
     user: {
       findUnique: vi.fn(async ({ where }) => users.find((u) => u.id === where.id) ?? null),
+    },
+    adminPermission: {
+      findFirst: vi.fn(async ({ where }) =>
+        grants.some((g) => g.userId === where.userId && g.code === where.permission.code) ? { id: 'grant' } : null,
+      ),
     },
     productVariant: {
       findUnique: vi.fn(async ({ where }) => {
@@ -135,7 +143,14 @@ function createInMemoryInventoryPrisma() {
       }),
       count: vi.fn(async ({ where }) => movements.filter((m) => m.variantId === where.variantId).length),
     },
-    fixtures: { users, products, variants, inventories, movements },
+    adminAuditLog: {
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        if (auditControl.fail) throw new Error('audit store unavailable');
+        auditLogs.push(data);
+        return data;
+      }),
+    },
+    fixtures: { users, products, variants, inventories, movements, grants, auditLogs, auditControl },
   };
 
   return mockPrisma;
@@ -200,6 +215,10 @@ describe('Inventory Module Integration Tests', () => {
 
     customer = seedUser(mockPrisma, 'CUSTOMER');
     admin = seedUser(mockPrisma, 'ADMIN');
+    mockPrisma.fixtures.grants.push(
+      { userId: admin.id, code: 'INVENTORY_VIEW' },
+      { userId: admin.id, code: 'INVENTORY_ADJUST' },
+    );
     superAdmin = seedUser(mockPrisma, 'SUPER_ADMIN');
     variantId = seedVariant(mockPrisma, { quantity: 10 });
   });
@@ -544,6 +563,42 @@ describe('Inventory Module Integration Tests', () => {
       expect(res.body.data.movement.performedBy).toBe(admin.id);
     });
 
+    it('rejects an ADMIN without inventory permissions with 403 and leaves stock untouched', async () => {
+      const restricted = seedUser(mockPrisma, 'ADMIN');
+
+      const [adjust, movements] = await Promise.all([
+        request(app)
+          .patch(`/api/inventory/variants/${variantId}/adjust`)
+          .set('Authorization', `Bearer ${restricted.token}`)
+          .send({ quantity: 5, movementType: 'RESTOCK' }),
+        request(app)
+          .get(`/api/inventory/variants/${variantId}/movements`)
+          .set('Authorization', `Bearer ${restricted.token}`),
+      ]);
+
+      expect(adjust.status).toBe(403);
+      expect(movements.status).toBe(403);
+      expect(quantityOf(variantId)).toBe(10);
+      expect(mockPrisma.fixtures.movements).toHaveLength(0);
+    });
+
+    it('requires INVENTORY_ADJUST to adjust even when INVENTORY_VIEW is granted', async () => {
+      const viewer = seedUser(mockPrisma, 'ADMIN');
+      mockPrisma.fixtures.grants.push({ userId: viewer.id, code: 'INVENTORY_VIEW' });
+
+      const movements = await request(app)
+        .get(`/api/inventory/variants/${variantId}/movements`)
+        .set('Authorization', `Bearer ${viewer.token}`);
+      const adjust = await request(app)
+        .patch(`/api/inventory/variants/${variantId}/adjust`)
+        .set('Authorization', `Bearer ${viewer.token}`)
+        .send({ quantity: 5, movementType: 'RESTOCK' });
+
+      expect(movements.status).toBe(200);
+      expect(adjust.status).toBe(403);
+      expect(quantityOf(variantId)).toBe(10);
+    });
+
     it('allows SUPER_ADMIN to adjust stock', async () => {
       const res = await request(app)
         .patch(`/api/inventory/variants/${variantId}/adjust`)
@@ -562,6 +617,61 @@ describe('Inventory Module Integration Tests', () => {
       expect(Object.keys(res.body.data).sort()).toEqual(
         ['inStock', 'lowStockThreshold', 'quantityOnHand', 'variantId'].sort(),
       );
+    });
+  });
+
+  describe('Audit trail', () => {
+    const adjust = (body: Record<string, unknown>, token = admin.token) =>
+      request(app)
+        .patch(`/api/inventory/variants/${variantId}/adjust`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('User-Agent', 'inventory-audit-test')
+        .send(body);
+
+    it('records a STOCK_ADJUSTMENT by the authenticated admin', async () => {
+      const res = await adjust({ quantity: 5, movementType: 'RESTOCK', adminId: superAdmin.id });
+
+      expect(res.status).toBe(200);
+      expect(mockPrisma.fixtures.auditLogs).toHaveLength(1);
+      expect(mockPrisma.fixtures.auditLogs[0]).toMatchObject({
+        admin: { connect: { id: admin.id } },
+        action: 'STOCK_ADJUSTMENT',
+        module: 'INVENTORY',
+        entityType: 'ProductVariant',
+        entityId: variantId,
+        oldValue: { quantityOnHand: 10 },
+        newValue: { quantityOnHand: 15, movementType: 'RESTOCK', quantityDelta: 5 },
+        userAgent: 'inventory-audit-test',
+      });
+    });
+
+    it('records the proxy-resolved client IP, not a spoofed X-Forwarded-For entry', async () => {
+      const res = await request(app)
+        .patch(`/api/inventory/variants/${variantId}/adjust`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .set('X-Forwarded-For', '203.0.113.66, 198.51.100.7')
+        .send({ quantity: 1, movementType: 'RESTOCK' });
+
+      expect(res.status).toBe(200);
+      expect(mockPrisma.fixtures.auditLogs[0]?.ipAddress).toBe('198.51.100.7');
+    });
+
+    it('does not audit a rejected adjustment', async () => {
+      const res = await adjust({ quantity: -50, movementType: 'ADJUSTMENT' });
+
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(quantityOf(variantId)).toBe(10);
+      expect(mockPrisma.fixtures.auditLogs).toHaveLength(0);
+    });
+
+    it('keeps the adjustment when the audit write fails', async () => {
+      mockPrisma.fixtures.auditControl.fail = true;
+      const res = await adjust({ quantity: 3, movementType: 'RESTOCK' });
+
+      expect(res.status).toBe(200);
+      expect(quantityOf(variantId)).toBe(13);
+      expect(mockPrisma.fixtures.movements).toHaveLength(1);
+      expect(mockPrisma.fixtures.auditLogs).toHaveLength(0);
     });
   });
 

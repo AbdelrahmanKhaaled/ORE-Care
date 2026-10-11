@@ -1,27 +1,38 @@
-import type { AuditListQueryInput } from '../permissions/permissions.validation.js';
-import type { AuditRepository } from './audit.repository.js';
-import type { AuditLogInput, AuditLogListItem } from './audit.types.js';
+import { AppError } from '../../common/errors/AppError.js';
+import { logger } from '../../common/utils/logger.js';
+import type { AuditLogRecord, AuditRepository } from './audit.repository.js';
+import { sanitizeAuditValue } from './audit.sanitize.js';
+import type { AuditLogInput, AuditLogResponse, PaginatedAuditLogsResponse } from './audit.types.js';
+import type { AuditListQueryInput } from './audit.validation.js';
 
 export class AuditService {
   constructor(private readonly auditRepository: AuditRepository) {}
 
+  /**
+   * Records an admin action after it succeeded. Never throws: a failed audit write is
+   * logged and must not turn a completed business operation into an error.
+   */
   async log(input: AuditLogInput): Promise<void> {
-    await this.auditRepository.create(input);
+    try {
+      await this.auditRepository.create(sanitizeInput(input));
+    } catch (error) {
+      logger.error(`Failed to write audit log ${input.module}/${input.action}`, error);
+    }
   }
 
-  async list(query: AuditListQueryInput): Promise<{
-    items: AuditLogListItem[];
-    pagination: { page: number; limit: number; total: number; totalPages: number };
-  }> {
-    const skip = (query.page - 1) * query.limit;
+  async list(query: AuditListQueryInput): Promise<PaginatedAuditLogsResponse> {
     const { items, total } = await this.auditRepository.list({
-      skip,
+      skip: (query.page - 1) * query.limit,
       take: query.limit,
+      search: query.search,
       module: query.module,
       action: query.action,
+      actorId: query.actor,
+      from: query.from,
+      to: query.to,
     });
     return {
-      items,
+      items: items.map(toAuditLogResponse),
       pagination: {
         page: query.page,
         limit: query.limit,
@@ -30,4 +41,39 @@ export class AuditService {
       },
     };
   }
+
+  async getById(id: string): Promise<AuditLogResponse> {
+    const record = await this.auditRepository.findById(id);
+    if (!record) {
+      throw AppError.notFound('Audit log not found');
+    }
+    return toAuditLogResponse(record);
+  }
+}
+
+function sanitizeInput(input: AuditLogInput): AuditLogInput {
+  return {
+    ...input,
+    oldValue: sanitizeAuditValue(input.oldValue),
+    newValue: sanitizeAuditValue(input.newValue),
+  };
+}
+
+function toAuditLogResponse(record: AuditLogRecord): AuditLogResponse {
+  return {
+    id: record.id,
+    action: record.action,
+    module: record.module,
+    entityType: record.entityType,
+    entityId: record.entityId,
+    actor: record.admin
+      ? { id: record.admin.id, fullName: record.admin.fullName, email: record.admin.email, role: record.admin.role }
+      : null,
+    oldValue: sanitizeAuditValue(record.oldValue),
+    newValue: sanitizeAuditValue(record.newValue),
+    changes: sanitizeAuditValue(record.changes),
+    ipAddress: record.ipAddress,
+    userAgent: record.userAgent,
+    createdAt: record.createdAt,
+  };
 }

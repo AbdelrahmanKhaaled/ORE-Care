@@ -32,6 +32,20 @@ export type ProductWithRelations = Product & {
   variants: ProductVariant[];
 };
 
+type TargetLabel = { id: string; code: string; name: string };
+
+/** The product page also needs per-variant stock and the skin profile the product targets. */
+export type ProductDetailWithRelations = Omit<ProductWithRelations, 'variants'> & {
+  variants: Array<
+    ProductVariant & { inventory?: { quantityOnHand: number; lowStockThreshold: number } | null }
+  >;
+  skinTypes?: Array<{ skinType: TargetLabel }>;
+  skinConcerns?: Array<{ skinConcern: TargetLabel }>;
+  beautyGoals?: Array<{ beautyGoal: TargetLabel }>;
+};
+
+const targetLabelSelect = { id: true, code: true, name: true } as const;
+
 export class CatalogRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -242,7 +256,7 @@ export class CatalogRepository {
   /**
    * Retrieves an active product by its unique slug.
    */
-  async getProductBySlug(slug: string): Promise<ProductWithRelations | null> {
+  async getProductBySlug(slug: string): Promise<ProductDetailWithRelations | null> {
     return this.prisma.product.findFirst({
       where: {
         slug,
@@ -266,9 +280,24 @@ export class CatalogRepository {
         variants: {
           where: { isActive: true },
           orderBy: { price: 'asc' },
+          include: {
+            inventory: { select: { quantityOnHand: true, lowStockThreshold: true } },
+          },
+        },
+        skinTypes: {
+          where: { skinType: { isActive: true } },
+          select: { skinType: { select: targetLabelSelect } },
+        },
+        skinConcerns: {
+          where: { skinConcern: { isActive: true } },
+          select: { skinConcern: { select: targetLabelSelect } },
+        },
+        beautyGoals: {
+          where: { beautyGoal: { isActive: true } },
+          select: { beautyGoal: { select: targetLabelSelect } },
         },
       },
-    }) as Promise<ProductWithRelations | null>;
+    }) as Promise<ProductDetailWithRelations | null>;
   }
 
   /**

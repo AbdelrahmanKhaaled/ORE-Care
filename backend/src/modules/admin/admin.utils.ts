@@ -2,6 +2,7 @@ import type { Request } from 'express';
 
 import { AppError } from '../../common/errors/AppError.js';
 import type { UserRole } from '../../generated/prisma/enums.js';
+import { auditContextFromRequest } from '../audit/audit.context.js';
 import type { AuditActorContext } from '../audit/audit.types.js';
 import type { AdminActor, PaginationMeta } from './admin.types.js';
 
@@ -21,15 +22,7 @@ export function requireActor(req: Request): AdminActor {
 }
 
 export function requestAudit(req: Request): AuditActorContext {
-  const actor = requireActor(req);
-  const forwarded = req.headers['x-forwarded-for'];
-  const headerIp = Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(',')[0]?.trim();
-  const userAgent = req.headers['user-agent'];
-  return {
-    adminId: actor.id,
-    ipAddress: (headerIp || req.ip || '').slice(0, 45) || null,
-    userAgent: typeof userAgent === 'string' ? userAgent.slice(0, 500) : null,
-  };
+  return auditContextFromRequest(req);
 }
 
 /**

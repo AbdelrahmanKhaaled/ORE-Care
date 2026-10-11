@@ -86,7 +86,7 @@ async function main(): Promise<void> {
     // 10. System Settings & Permissions
     console.log('[14/14] Seeding App Settings & Permission Catalog...');
     const superAdmin = await prisma.user.findFirst({ where: { role: 'SUPER_ADMIN' } });
-    const settingsResult = await seedAppSettings(prisma, superAdmin?.id ?? null);
+    const settingsResult = await seedAppSettings(prisma, superAdmin?.id);
     const permissionsResult = await seedPermissions(prisma);
     console.log(`        ✓ ${settingsResult.total} settings + ${permissionsResult.total} permissions verified`);
 

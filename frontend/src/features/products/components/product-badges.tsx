@@ -7,7 +7,7 @@ import type { ProductStatus } from "@/types/admin";
 export const LOW_STOCK_THRESHOLD = 5;
 
 export function ProductStatusBadge({ status, isDeleted }: { status: ProductStatus; isDeleted?: boolean }) {
-  if (isDeleted) return <StatusBadge variant="archived">Archived</StatusBadge>;
+  if (isDeleted) return <StatusBadge variant="cancelled">Deleted</StatusBadge>;
   return (
     <StatusBadge variant={status === "ACTIVE" ? "active" : status === "DRAFT" ? "draft" : "archived"}>
       {humanizeEnum(status)}

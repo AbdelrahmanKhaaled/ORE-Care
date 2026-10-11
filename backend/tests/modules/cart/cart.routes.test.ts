@@ -101,6 +101,7 @@ function createInMemoryCartPrisma() {
           slug: product.slug,
           status: product.status,
           deletedAt: product.deletedAt,
+          brand: { id: 'brand-1', name: 'Glow Lab', slug: 'glow-lab' },
           images,
         },
       },
@@ -281,7 +282,7 @@ describe('Cart Module Integration Tests', () => {
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data.items).toEqual([]);
-      expect(res.body.data.summary).toEqual({ totalItems: 0, totalPrice: 0 });
+      expect(res.body.data.summary).toEqual({ totalItems: 0, totalPrice: 0, couponDiscount: 0, total: 0 });
       expect(mockPrisma.fixtures.carts).toHaveLength(1);
       expect(mockPrisma.fixtures.carts[0]?.userId).toBe(userA.id);
       expect(res.body.data.id).toBe(mockPrisma.fixtures.carts[0]?.id);
@@ -330,8 +331,11 @@ describe('Cart Module Integration Tests', () => {
         slug: expect.stringContaining('hydrating-serum'),
       });
       expect(second).toMatchObject({ variantId: secondVariantId, quantity: 3, unitPrice: 99.99, subtotal: 299.97 });
+      expect(first.brand).toEqual({ id: 'brand-1', name: 'Glow Lab', slug: 'glow-lab' });
+      expect(first).toMatchObject({ availableQuantity: 10, unavailableReason: null });
+      expect(second).toMatchObject({ availableQuantity: 5, unavailableReason: null });
 
-      expect(res.body.data.summary).toEqual({ totalItems: 5, totalPrice: 800.97 });
+      expect(res.body.data.summary).toEqual({ totalItems: 5, totalPrice: 800.97, couponDiscount: 0, total: 800.97 });
     });
 
     it('flags items that became unavailable without exposing inventory records', async () => {
@@ -343,11 +347,41 @@ describe('Cart Module Integration Tests', () => {
       const item = res.body.data.items[0];
 
       expect(item.isAvailable).toBe(false);
+      expect(item.unavailableReason).toBe('INSUFFICIENT_STOCK');
+      expect(item.availableQuantity).toBe(2);
       expect(item.inventory).toBeUndefined();
       expect(item.quantityOnHand).toBeUndefined();
       expect(item.variant).toBeUndefined();
       expect(item.cartId).toBeUndefined();
       expect(res.body.data.userId).toBeUndefined();
+    });
+
+    it('explains why a line cannot be checked out', async () => {
+      const soldOutId = seedVariant(mockPrisma, { stock: 5 });
+      const deactivatedId = seedVariant(mockPrisma, { stock: 5 });
+      const archivedId = seedVariant(mockPrisma, { stock: 5 });
+      const plentyId = seedVariant(mockPrisma, { stock: 500 });
+      for (const id of [soldOutId, deactivatedId, archivedId, plentyId]) {
+        await addItem(userA.token, { variantId: id, quantity: 1 });
+      }
+
+      const { inventories, variants, products } = mockPrisma.fixtures;
+      const soldOut = inventories.find((i) => i.variantId === soldOutId);
+      if (soldOut) soldOut.quantityOnHand = 0;
+      const deactivated = variants.find((v) => v.id === deactivatedId);
+      if (deactivated) deactivated.isActive = false;
+      const archivedProductId = variants.find((v) => v.id === archivedId)?.productId;
+      const archived = products.find((p) => p.id === archivedProductId);
+      if (archived) archived.status = 'ARCHIVED';
+
+      const res = await request(app).get('/api/cart').set('Authorization', `Bearer ${userA.token}`);
+      const byVariant = (id: string) =>
+        res.body.data.items.find((item: { variantId: string }) => item.variantId === id);
+
+      expect(byVariant(soldOutId)).toMatchObject({ unavailableReason: 'OUT_OF_STOCK', availableQuantity: 0, isAvailable: false });
+      expect(byVariant(deactivatedId)).toMatchObject({ unavailableReason: 'VARIANT_UNAVAILABLE', isAvailable: false });
+      expect(byVariant(archivedId)).toMatchObject({ unavailableReason: 'PRODUCT_UNAVAILABLE', isAvailable: false });
+      expect(byVariant(plentyId)).toMatchObject({ unavailableReason: null, availableQuantity: 99, isAvailable: true });
     });
   });
 
@@ -361,7 +395,7 @@ describe('Cart Module Integration Tests', () => {
       expect(res.status).toBe(200);
       expect(res.body.data.items).toHaveLength(1);
       expect(res.body.data.items[0]).toMatchObject({ variantId, quantity: 2, subtotal: 501 });
-      expect(res.body.data.summary).toEqual({ totalItems: 2, totalPrice: 501 });
+      expect(res.body.data.summary).toEqual({ totalItems: 2, totalPrice: 501, couponDiscount: 0, total: 501 });
       expect(mockPrisma.fixtures.cartItems).toHaveLength(1);
     });
 
@@ -479,7 +513,7 @@ describe('Cart Module Integration Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.data.items[0].quantity).toBe(6);
-      expect(res.body.data.summary).toEqual({ totalItems: 6, totalPrice: 1503 });
+      expect(res.body.data.summary).toEqual({ totalItems: 6, totalPrice: 1503, couponDiscount: 0, total: 1503 });
     });
 
     it('removes the item when quantity becomes zero', async () => {
@@ -487,7 +521,7 @@ describe('Cart Module Integration Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.data.items).toEqual([]);
-      expect(res.body.data.summary).toEqual({ totalItems: 0, totalPrice: 0 });
+      expect(res.body.data.summary).toEqual({ totalItems: 0, totalPrice: 0, couponDiscount: 0, total: 0 });
       expect(mockPrisma.fixtures.cartItems).toHaveLength(0);
     });
 
@@ -548,7 +582,7 @@ describe('Cart Module Integration Tests', () => {
       expect(res.status).toBe(200);
       expect(res.body.data.items).toHaveLength(1);
       expect(res.body.data.items[0].variantId).toBe(variantId);
-      expect(res.body.data.summary).toEqual({ totalItems: 1, totalPrice: 250.5 });
+      expect(res.body.data.summary).toEqual({ totalItems: 1, totalPrice: 250.5, couponDiscount: 0, total: 250.5 });
     });
 
     it('clears all items from the cart', async () => {
@@ -560,7 +594,7 @@ describe('Cart Module Integration Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.data.items).toEqual([]);
-      expect(res.body.data.summary).toEqual({ totalItems: 0, totalPrice: 0 });
+      expect(res.body.data.summary).toEqual({ totalItems: 0, totalPrice: 0, couponDiscount: 0, total: 0 });
       expect(mockPrisma.fixtures.cartItems).toHaveLength(0);
       expect(mockPrisma.fixtures.carts).toHaveLength(1);
     });

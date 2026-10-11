@@ -159,6 +159,8 @@ describe('Admin Module – catalog management', () => {
     request(app).patch(`/api/admin${path}`).set(bearer(admin.token)).send(body as object);
   const get = (path: string) => request(app).get(`/api/admin${path}`).set(bearer(admin.token));
   const del = (path: string) => request(app).delete(`/api/admin${path}`).set(bearer(admin.token));
+  const auditWrites = () =>
+    db.adminAuditLog!.create!.mock.calls.map(([args]) => (args as { data: Record<string, unknown> }).data);
 
   beforeEach(() => {
     db = createPrismaStub();
@@ -276,6 +278,14 @@ describe('Admin Module – catalog management', () => {
         expect.objectContaining({ url: 'https://cdn.example.com/2.jpg', isPrimary: false, sortOrder: 1, altText: 'Back' }),
       ]);
       expect(db.$transaction).toHaveBeenCalledTimes(1);
+      expect(auditWrites()).toEqual([
+        expect.objectContaining({
+          admin: { connect: { id: admin.user.id } },
+          action: 'PRODUCT_CREATED',
+          module: 'PRODUCTS',
+          entityId: productData.id,
+        }),
+      ]);
     });
 
     it('sets publishedAt when created as ACTIVE', async () => {
@@ -422,6 +432,9 @@ describe('Admin Module – catalog management', () => {
           select: { id: true },
         });
         expect(db.product!.delete).not.toHaveBeenCalled();
+        expect(auditWrites()).toEqual([
+          expect.objectContaining({ action: 'PRODUCT_DELETED', module: 'PRODUCTS', entityId: existing.id }),
+        ]);
       });
     });
 
@@ -464,6 +477,15 @@ describe('Admin Module – catalog management', () => {
 
       expect(res.status).toBe(201);
       expect(res.body.data).toMatchObject({ name: 'Face Masks', slug: 'face-masks', sortOrder: 2, isActive: true });
+      expect(auditWrites()).toEqual([
+        expect.objectContaining({
+          admin: { connect: { id: admin.user.id } },
+          action: 'CATEGORY_CREATED',
+          module: 'CATEGORIES',
+          entityId: res.body.data.id,
+          newValue: { name: 'Face Masks', slug: 'face-masks', isActive: true },
+        }),
+      ]);
     });
 
     it('rejects an unknown parent (400) and a taken slug (409)', async () => {
@@ -471,6 +493,7 @@ describe('Admin Module – catalog management', () => {
 
       expect((await post('/categories', { name: 'Other', parentId: generateUuidV7() })).status).toBe(400);
       expect((await post('/categories', { name: 'Face Masks' })).status).toBe(409);
+      expect(auditWrites()).toHaveLength(0);
     });
 
     it('prevents hierarchy cycles (400)', async () => {
@@ -492,6 +515,14 @@ describe('Admin Module – catalog management', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.data).toMatchObject({ isActive: false, description: 'Concentrated care' });
+      expect(auditWrites()).toEqual([
+        expect.objectContaining({
+          action: 'CATEGORY_UPDATED',
+          entityId: category.id,
+          oldValue: expect.objectContaining({ isActive: true }),
+          newValue: expect.objectContaining({ isActive: false }),
+        }),
+      ]);
     });
 
     it('soft-deletes a leaf category and refuses one with children (409)', async () => {
@@ -508,6 +539,7 @@ describe('Admin Module – catalog management', () => {
         data: { deletedAt: expect.any(Date), isActive: false },
         select: { id: true },
       });
+      expect(auditWrites()).toEqual([expect.objectContaining({ action: 'CATEGORY_DELETED', entityId: leaf.id })]);
     });
 
     it('returns 404 for unknown or deleted categories', async () => {

@@ -7,6 +7,12 @@ export const adminKeys = {
 
   dashboard: () => ["admin", "dashboard"] as const,
 
+  /** The signed-in admin's own data; excluded when permission changes refetch everything else. */
+  me: {
+    all: ["admin", "me"] as const,
+    permissions: (userId: string) => ["admin", "me", "permissions", userId] as const,
+  },
+
   analytics: (query?: object) => ["admin", "analytics", query ?? {}] as const,
 
   products: {
@@ -24,7 +30,8 @@ export const adminKeys = {
   inventory: {
     all: ["admin", "inventory"] as const,
     list: (query: object) => ["admin", "inventory", "list", query] as const,
-    movements: (variantId: string | null) => ["admin", "inventory", "movements", variantId] as const,
+    movements: (variantId: string | null, query?: object) =>
+      ["admin", "inventory", "movements", variantId, query ?? {}] as const,
   },
 
   users: {
@@ -33,9 +40,35 @@ export const adminKeys = {
     detail: (id: string | null) => ["admin", "users", "detail", id] as const,
   },
 
+  permissions: {
+    all: ["admin", "permissions"] as const,
+    catalog: () => ["admin", "permissions", "catalog"] as const,
+    user: (userId: string) => ["admin", "permissions", "user", userId] as const,
+  },
+
   reviews: {
     all: ["admin", "reviews"] as const,
     list: (query: object) => ["admin", "reviews", "list", query] as const,
+  },
+
+  loyalty: {
+    all: ["admin", "loyalty"] as const,
+    customers: (query: object) => ["admin", "loyalty", "customers", query] as const,
+    customer: (userId: string | null) => ["admin", "loyalty", "customer", userId] as const,
+    transactions: (query: object) => ["admin", "loyalty", "transactions", query] as const,
+  },
+
+  coupons: {
+    all: ["admin", "coupons"] as const,
+    list: (query: object) => ["admin", "coupons", "list", query] as const,
+    detail: (id: string | null) => ["admin", "coupons", "detail", id] as const,
+    redemptions: (query: object) => ["admin", "coupons", "redemptions", query] as const,
+  },
+
+  audit: {
+    all: ["admin", "audit"] as const,
+    list: (query: object) => ["admin", "audit", "list", query] as const,
+    detail: (id: string | null) => ["admin", "audit", "detail", id] as const,
   },
 
   categories: {

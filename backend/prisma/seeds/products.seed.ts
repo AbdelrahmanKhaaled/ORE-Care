@@ -114,7 +114,7 @@ const PRODUCTS_DATA: ProductSeedDef[] = [
     status: 'ACTIVE',
     isFeatured: true,
     images: [
-      { url: 'https://images.unsplash.com/photo-1608248597359-009f45694c92?w=800&h=800&fit=crop&q=80', altText: 'CeraVe Moisturizing Cream Tub' },
+      { url: 'https://images.unsplash.com/photo-1612817288484-6f916006741a?w=800&h=800&fit=crop&q=80', altText: 'CeraVe Moisturizing Cream Tub' },
     ],
     variants: [
       { sku: 'CRV-CREAM-177', sizeValue: 177, sizeUnit: 'ML', price: 380, compareAtPrice: 420, quantityOnHand: 30, lowStockThreshold: 10 },
@@ -137,7 +137,7 @@ const PRODUCTS_DATA: ProductSeedDef[] = [
     status: 'ACTIVE',
     isFeatured: false,
     images: [
-      { url: 'https://images.unsplash.com/photo-1608248597359-009f45694c92?w=800&h=800&fit=crop&q=80', altText: 'CeraVe PM Lotion' },
+      { url: 'https://images.unsplash.com/photo-1612817288484-6f916006741a?w=800&h=800&fit=crop&q=80', altText: 'CeraVe PM Lotion' },
     ],
     variants: [
       { sku: 'CRV-PM-52', sizeValue: 52, sizeUnit: 'ML', price: 460, compareAtPrice: 510, quantityOnHand: 19, lowStockThreshold: 5 },
@@ -272,7 +272,7 @@ const PRODUCTS_DATA: ProductSeedDef[] = [
     status: 'ACTIVE',
     isFeatured: true,
     images: [
-      { url: 'https://images.unsplash.com/photo-1608248597359-009f45694c92?w=800&h=800&fit=crop&q=80', altText: 'Cicaplast Baume B5+ Tube' },
+      { url: 'https://images.unsplash.com/photo-1612817288484-6f916006741a?w=800&h=800&fit=crop&q=80', altText: 'Cicaplast Baume B5+ Tube' },
     ],
     variants: [
       { sku: 'LRP-CICA-40', sizeValue: 40, sizeUnit: 'ML', price: 480, compareAtPrice: 530, quantityOnHand: 50, lowStockThreshold: 12 },
@@ -408,7 +408,7 @@ const PRODUCTS_DATA: ProductSeedDef[] = [
     status: 'ACTIVE',
     isFeatured: true,
     images: [
-      { url: 'https://images.unsplash.com/photo-1608248597359-009f45694c92?w=800&h=800&fit=crop&q=80', altText: 'The Ordinary Niacinamide Dropper' },
+      { url: 'https://images.unsplash.com/photo-1612817288484-6f916006741a?w=800&h=800&fit=crop&q=80', altText: 'The Ordinary Niacinamide Dropper' },
     ],
     variants: [
       { sku: 'ORD-NIA-30', sizeValue: 30, sizeUnit: 'ML', price: 340, compareAtPrice: 390, quantityOnHand: 65, lowStockThreshold: 15 },
@@ -498,7 +498,7 @@ const PRODUCTS_DATA: ProductSeedDef[] = [
     status: 'ACTIVE',
     isFeatured: false,
     images: [
-      { url: 'https://images.unsplash.com/photo-1608248597359-009f45694c92?w=800&h=800&fit=crop&q=80', altText: 'The Ordinary NMF Tube' },
+      { url: 'https://images.unsplash.com/photo-1612817288484-6f916006741a?w=800&h=800&fit=crop&q=80', altText: 'The Ordinary NMF Tube' },
     ],
     variants: [
       { sku: 'ORD-NMF-30', sizeValue: 30, sizeUnit: 'ML', price: 320, compareAtPrice: 360, quantityOnHand: 40, lowStockThreshold: 10 },
@@ -635,7 +635,7 @@ const PRODUCTS_DATA: ProductSeedDef[] = [
     status: 'ACTIVE',
     isFeatured: true,
     images: [
-      { url: 'https://images.unsplash.com/photo-1608248597359-009f45694c92?w=800&h=800&fit=crop&q=80', altText: 'Atoderm Intensive Baume' },
+      { url: 'https://images.unsplash.com/photo-1612817288484-6f916006741a?w=800&h=800&fit=crop&q=80', altText: 'Atoderm Intensive Baume' },
     ],
     variants: [
       { sku: 'BIO-ATO-200', sizeValue: 200, sizeUnit: 'ML', price: 620, compareAtPrice: 690, quantityOnHand: 30, lowStockThreshold: 8 },

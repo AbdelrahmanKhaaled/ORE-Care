@@ -116,19 +116,33 @@ const variantFields = {
   sizeUnit: z.enum(enumValues(SizeUnit)).nullable().optional(),
   price: money('Price'),
   compareAtPrice: money('Compare-at price').nullable().optional(),
+  discountType: z.enum(['PERCENTAGE', 'FIXED_AMOUNT']).nullable().optional(),
+  discountValue: z.number().positive('Discount value must be greater than 0').max(999_999.99).nullable().optional(),
+  discountStartDate: z.coerce.date().nullable().optional(),
+  discountEndDate: z.coerce.date().nullable().optional(),
   isActive: z.boolean().optional(),
 };
 
 const compareAtAbovePrice = (v: { price?: number; compareAtPrice?: number | null }) =>
   v.compareAtPrice === undefined || v.compareAtPrice === null || v.price === undefined || v.compareAtPrice > v.price;
 
+const validDiscountDates = (v: { discountStartDate?: Date | null; discountEndDate?: Date | null }) =>
+  !v.discountStartDate || !v.discountEndDate || v.discountEndDate >= v.discountStartDate;
+
+const validDiscountPercentage = (v: { discountType?: 'PERCENTAGE' | 'FIXED_AMOUNT' | null; discountValue?: number | null }) =>
+  v.discountType !== 'PERCENTAGE' || v.discountValue === undefined || v.discountValue === null || (v.discountValue > 0 && v.discountValue < 100);
+
 const variantSchema = z
   .object(variantFields)
-  .refine(compareAtAbovePrice, { message: 'Compare-at price must be greater than price', path: ['compareAtPrice'] });
+  .refine(compareAtAbovePrice, { message: 'Compare-at price must be greater than price', path: ['compareAtPrice'] })
+  .refine(validDiscountDates, { message: 'Discount end date must be after start date', path: ['discountEndDate'] })
+  .refine(validDiscountPercentage, { message: 'Percentage discount must be between 1 and 99', path: ['discountValue'] });
 
 const variantUpsertSchema = z
   .object({ id: uuid('Variant ID').optional(), ...variantFields })
-  .refine(compareAtAbovePrice, { message: 'Compare-at price must be greater than price', path: ['compareAtPrice'] });
+  .refine(compareAtAbovePrice, { message: 'Compare-at price must be greater than price', path: ['compareAtPrice'] })
+  .refine(validDiscountDates, { message: 'Discount end date must be after start date', path: ['discountEndDate'] })
+  .refine(validDiscountPercentage, { message: 'Percentage discount must be between 1 and 99', path: ['discountValue'] });
 
 const uniqueSkus = (variants: Array<{ sku: string }>) =>
   new Set(variants.map((v) => v.sku.toLowerCase())).size === variants.length;
@@ -296,11 +310,14 @@ export type AdminOrderStatusBodyInput = z.infer<typeof adminOrderStatusSchema>;
 // Users
 // -----------------------------------------------------------------------------
 
+export const USER_ROLE_STAFF = 'STAFF';
+
 export const userListQuerySchema = z.object({
   ...paginationFields,
   search: searchField,
   status: z.enum(enumValues(UserStatus)).optional(),
-  role: z.enum(enumValues(UserRole)).default(UserRole.CUSTOMER),
+  /** `STAFF` lists ADMIN and SUPER_ADMIN accounts together. */
+  role: z.enum([...enumValues(UserRole), USER_ROLE_STAFF]).default(UserRole.CUSTOMER),
 });
 
 export type UserListQueryInput = z.infer<typeof userListQuerySchema>;
@@ -315,10 +332,17 @@ export type UserStatusBodyInput = z.infer<typeof userStatusSchema>;
 // Inventory
 // -----------------------------------------------------------------------------
 
+export const INVENTORY_STOCK_FILTERS = ['low', 'out'] as const;
+
+export type InventoryStockFilter = (typeof INVENTORY_STOCK_FILTERS)[number];
+
 export const inventoryListQuerySchema = z.object({
   ...paginationFields,
   search: searchField,
   lowStock: booleanQuery('lowStock').optional(),
+  stockStatus: z
+    .enum(INVENTORY_STOCK_FILTERS, { message: `Stock status must be one of: ${INVENTORY_STOCK_FILTERS.join(', ')}` })
+    .optional(),
 });
 
 export type InventoryListQueryInput = z.infer<typeof inventoryListQuerySchema>;
@@ -329,6 +353,7 @@ export type InventoryListQueryInput = z.infer<typeof inventoryListQuerySchema>;
 
 export const reviewListQuerySchema = z.object({
   ...paginationFields,
+  search: searchField,
   status: z.enum(enumValues(ReviewStatus)).optional(),
   productId: uuid('Product ID').optional(),
   rating: z.coerce.number().int().min(1).max(5).optional(),

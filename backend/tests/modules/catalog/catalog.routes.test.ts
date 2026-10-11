@@ -8,13 +8,74 @@ import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
 import type { PrismaClient } from '@/database/prisma.js';
 
+interface SortableRow {
+  id: string;
+  name: string;
+  slug: string;
+  sortOrder: number;
+  isActive: boolean;
+  deletedAt: Date | null;
+  [field: string]: unknown;
+}
+
+interface CategoryRow extends SortableRow {
+  parentId?: string | null;
+}
+
+interface ProductRow {
+  id: string;
+  brandId: string;
+  slug: string;
+  name: string;
+  status: string;
+  deletedAt: Date | null;
+  createdAt: Date | string;
+  purchaseCount: number;
+  shortDescription?: string | null;
+  description?: string | null;
+  keyIngredient?: string | null;
+  [field: string]: unknown;
+}
+
+interface ProductCategoryRow {
+  productId: string;
+  categoryId: string;
+}
+
+interface VariantRow {
+  productId: string;
+  isActive: boolean;
+  price: number | string;
+  [field: string]: unknown;
+}
+
+interface ImageRow {
+  productId: string;
+  isPrimary: boolean;
+  sortOrder: number;
+  [field: string]: unknown;
+}
+
+type SearchClause = Partial<
+  Record<'name' | 'shortDescription' | 'description' | 'keyIngredient', { contains: string }>
+>;
+
+interface ProductWhere {
+  status?: string;
+  deletedAt?: null;
+  brand?: { slug?: string };
+  categories?: { some?: { category?: { slug?: string } } };
+  OR?: SearchClause[];
+}
+
 function createInMemoryCatalogPrisma() {
-  const brands: any[] = [];
-  const categories: any[] = [];
-  const products: any[] = [];
-  const productCategories: any[] = [];
-  const productVariants: any[] = [];
-  const productImages: any[] = [];
+  const brands: SortableRow[] = [];
+  const categories: CategoryRow[] = [];
+  const products: ProductRow[] = [];
+  const productCategories: ProductCategoryRow[] = [];
+  const productVariants: VariantRow[] = [];
+  const productImages: ImageRow[] = [];
+  const productTargets: Record<string, Record<string, unknown[]>> = {};
 
   const mockPrisma = {
     $queryRaw: vi.fn().mockResolvedValue([{ 1: 1 }]),
@@ -103,7 +164,7 @@ function createInMemoryCatalogPrisma() {
         return products.filter((p) => matchesProductWhere(p, where)).length;
       }),
       findMany: vi.fn(async ({ where, skip = 0, take = 20, orderBy }) => {
-        let matched = products
+        const matched = products
           .filter((p) => matchesProductWhere(p, where))
           .map((p) => attachProductRelations(p));
 
@@ -147,10 +208,11 @@ function createInMemoryCatalogPrisma() {
       productCategories,
       productVariants,
       productImages,
+      productTargets,
     },
   };
 
-  function matchesProductWhere(p: any, where: any): boolean {
+  function matchesProductWhere(p: ProductRow, where: ProductWhere): boolean {
     if (where.status && p.status !== where.status) return false;
     if (where.deletedAt === null && p.deletedAt !== null) return false;
 
@@ -170,7 +232,7 @@ function createInMemoryCatalogPrisma() {
     }
 
     if (where.OR) {
-      const searchMatches = where.OR.some((clause: any) => {
+      const searchMatches = where.OR.some((clause) => {
         if (clause.name?.contains && p.name.toLowerCase().includes(clause.name.contains.toLowerCase()))
           return true;
         if (
@@ -196,7 +258,7 @@ function createInMemoryCatalogPrisma() {
     return true;
   }
 
-  function attachProductRelations(p: any) {
+  function attachProductRelations(p: ProductRow) {
     const brand = brands.find((b) => b.id === p.brandId) ?? {
       id: p.brandId,
       name: 'Unknown Brand',
@@ -231,6 +293,7 @@ function createInMemoryCatalogPrisma() {
       categories: prodCats,
       variants,
       images,
+      ...productTargets[p.id],
     };
   }
 
@@ -408,6 +471,7 @@ describe('Catalog Module Integration Tests', () => {
         price: 34.0,
         compareAtPrice: 40.0,
         isActive: true,
+        inventory: { quantityOnHand: 3, lowStockThreshold: 5 },
       },
       {
         id: generateUuidV7(),
@@ -418,6 +482,7 @@ describe('Catalog Module Integration Tests', () => {
         price: 49.0,
         compareAtPrice: null,
         isActive: true,
+        inventory: { quantityOnHand: 0, lowStockThreshold: 5 },
       },
       // Cream variant (50ml)
       {
@@ -429,8 +494,15 @@ describe('Catalog Module Integration Tests', () => {
         price: 28.0,
         compareAtPrice: 32.0,
         isActive: true,
+        inventory: { quantityOnHand: 250, lowStockThreshold: 5 },
       },
     );
+
+    mockPrisma.fixtures.productTargets[productSerumId] = {
+      skinTypes: [{ skinType: { id: 'st-1', code: 'oily', name: 'Oily' } }],
+      skinConcerns: [{ skinConcern: { id: 'sc-1', code: 'dark_spots', name: 'Dark spots' } }],
+      beautyGoals: [{ beautyGoal: { id: 'bg-1', code: 'glow', name: 'Glow' } }],
+    };
 
     // Seed ProductImages
     mockPrisma.fixtures.productImages.push(
@@ -473,7 +545,7 @@ describe('Catalog Module Integration Tests', () => {
       expect(Array.isArray(res.body.data)).toBe(true);
       expect(res.body.data.length).toBe(3);
 
-      const skincareCat = res.body.data.find((c: any) => c.slug === 'skincare');
+      const skincareCat = res.body.data.find((c: { slug: string }) => c.slug === 'skincare');
       expect(skincareCat).toBeDefined();
       expect(skincareCat.name).toBe('Skincare');
       expect(skincareCat.productCount).toBe(2);
@@ -557,7 +629,7 @@ describe('Catalog Module Integration Tests', () => {
       });
 
       // Verify draft product is excluded
-      const slugs = res.body.data.items.map((i: any) => i.slug);
+      const slugs = res.body.data.items.map((i: { slug: string }) => i.slug);
       expect(slugs).not.toContain('unreleased-secret-eye-cream');
     });
 
@@ -651,6 +723,31 @@ describe('Catalog Module Integration Tests', () => {
       // Security check: no sensitive or draft internal flags leaked
       expect(product.passwordHash).toBeUndefined();
       expect(product.costPrice).toBeUndefined();
+      expect(product.variants[0].inventory).toBeUndefined();
+    });
+
+    it('reports per-variant stock and the skin profile the product targets', async () => {
+      const res = await request(app).get(
+        '/api/catalog/products/watermelon-niacinamide-dew-drops',
+      );
+
+      expect(res.status).toBe(200);
+      const product = res.body.data;
+      expect(product.variants[0]).toMatchObject({ stockStatus: 'LOW_STOCK', availableQuantity: 3 });
+      expect(product.variants[1]).toMatchObject({ stockStatus: 'OUT_OF_STOCK', availableQuantity: 0 });
+      expect(product.skinTypes).toEqual([{ id: 'st-1', code: 'oily', name: 'Oily' }]);
+      expect(product.skinConcerns).toEqual([{ id: 'sc-1', code: 'dark_spots', name: 'Dark spots' }]);
+      expect(product.beautyGoals).toEqual([{ id: 'bg-1', code: 'glow', name: 'Glow' }]);
+    });
+
+    it('caps the orderable quantity at the cart line limit and defaults missing targets to empty lists', async () => {
+      const res = await request(app).get('/api/catalog/products/hydrating-barrier-repair-cream');
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.variants[0]).toMatchObject({ stockStatus: 'IN_STOCK', availableQuantity: 99 });
+      expect(res.body.data.skinTypes).toEqual([]);
+      expect(res.body.data.skinConcerns).toEqual([]);
+      expect(res.body.data.beautyGoals).toEqual([]);
     });
 
     it('returns 404 when product slug does not exist', async () => {

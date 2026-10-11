@@ -2,10 +2,22 @@ import { AppError } from '../../../common/errors/AppError.js';
 import { UserRole, UserStatus } from '../../../generated/prisma/enums.js';
 import type { AuditService } from '../../audit/audit.service.js';
 import type { AuditActorContext } from '../../audit/audit.types.js';
-import type { AdminActor, AdminUserDetail, AdminUserSummary, Paginated } from '../admin.types.js';
+import type {
+  AdminActor,
+  AdminUserDetail,
+  AdminUserSkinProfile,
+  AdminUserSummary,
+  Paginated,
+} from '../admin.types.js';
 import { toPagination, toSkipTake } from '../admin.utils.js';
 import type { UserListQueryInput, UserStatusBodyInput } from '../admin.validation.js';
-import type { AdminUserDetailRecord, AdminUserSummaryRecord, AdminUsersRepository } from './users.repository.js';
+import type {
+  AdminSkinProfileRecord,
+  AdminUserDetailRecord,
+  AdminUserSummaryRecord,
+  AdminUsersRepository,
+  UserReviewStats,
+} from './users.repository.js';
 
 /** Roles each admin role may activate or suspend. */
 const MANAGEABLE_ROLES: Record<string, readonly UserRole[]> = {
@@ -31,8 +43,12 @@ export class AdminUsersService {
 
   async getUser(id: string): Promise<AdminUserDetail> {
     const user = await this.findOrThrow(id);
-    const stats = await this.usersRepository.getCompletedOrderStats(id);
-    return toDetail(user, stats);
+    const [orderStats, reviewStats, skinProfile] = await Promise.all([
+      this.usersRepository.getCompletedOrderStats(id),
+      this.usersRepository.getReviewStats(id),
+      user.skinProfile ? this.usersRepository.findSkinProfileSummary(id) : Promise.resolve(null),
+    ]);
+    return toDetail(user, orderStats, reviewStats, skinProfile);
   }
 
   async updateStatus(
@@ -89,7 +105,12 @@ function toSummary(user: AdminUserSummaryRecord | AdminUserDetailRecord): AdminU
   };
 }
 
-function toDetail(user: AdminUserDetailRecord, stats: { count: number; totalSpent: number }): AdminUserDetail {
+function toDetail(
+  user: AdminUserDetailRecord,
+  orderStats: { count: number; totalSpent: number },
+  reviewStats: UserReviewStats,
+  skinProfile: AdminSkinProfileRecord | null,
+): AdminUserDetail {
   return {
     ...toSummary(user),
     phoneVerifiedAt: user.phoneVerifiedAt,
@@ -98,6 +119,36 @@ function toDetail(user: AdminUserDetailRecord, stats: { count: number; totalSpen
       : null,
     addressCount: user._count.addresses,
     hasSkinProfile: user.skinProfile !== null,
-    orderStats: { completedOrders: stats.count, totalSpent: stats.totalSpent },
+    skinProfile: skinProfile ? toSkinProfile(skinProfile) : null,
+    orderStats: { completedOrders: orderStats.count, totalSpent: orderStats.totalSpent },
+    reviewStats: {
+      ...reviewStats,
+      averageProductRating: roundRating(reviewStats.averageProductRating),
+      averageOrderRating: roundRating(reviewStats.averageOrderRating),
+    },
   };
+}
+
+function toSkinProfile(record: AdminSkinProfileRecord): AdminUserSkinProfile {
+  const response = record.currentResponse;
+  return {
+    skinType: response.skinType.name,
+    ageRange: response.ageRange,
+    productPreference: response.productPreference,
+    concerns: response.concerns.map((c) => c.skinConcern.name),
+    goals: response.goals.map((g) => g.beautyGoal.name),
+    submittedAt: response.submittedAt,
+    updatedAt: record.updatedAt,
+    latestAnalysis: record.latestSession
+      ? {
+          status: record.latestSession.status,
+          headlineGoal: record.latestSession.headlineGoal,
+          completedAt: record.latestSession.completedAt,
+        }
+      : null,
+  };
+}
+
+function roundRating(value: number | null): number | null {
+  return value === null ? null : Math.round(value * 10) / 10;
 }

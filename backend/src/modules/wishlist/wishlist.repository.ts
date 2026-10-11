@@ -10,6 +10,10 @@ const wishlistItemDetailSelect = {
       name: true,
       slug: true,
       status: true,
+      shortDescription: true,
+      isFeatured: true,
+      ratingAvg: true,
+      ratingCount: true,
       brand: {
         select: { id: true, name: true, slug: true },
       },
@@ -20,9 +24,15 @@ const wishlistItemDetailSelect = {
       },
       variants: {
         where: { isActive: true },
+        orderBy: [{ price: 'asc' }, { id: 'asc' }],
         select: {
+          id: true,
+          sku: true,
+          sizeValue: true,
+          sizeUnit: true,
           price: true,
-          inventory: { select: { quantityOnHand: true } },
+          compareAtPrice: true,
+          inventory: { select: { quantityOnHand: true, lowStockThreshold: true } },
         },
       },
     },

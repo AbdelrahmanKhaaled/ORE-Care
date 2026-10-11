@@ -26,6 +26,11 @@ function isPrismaKnownError(error: unknown): error is PrismaKnownError {
   );
 }
 
+function uniqueConstraintFields(target: unknown): string[] {
+  if (Array.isArray(target)) return target.filter((field): field is string => typeof field === 'string');
+  return typeof target === 'string' ? [target] : [];
+}
+
 export function normalizeError(error: unknown): AppError {
   if (error instanceof AppError) {
     return error;
@@ -48,13 +53,20 @@ export function normalizeError(error: unknown): AppError {
     if (error.type === 'entity.too.large') {
       return new AppError(413, ErrorCode.BAD_REQUEST, 'Request body is too large');
     }
+    if (error.status !== undefined && error.status >= 400 && error.status < 500) {
+      return new AppError(error.status, ErrorCode.BAD_REQUEST, 'Invalid request body');
+    }
   }
 
-  // Prisma ORM known errors
+  // Prisma ORM known errors. `meta` can carry the driver's raw SQL message (including the
+  // conflicting value), so only the constraint's field names ever reach the client.
   if (isPrismaKnownError(error)) {
     if (error.code === 'P2002') {
-      const target = (error.meta?.target as string[])?.join(', ') ?? 'field';
-      return AppError.conflict(`A record with this ${target} already exists`, error.meta);
+      const fields = uniqueConstraintFields(error.meta?.target);
+      return AppError.conflict(
+        `A record with this ${fields.length > 0 ? fields.join(', ') : 'value'} already exists`,
+        fields.length > 0 ? { fields } : undefined,
+      );
     }
     if (error.code === 'P2025') {
       return AppError.notFound('Requested database record does not exist');
@@ -81,10 +93,9 @@ export function createErrorHandler(options: ErrorHandlerOptions = {}): ErrorRequ
       logger.error(`${req.method} ${req.originalUrl} - 5xx Error:`, error);
     }
 
-    const message =
-      appError.code === ErrorCode.INTERNAL_ERROR && !exposeInternalErrors
-        ? 'An unexpected error occurred'
-        : appError.message;
+    const hideInternals = appError.code === ErrorCode.INTERNAL_ERROR && !exposeInternalErrors;
+    const message = hideInternals ? 'An unexpected error occurred' : appError.message;
+    const details = hideInternals ? undefined : appError.details;
 
     const responseBody: Record<string, unknown> = {
       success: false,
@@ -93,7 +104,7 @@ export function createErrorHandler(options: ErrorHandlerOptions = {}): ErrorRequ
       error: {
         code: appError.code,
         message,
-        ...(appError.details !== undefined && { details: appError.details }),
+        ...(details !== undefined && { details }),
       },
     };
 

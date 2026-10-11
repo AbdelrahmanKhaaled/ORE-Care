@@ -49,13 +49,14 @@ export class PermissionsRepository {
       where: { userId, permission: { code: permissionCode } },
       select: { id: true },
     });
-    return row != null;
+    return Boolean(row);
   }
 
   async listCatalog(): Promise<
     Array<{
       name: string;
       code: string;
+      description: string | null;
       permissions: PermissionRecord[];
     }>
   > {
@@ -64,6 +65,7 @@ export class PermissionsRepository {
       select: {
         name: true,
         code: true,
+        description: true,
         permissions: {
           orderBy: { code: 'asc' },
           select: permissionSummarySelect,
@@ -122,6 +124,7 @@ export class PermissionsRepository {
     phoneCountryCode: string;
     phoneNumber: string;
     phoneE164: string;
+    role: 'ADMIN' | 'SUPER_ADMIN';
     permissionIds: string[];
   }): Promise<AdminAccountRecord> {
     return this.prisma.$transaction(async (tx) => {
@@ -134,7 +137,7 @@ export class PermissionsRepository {
           phoneCountryCode: input.phoneCountryCode,
           phoneNumber: input.phoneNumber,
           phoneE164: input.phoneE164,
-          role: 'ADMIN',
+          role: input.role,
           status: 'ACTIVE',
           phoneVerifiedAt: new Date(),
           termsAcceptedAt: new Date(),
@@ -156,13 +159,24 @@ export class PermissionsRepository {
     });
   }
 
-  /** Replaces the full permission set and returns the previous codes. */
-  async replacePermissions(userId: string, permissionIds: string[]): Promise<string[]> {
+  /**
+   * Replaces the full permission set and returns the previous codes.
+   * The user row is locked so concurrent replacements run one after another;
+   * `assertCurrent` sees the locked current codes and may throw to abort.
+   */
+  async replacePermissions(
+    userId: string,
+    permissionIds: string[],
+    assertCurrent?: (currentCodes: string[]) => void,
+  ): Promise<string[]> {
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
       const current = await tx.adminPermission.findMany({
         where: { userId },
         select: { permission: { select: { code: true } } },
       });
+      const currentCodes = current.map((row) => row.permission.code).sort();
+      assertCurrent?.(currentCodes);
       await tx.adminPermission.deleteMany({ where: { userId } });
       if (permissionIds.length > 0) {
         await tx.adminPermission.createMany({
@@ -173,7 +187,7 @@ export class PermissionsRepository {
           })),
         });
       }
-      return current.map((row) => row.permission.code).sort();
+      return currentCodes;
     });
   }
 }

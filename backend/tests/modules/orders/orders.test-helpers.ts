@@ -1,0 +1,920 @@
+import { vi } from 'vitest';
+
+import { generateAccessToken } from '@/common/utils/jwt.js';
+import { generateUuidV7 } from '@/common/utils/uuid.js';
+
+export type Role = 'CUSTOMER' | 'ADMIN' | 'SUPER_ADMIN';
+export type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+interface State {
+  loyaltyAccounts: Row[];
+  loyaltyTransactions: Row[];
+  users: Row[];
+  products: Row[];
+  variants: Row[];
+  inventories: Row[];
+  movements: Row[];
+  carts: Row[];
+  cartItems: Row[];
+  cities: Row[];
+  areas: Row[];
+  addresses: Row[];
+  orders: Row[];
+  orderItems: Row[];
+  deliveries: Row[];
+  payments: Row[];
+  statusHistory: Row[];
+  notifications: Row[];
+  orderReviews: Row[];
+  productReviews: Row[];
+  coupons: Row[];
+  couponRedemptions: Row[];
+}
+
+const WHERE_OPERATORS = new Set(['lt', 'lte', 'gt', 'gte', 'not', 'contains', 'in', 'equals']);
+
+/** Mirrors a Prisma field reference (`prisma.coupon.fields.x`): compares against another column. */
+const fieldRef = (name: string) => ({ modelName: 'Coupon', name });
+const isFieldRef = (value: unknown): value is { name: string } =>
+  typeof value === 'object' && value !== null && 'modelName' in value && 'name' in value;
+
+const comparable = (value: unknown) => (value instanceof Date ? value.getTime() : Number(value));
+const sameValue = (a: unknown, b: unknown) =>
+  a instanceof Date || b instanceof Date ? comparable(a) === comparable(b) : (a ?? null) === (b ?? null);
+
+function matchesOperators(row: Row, value: unknown, condition: Row): boolean {
+  return Object.entries(condition).every(([op, raw]) => {
+    const target = isFieldRef(raw) ? row[raw.name] : raw;
+    const bothSet = value !== null && value !== undefined && target !== null && target !== undefined;
+    switch (op) {
+      case 'lt':
+        return bothSet && comparable(value) < comparable(target);
+      case 'lte':
+        return bothSet && comparable(value) <= comparable(target);
+      case 'gt':
+        return bothSet && comparable(value) > comparable(target);
+      case 'gte':
+        return bothSet && comparable(value) >= comparable(target);
+      case 'contains':
+        return String(value ?? '').toLowerCase().includes(String(target).toLowerCase());
+      case 'in':
+        return (target as unknown[]).includes(value);
+      case 'equals':
+        return sameValue(value, target);
+      case 'not':
+        return typeof raw === 'object' && raw !== null && !(raw instanceof Date) && !isFieldRef(raw)
+          ? !matchesOperators(row, value, raw as Row)
+          : !sameValue(value, target);
+      default:
+        return true;
+    }
+  });
+}
+
+/** A small subset of Prisma `where` semantics: AND / OR / NOT, operators, relations and field references. */
+export function matchesWhere(row: Row, where: Row | undefined): boolean {
+  if (!where) return true;
+  return Object.entries(where).every(([key, condition]) => {
+    if (condition === undefined) return true;
+    if (key === 'AND') return ([] as Row[]).concat(condition).every((w) => matchesWhere(row, w));
+    if (key === 'OR') return (condition as Row[]).some((w) => matchesWhere(row, w));
+    if (key === 'NOT') return !([] as Row[]).concat(condition).every((w) => matchesWhere(row, w));
+    const value = row[key];
+    if (condition === null || typeof condition !== 'object' || condition instanceof Date) {
+      return sameValue(value, condition);
+    }
+    if (isFieldRef(condition)) return sameValue(value, row[condition.name]);
+    if (Object.keys(condition).some((op) => WHERE_OPERATORS.has(op))) {
+      return matchesOperators(row, value, condition as Row);
+    }
+    return value !== null && value !== undefined && matchesWhere(value as Row, condition as Row);
+  });
+}
+
+function applyUpdate(row: Row, data: Row): void {
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue;
+    if (typeof value === 'object' && value !== null && ('increment' in value || 'decrement' in value)) {
+      row[key] = (row[key] ?? 0) + (value.increment ?? 0) - (value.decrement ?? 0);
+    } else {
+      row[key] = value;
+    }
+  }
+}
+
+const uniqueViolation = (constraint: string) =>
+  Object.assign(new Error(`Unique constraint failed on ${constraint}`), { code: 'P2002' });
+
+export function createInMemoryOrdersPrisma() {
+  const state: State = {
+    loyaltyAccounts: [],
+    loyaltyTransactions: [],
+    users: [],
+    products: [],
+    variants: [],
+    inventories: [],
+    movements: [],
+    carts: [],
+    cartItems: [],
+    cities: [],
+    areas: [],
+    addresses: [],
+    orders: [],
+    orderItems: [],
+    deliveries: [],
+    payments: [],
+    statusHistory: [],
+    notifications: [],
+    orderReviews: [],
+    productReviews: [],
+    coupons: [],
+    couponRedemptions: [],
+  };
+  let clock = 0;
+  const tick = () => new Date(Date.UTC(2026, 8, 28, 12, 0, 0) + clock++ * 1000);
+
+  const snapshot = () =>
+    Object.fromEntries(
+      Object.entries(state).map(([key, rows]) => [key, (rows as Row[]).map((row) => ({ ...row }))]),
+    ) as unknown as State;
+  const restore = (saved: State) => {
+    for (const key of Object.keys(state) as (keyof State)[]) {
+      state[key].splice(0, state[key].length, ...saved[key]);
+    }
+  };
+
+  const byId = (rows: Row[], id: string) => rows.find((r) => r.id === id);
+
+  const toOrderDetail = (order: Row) => ({
+    loyaltyPointsRedeemed: 0,
+    loyaltyDiscountAmount: '0.00',
+    couponId: null,
+    couponCode: null,
+    ...order,
+    couponRedemption: (() => {
+      const redemption = state.couponRedemptions.find((r) => r.orderId === order.id);
+      return redemption ? { discountAmount: redemption.discountAmount } : null;
+    })(),
+    user: { email: byId(state.users, order.userId)?.email ?? null },
+    loyaltyTransactions: state.loyaltyTransactions
+      .filter((t) => t.orderId === order.id && t.type === 'EARN')
+      .map((t) => ({ pointsDelta: t.pointsDelta })),
+    items: state.orderItems
+      .filter((i) => i.orderId === order.id)
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((i): Row => {
+        const review = state.productReviews.find((r) => r.orderItemId === i.id);
+        return {
+          ...i,
+          productReview: review ? { rating: review.rating, comment: review.comment, createdAt: review.createdAt } : null,
+        };
+      }),
+    delivery: state.deliveries.find((d) => d.orderId === order.id) ?? null,
+    payments: state.payments
+      .filter((p) => p.orderId === order.id)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, 1)
+      .map((p) => ({ method: p.method, status: p.status, amount: p.amount, paidAt: p.paidAt })),
+    statusHistory: state.statusHistory
+      .filter((h) => h.orderId === order.id)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((h) => ({ fromStatus: h.fromStatus, toStatus: h.toStatus, note: h.note, createdAt: h.createdAt })),
+    orderReview: (() => {
+      const review = state.orderReviews.find((r) => r.orderId === order.id);
+      return review ? { rating: review.rating, comment: review.comment, createdAt: review.createdAt } : null;
+    })(),
+  });
+
+  const filterNotifications = (where: Row) =>
+    state.notifications.filter(
+      (n) =>
+        n.userId === where.userId &&
+        (where.readAt === undefined || (where.readAt === null ? n.readAt === null : n.readAt !== null)) &&
+        (where.type === undefined || n.type === where.type),
+    );
+
+  const filterOrders = (where: Row) =>
+    state.orders.filter(
+      (o) =>
+        (where.userId === undefined || o.userId === where.userId) &&
+        (where.status === undefined ||
+          (typeof where.status === 'object' ? where.status.in.includes(o.status) : o.status === where.status)),
+    );
+
+  const contains = (value: string | null | undefined, needle: string) => (value ?? '').includes(needle);
+  const loyaltyUser = (userId: string) => byId(state.users, userId) as Row;
+  const loyaltyOrder = (orderId: string | null) => (orderId ? byId(state.orders, orderId) : undefined);
+
+  const filterLoyalty = (where: Row) =>
+    state.loyaltyTransactions.filter((t) => {
+      if (where.userId !== undefined && t.userId !== where.userId) return false;
+      if (where.orderId !== undefined && t.orderId !== where.orderId) return false;
+      if (where.type !== undefined && t.type !== where.type) return false;
+      if (where.createdAt?.gte && t.createdAt < where.createdAt.gte) return false;
+      if (where.createdAt?.lte && t.createdAt > where.createdAt.lte) return false;
+      if (where.OR) {
+        const user = loyaltyUser(t.userId);
+        const order = loyaltyOrder(t.orderId);
+        const term = where.OR[0].user.fullName.contains as string;
+        return (
+          contains(user.fullName, term) ||
+          contains(user.phoneE164, term) ||
+          contains(user.email, term) ||
+          contains(order?.orderNumber, term)
+        );
+      }
+      return true;
+    });
+
+  const toLoyaltyRow = (t: Row) => {
+    const user = loyaltyUser(t.userId);
+    const order = loyaltyOrder(t.orderId);
+    const reversed = t.reversedTransactionId ? byId(state.loyaltyTransactions, t.reversedTransactionId) : undefined;
+    return {
+      ...t,
+      order: order ? { id: order.id, orderNumber: order.orderNumber } : null,
+      reversedTransaction: reversed ? { type: reversed.type } : null,
+      user: { id: user.id, fullName: user.fullName, phoneE164: user.phoneE164, email: user.email },
+    };
+  };
+
+  const filterCustomers = (where: Row) =>
+    state.users.filter((u) => {
+      if (where.id !== undefined && u.id !== where.id) return false;
+      if (where.role !== undefined && u.role !== where.role) return false;
+      if (where.deletedAt === null && u.deletedAt !== null) return false;
+      if (where.OR) {
+        const term = where.OR[0].fullName.contains as string;
+        return contains(u.fullName, term) || contains(u.phoneE164, term) || contains(u.email, term);
+      }
+      return true;
+    });
+  const balanceOf = (userId: string) => state.loyaltyAccounts.find((a) => a.userId === userId)?.balance;
+  const toCustomerRow = (u: Row) => {
+    const balance = balanceOf(u.id);
+    return {
+      id: u.id,
+      fullName: u.fullName,
+      phoneE164: u.phoneE164,
+      email: u.email,
+      loyaltyAccount: balance === undefined ? null : { balance },
+    };
+  };
+
+  const grants: Array<{ userId: string; code: string }> = [];
+  const auditLogs: Row[] = [];
+  const auditControl = { fail: false };
+
+  const mockPrisma = {
+    grants,
+    auditLogs,
+    auditControl,
+    adminAuditLog: {
+      create: vi.fn(async ({ data }: { data: Row }) => {
+        if (auditControl.fail) throw new Error('audit store unavailable');
+        auditLogs.push(data);
+        return data;
+      }),
+    },
+    adminPermission: {
+      findFirst: vi.fn(async ({ where }) =>
+        grants.some((g) => g.userId === where.userId && g.code === where.permission.code) ? { id: 'grant' } : null,
+      ),
+    },
+    $queryRaw: vi.fn().mockResolvedValue([{ 1: 1 }]),
+    $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => {
+      const saved = snapshot();
+      try {
+        return await callback(mockPrisma);
+      } catch (error) {
+        restore(saved);
+        throw error;
+      }
+    }),
+    user: {
+      findUnique: vi.fn(async ({ where }) => byId(state.users, where.id) ?? null),
+      findFirst: vi.fn(async ({ where }) => {
+        const user = filterCustomers(where)[0];
+        return user ? toCustomerRow(user) : null;
+      }),
+      findMany: vi.fn(async ({ where, skip, take }) =>
+        filterCustomers(where)
+          .sort((a, b) => (balanceOf(b.id) ?? -1) - (balanceOf(a.id) ?? -1) || b.id.localeCompare(a.id))
+          .slice(skip, skip + take)
+          .map(toCustomerRow),
+      ),
+      count: vi.fn(async ({ where }) => filterCustomers(where).length),
+    },
+    cart: {
+      upsert: vi.fn(async ({ where, create }) => {
+        const cart: Row = state.carts.find((c) => c.userId === where.userId) ?? { couponId: null, ...create };
+        if (!state.carts.includes(cart)) state.carts.push(cart);
+        return { id: cart.id, userId: cart.userId, couponId: cart.couponId ?? null };
+      }),
+      update: vi.fn(async ({ where, data }) => {
+        const cart = byId(state.carts, where.id);
+        if (!cart) throw Object.assign(new Error('Record to update not found'), { code: 'P2025' });
+        applyUpdate(cart, data);
+        return { id: cart.id };
+      }),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const rows = state.carts.filter((c) => matchesWhere({ couponId: null, ...c }, where));
+        rows.forEach((c) => applyUpdate(c, data));
+        return { count: rows.length };
+      }),
+      findUnique: vi.fn(async ({ where }) => {
+        const cart = state.carts.find((c) => c.userId === where.userId);
+        if (!cart) return null;
+        const coupon = cart.couponId ? byId(state.coupons, cart.couponId) : undefined;
+        return {
+          id: cart.id,
+          userId: cart.userId,
+          couponId: cart.couponId ?? null,
+          coupon: coupon ? { code: coupon.code } : null,
+          items: state.cartItems
+            .filter((i) => i.cartId === cart.id)
+            .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+            .map((item) => {
+              const variant = byId(state.variants, item.variantId) as Row;
+              const product = byId(state.products, variant.productId) as Row;
+              const inventory = state.inventories.find((inv) => inv.variantId === variant.id);
+              return {
+                id: item.id,
+                quantity: item.quantity,
+                variant: {
+                  ...variant,
+                  inventory: inventory ? { quantityOnHand: inventory.quantityOnHand } : null,
+                  product: {
+                    id: product.id,
+                    name: product.name,
+                    status: product.status,
+                    deletedAt: product.deletedAt,
+                    keyIngredient: product.keyIngredient,
+                    brand: { name: product.brandName },
+                    images: [{ url: product.imageUrl }],
+                  },
+                },
+              };
+            }),
+        };
+      }),
+    },
+    cartItem: {
+      findUnique: vi.fn(async ({ where }) => {
+        const { cartId, variantId } = where.cartId_variantId;
+        const item = state.cartItems.find((i) => i.cartId === cartId && i.variantId === variantId);
+        return item ? { id: item.id, quantity: item.quantity } : null;
+      }),
+      create: vi.fn(async ({ data }) => {
+        state.cartItems.push({ createdAt: new Date(Date.now() + state.cartItems.length), ...data });
+        return { id: data.id };
+      }),
+      update: vi.fn(async ({ where, data }) => {
+        const item = byId(state.cartItems, where.id) as Row;
+        Object.assign(item, data);
+        return { id: item.id };
+      }),
+      /** The cart module's display query. */
+      findMany: vi.fn(async ({ where }) =>
+        state.cartItems
+          .filter((i) => i.cartId === where.cartId)
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+          .map((item) => {
+            const variant = byId(state.variants, item.variantId) as Row;
+            const product = byId(state.products, variant.productId) as Row;
+            const inventory = state.inventories.find((inv) => inv.variantId === variant.id);
+            return {
+              id: item.id,
+              variantId: item.variantId,
+              quantity: item.quantity,
+              variant: {
+                id: variant.id,
+                sku: variant.sku,
+                sizeValue: variant.sizeValue,
+                sizeUnit: variant.sizeUnit,
+                price: variant.price,
+                compareAtPrice: variant.compareAtPrice,
+                isActive: variant.isActive,
+                inventory: inventory ? { quantityOnHand: inventory.quantityOnHand } : null,
+                product: {
+                  id: product.id,
+                  name: product.name,
+                  slug: `slug-${product.id.slice(-6)}`,
+                  status: product.status,
+                  deletedAt: product.deletedAt,
+                  brand: { id: 'brand-1', name: product.brandName, slug: 'ore-labs' },
+                  images: [{ url: product.imageUrl }],
+                },
+              },
+            };
+          }),
+      ),
+      deleteMany: vi.fn(async ({ where }) => {
+        const before = state.cartItems.length;
+        const remaining = state.cartItems.filter(
+          (i) => !(i.cartId === where.cartId && where.id.in.includes(i.id)),
+        );
+        state.cartItems.splice(0, state.cartItems.length, ...remaining);
+        return { count: before - remaining.length };
+      }),
+    },
+    address: {
+      findUnique: vi.fn(async ({ where }) => {
+        const address = byId(state.addresses, where.id);
+        if (!address) return null;
+        const area = byId(state.areas, address.areaId) as Row;
+        const city = byId(state.cities, area.cityId) as Row;
+        return {
+          ...address,
+          area: {
+            name: area.name,
+            isActive: area.isActive,
+            isDeliverable: area.isDeliverable,
+            city: { name: city.name, isActive: city.isActive },
+          },
+        };
+      }),
+    },
+    order: {
+      create: vi.fn(async ({ data }) => {
+        const now = tick();
+        state.orders.push({
+          completedAt: null,
+          cancelledAt: null,
+          cancelReason: null,
+          placedAt: now,
+          createdAt: now,
+          ...data,
+        });
+        return { id: data.id };
+      }),
+      findUnique: vi.fn(async ({ where }) => {
+        const order = byId(state.orders, where.id);
+        return order ? toOrderDetail(order) : null;
+      }),
+      findMany: vi.fn(async ({ where, skip, take }) =>
+        filterOrders(where)
+          .sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime())
+          .slice(skip, skip + take)
+          .map((o) => {
+            const detail = toOrderDetail(o);
+            return {
+              id: o.id,
+              orderNumber: o.orderNumber,
+              status: o.status,
+              totalAmount: o.totalAmount,
+              currency: o.currency,
+              placedAt: o.placedAt,
+              customerName: o.customerName,
+              customerPhone: o.customerPhone,
+              payments: detail.payments.map((p) => ({ method: p.method, status: p.status })),
+              _count: { items: detail.items.length },
+              items: detail.items.slice(0, 3).map((i) => ({ productName: i.productName, imageUrl: i.imageUrl })),
+            };
+          }),
+      ),
+      count: vi.fn(async ({ where }) => filterOrders(where).length),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const order = state.orders.find((o) => o.id === where.id && o.status === where.status);
+        if (!order) return { count: 0 };
+        Object.assign(order, data);
+        return { count: 1 };
+      }),
+    },
+    orderItem: {
+      createMany: vi.fn(async ({ data }) => {
+        state.orderItems.push(...data.map((d: Row) => ({ ...d })));
+        return { count: data.length };
+      }),
+    },
+    orderReview: {
+      create: vi.fn(async ({ data }) => {
+        if (state.orderReviews.some((r) => r.orderId === data.orderId)) {
+          throw Object.assign(new Error('Unique constraint failed on uq_order_reviews_order_id'), { code: 'P2002' });
+        }
+        state.orderReviews.push({ createdAt: tick(), ...data });
+        return { id: data.id };
+      }),
+    },
+    productReview: {
+      findUnique: vi.fn(async ({ where }) => {
+        const { userId, productId } = where.userId_productId;
+        const review = state.productReviews.find((r) => r.userId === userId && r.productId === productId);
+        return review ? { id: review.id } : null;
+      }),
+      create: vi.fn(async ({ data }) => {
+        if (state.productReviews.some((r) => r.userId === data.userId && r.productId === data.productId)) {
+          throw uniqueViolation('uq_product_reviews_user_product');
+        }
+        state.productReviews.push({ status: 'PUBLISHED', createdAt: tick(), ...data });
+        return { id: data.id };
+      }),
+      deleteMany: vi.fn(async ({ where }) => {
+        const before = state.productReviews.length;
+        const kept = state.productReviews.filter((r) => !(r.userId === where.userId && r.productId === where.productId));
+        state.productReviews.splice(0, before, ...kept);
+        return { count: before - kept.length };
+      }),
+      groupBy: vi.fn(async ({ where }) => {
+        const counts = new Map<number, number>();
+        for (const review of state.productReviews) {
+          if (review.productId !== where.productId || review.status !== where.status) continue;
+          counts.set(review.rating, (counts.get(review.rating) ?? 0) + 1);
+        }
+        return [...counts].map(([rating, count]) => ({ rating, _count: { _all: count } }));
+      }),
+    },
+    product: {
+      update: vi.fn(async ({ where, data }) => {
+        const product = byId(state.products, where.id) as Row;
+        Object.assign(product, data);
+        return { id: product.id };
+      }),
+    },
+    orderDelivery: {
+      create: vi.fn(async ({ data }) => {
+        state.deliveries.push({ dispatchedAt: null, deliveredAt: null, ...data });
+        return { orderId: data.orderId };
+      }),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const rows = state.deliveries.filter((d) => d.orderId === where.orderId);
+        rows.forEach((d) => Object.assign(d, data));
+        return { count: rows.length };
+      }),
+    },
+    payment: {
+      create: vi.fn(async ({ data }) => {
+        state.payments.push({ paidAt: null, collectedBy: null, createdAt: tick(), ...data });
+        return { id: data.id };
+      }),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const rows = state.payments.filter((p) => p.orderId === where.orderId && p.status === where.status);
+        rows.forEach((p) => Object.assign(p, data));
+        return { count: rows.length };
+      }),
+    },
+    orderStatusHistory: {
+      create: vi.fn(async ({ data }) => {
+        state.statusHistory.push({ note: null, changedBy: null, createdAt: tick(), ...data });
+        return { id: data.id };
+      }),
+    },
+    notification: {
+      create: vi.fn(async ({ data }) => {
+        if (byId(state.notifications, data.id)) {
+          throw Object.assign(new Error('Unique constraint failed on the constraint: `PRIMARY`'), { code: 'P2002' });
+        }
+        const row = { data: null, readAt: null, createdAt: tick(), ...data };
+        state.notifications.push(row);
+        return { ...row };
+      }),
+      findUnique: vi.fn(async ({ where }) => {
+        const row = byId(state.notifications, where.id);
+        return row ? { ...row } : null;
+      }),
+      findMany: vi.fn(async ({ where, skip, take }) =>
+        filterNotifications(where)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .slice(skip, skip + take)
+          .map((n) => ({ ...n })),
+      ),
+      count: vi.fn(async ({ where }) => filterNotifications(where).length),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const rows = filterNotifications(where).filter((n) => where.id === undefined || n.id === where.id);
+        rows.forEach((n) => Object.assign(n, data));
+        return { count: rows.length };
+      }),
+    },
+    productVariant: {
+      findUnique: vi.fn(async ({ where }) => {
+        const variant = byId(state.variants, where.id);
+        if (!variant) return null;
+        const product = byId(state.products, variant.productId) as Row;
+        return {
+          id: variant.id,
+          productId: variant.productId,
+          isActive: variant.isActive,
+          product: { id: product.id, status: product.status, deletedAt: product.deletedAt },
+        };
+      }),
+    },
+    inventory: {
+      findUnique: vi.fn(async ({ where }) => {
+        const inv = state.inventories.find((i) => i.variantId === where.variantId);
+        return inv ? { ...inv } : null;
+      }),
+      create: vi.fn(async ({ data }) => {
+        const inv = { lowStockThreshold: 5, updatedAt: new Date(), ...data };
+        state.inventories.push(inv);
+        return { ...inv };
+      }),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const inv = state.inventories.find(
+          (i) => i.variantId === where.variantId && i.quantityOnHand === where.quantityOnHand,
+        );
+        if (!inv) return { count: 0 };
+        inv.quantityOnHand = data.quantityOnHand;
+        return { count: 1 };
+      }),
+    },
+    inventoryMovement: {
+      create: vi.fn(async ({ data }) => {
+        const movement = { createdAt: tick(), ...data };
+        state.movements.push(movement);
+        return { ...movement };
+      }),
+    },
+    loyaltyAccount: {
+      findUnique: vi.fn(async ({ where }) => {
+        const account = state.loyaltyAccounts.find((a) => a.userId === where.userId);
+        return account ? { balance: account.balance } : null;
+      }),
+      createMany: vi.fn(async ({ data }) => {
+        let count = 0;
+        for (const row of data as Row[]) {
+          if (state.loyaltyAccounts.some((a) => a.userId === row.userId)) continue;
+          state.loyaltyAccounts.push({ balance: 0, ...row });
+          count++;
+        }
+        return { count };
+      }),
+      // Mirrors one conditional UPDATE: the check and the write happen without yielding.
+      updateMany: vi.fn(async ({ where, data }) => {
+        const account = state.loyaltyAccounts.find(
+          (a) => a.userId === where.userId && (where.balance === undefined || a.balance >= where.balance.gte),
+        );
+        if (!account) return { count: 0 };
+        const next =
+          account.balance + (data.balance.increment ?? 0) - (data.balance.decrement ?? 0);
+        if (next < 0) throw new Error('Check constraint chk_loyalty_accounts_balance_non_negative is violated');
+        account.balance = next;
+        return { count: 1 };
+      }),
+    },
+    loyaltyTransaction: {
+      findUnique: vi.fn(async ({ where }) => {
+        const row = state.loyaltyTransactions.find((t) => t.idempotencyKey === where.idempotencyKey);
+        return row ? { id: row.id } : null;
+      }),
+      findMany: vi.fn(async ({ where, orderBy, skip, take }) => {
+        const ascending = Array.isArray(orderBy) && orderBy[0]?.createdAt === 'asc';
+        const rows = filterLoyalty(where).sort((a, b) => {
+          const byTime = a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id);
+          return ascending ? byTime : -byTime;
+        });
+        const page = take === undefined ? rows : rows.slice(skip ?? 0, (skip ?? 0) + take);
+        return page.map(toLoyaltyRow);
+      }),
+      count: vi.fn(async ({ where }) => filterLoyalty(where).length),
+      create: vi.fn(async ({ data }) => {
+        if (state.loyaltyTransactions.some((t) => t.idempotencyKey === data.idempotencyKey)) {
+          throw uniqueViolation('uq_loyalty_tx_idempotency_key');
+        }
+        if (
+          data.reversedTransactionId &&
+          state.loyaltyTransactions.some((t) => t.reversedTransactionId === data.reversedTransactionId)
+        ) {
+          throw uniqueViolation('uq_loyalty_tx_reversed_transaction');
+        }
+        state.loyaltyTransactions.push({
+          orderId: null,
+          monetaryAmount: null,
+          reversedTransactionId: null,
+          createdBy: null,
+          createdAt: tick(),
+          ...data,
+        });
+        return { id: data.id };
+      }),
+      groupBy: vi.fn(async ({ where }) => {
+        const sums = new Map<string, number>();
+        for (const row of filterLoyalty(where)) sums.set(row.type, (sums.get(row.type) ?? 0) + row.pointsDelta);
+        return [...sums].map(([type, sum]) => ({ type, _sum: { pointsDelta: sum } }));
+      }),
+    },
+    coupon: {
+      fields: { usageLimitTotal: fieldRef('usageLimitTotal') },
+      findUnique: vi.fn(async ({ where }) => {
+        const row = where.id ? byId(state.coupons, where.id) : state.coupons.find((c) => c.code === where.code);
+        return row ? { ...row } : null;
+      }),
+      findMany: vi.fn(async ({ where, skip, take }) =>
+        state.coupons
+          .filter((c) => matchesWhere(c, where))
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
+          .slice(skip, skip + take)
+          .map((c) => ({ ...c })),
+      ),
+      count: vi.fn(async ({ where }) => state.coupons.filter((c) => matchesWhere(c, where)).length),
+      create: vi.fn(async ({ data }) => {
+        if (state.coupons.some((c) => c.code === data.code)) throw uniqueViolation('uq_coupons_code');
+        const now = tick();
+        const row = {
+          description: null,
+          maxDiscountAmount: null,
+          minOrderAmount: null,
+          usageLimitTotal: null,
+          usageLimitPerUser: null,
+          timesUsed: 0,
+          startsAt: null,
+          endsAt: null,
+          isActive: true,
+          createdBy: null,
+          deletedAt: null,
+          createdAt: now,
+          updatedAt: now,
+          ...data,
+        };
+        state.coupons.push(row);
+        return { ...row };
+      }),
+      update: vi.fn(async ({ where, data }) => {
+        const row = byId(state.coupons, where.id) as Row;
+        if (data.code !== undefined && state.coupons.some((c) => c.code === data.code && c.id !== row.id)) {
+          throw uniqueViolation('uq_coupons_code');
+        }
+        applyUpdate(row, { ...data, updatedAt: tick() });
+        return { ...row };
+      }),
+      // One conditional UPDATE: the check and the write happen without yielding.
+      updateMany: vi.fn(async ({ where, data }) => {
+        const rows = state.coupons.filter((c) => matchesWhere(c, where));
+        rows.forEach((c) => applyUpdate(c, { ...data, updatedAt: tick() }));
+        return { count: rows.length };
+      }),
+    },
+    couponRedemption: {
+      findUnique: vi.fn(async ({ where }) => {
+        const row = state.couponRedemptions.find((r) => r.orderId === where.orderId);
+        return row ? { id: row.id, couponId: row.couponId } : null;
+      }),
+      count: vi.fn(async ({ where }) => redemptionsWhere(where).length),
+      create: vi.fn(async ({ data }) => {
+        if (state.couponRedemptions.some((r) => r.orderId === data.orderId)) {
+          throw uniqueViolation('uq_coupon_redemptions_order_id');
+        }
+        state.couponRedemptions.push({ createdAt: tick(), ...data });
+        return { id: data.id };
+      }),
+      findMany: vi.fn(async ({ where, skip, take }) =>
+        redemptionsWhere(where)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
+          .slice(skip, skip + take)
+          .map((r) => ({
+            id: r.id,
+            couponId: r.couponId,
+            discountAmount: r.discountAmount,
+            createdAt: r.createdAt,
+            user: { id: r.user.id, fullName: r.user.fullName, phoneE164: r.user.phoneE164 },
+            order: {
+              id: r.order.id,
+              orderNumber: r.order.orderNumber,
+              status: r.order.status,
+              totalAmount: r.order.totalAmount,
+              couponCode: r.order.couponCode ?? null,
+            },
+            coupon: { code: (byId(state.coupons, r.couponId) as Row).code },
+          })),
+      ),
+      groupBy: vi.fn(async ({ where }) =>
+        [...new Set(redemptionsWhere(where).map((r) => r.userId))].map((userId) => ({ userId })),
+      ),
+      aggregate: vi.fn(async ({ where }) => ({
+        _sum: { discountAmount: redemptionsWhere(where).reduce((sum, r) => sum + Number(r.discountAmount), 0) },
+      })),
+    },
+    state,
+  };
+
+  function redemptionsWhere(where: Row): Row[] {
+    return state.couponRedemptions
+      .map((r) => ({ ...r, order: byId(state.orders, r.orderId) ?? {}, user: byId(state.users, r.userId) ?? {} }))
+      .filter((r) => matchesWhere(r, where));
+  }
+
+  return mockPrisma;
+}
+
+export type MockPrisma = ReturnType<typeof createInMemoryOrdersPrisma>;
+
+export function seedUser(db: MockPrisma, role: Role, fullName = `${role} User`) {
+  const id = generateUuidV7();
+  const phoneE164 = `+2010${Math.floor(10000000 + Math.random() * 89999999)}`;
+  db.state.users.push({ id, fullName, phoneE164, email: null, role, status: 'ACTIVE', deletedAt: null });
+  return { id, token: generateAccessToken({ userId: id, phoneE164, email: null, role }) };
+}
+
+export function seedVariant(
+  db: MockPrisma,
+  options: {
+    price?: string;
+    compareAtPrice?: string | null;
+    stock?: number;
+    name?: string;
+    productStatus?: string;
+    variantActive?: boolean;
+  } = {},
+) {
+  const {
+    price = '250.50',
+    compareAtPrice = null,
+    stock = 10,
+    name = 'Hydrating Serum',
+    productStatus = 'ACTIVE',
+    variantActive = true,
+  } = options;
+  const productId = generateUuidV7();
+  const variantId = generateUuidV7();
+  db.state.products.push({
+    id: productId,
+    name,
+    status: productStatus,
+    deletedAt: null,
+    keyIngredient: 'Hyaluronic Acid',
+    brandName: 'ORÈ Labs',
+    imageUrl: `https://cdn.example.com/${productId}.jpg`,
+  });
+  db.state.variants.push({
+    id: variantId,
+    productId,
+    sku: `SKU-${variantId.slice(-8)}`,
+    sizeValue: 30,
+    sizeUnit: 'ML',
+    price,
+    compareAtPrice,
+    isActive: variantActive,
+  });
+  db.state.inventories.push({ variantId, quantityOnHand: stock, lowStockThreshold: 5 });
+  return variantId;
+}
+
+export function addToCart(db: MockPrisma, userId: string, variantId: string, quantity: number) {
+  let cart = db.state.carts.find((c) => c.userId === userId);
+  if (!cart) {
+    cart = { id: generateUuidV7(), userId, couponId: null };
+    db.state.carts.push(cart);
+  }
+  db.state.cartItems.push({
+    id: generateUuidV7(),
+    cartId: cart.id,
+    variantId,
+    quantity,
+    createdAt: new Date(Date.now() + db.state.cartItems.length),
+  });
+}
+
+export function seedCoupon(db: MockPrisma, overrides: Row = {}) {
+  const id = generateUuidV7();
+  const createdAt = new Date(Date.UTC(2026, 0, 1) + db.state.coupons.length * 1000);
+  const row = {
+    id,
+    code: `SAVE${db.state.coupons.length + 10}`,
+    description: null,
+    discountType: 'PERCENTAGE',
+    discountValue: '10.00',
+    maxDiscountAmount: null,
+    minOrderAmount: null,
+    usageLimitTotal: null,
+    usageLimitPerUser: null,
+    timesUsed: 0,
+    startsAt: null,
+    endsAt: null,
+    isActive: true,
+    createdBy: null,
+    createdAt,
+    updatedAt: createdAt,
+    deletedAt: null,
+    ...overrides,
+  };
+  db.state.coupons.push(row);
+  return row;
+}
+
+export function seedAddress(db: MockPrisma, userId: string, areaOptions: { isDeliverable?: boolean } = {}) {
+  const cityId = generateUuidV7();
+  const areaId = generateUuidV7();
+  const id = generateUuidV7();
+  db.state.cities.push({ id: cityId, name: 'Cairo', isActive: true });
+  db.state.areas.push({
+    id: areaId,
+    cityId,
+    name: 'New Cairo',
+    isActive: true,
+    isDeliverable: areaOptions.isDeliverable ?? true,
+  });
+  db.state.addresses.push({
+    id,
+    userId,
+    areaId,
+    recipientName: 'Sarah Nour',
+    recipientPhone: '01011112222',
+    street: '90th Street',
+    building: '12',
+    floor: '3',
+    apartment: '302',
+    landmark: 'Near the mall',
+    latitude: null,
+    longitude: null,
+  });
+  return id;
+}

@@ -38,20 +38,53 @@ export const envSchema = z
 
     SWAGGER_ENABLED: booleanFromString,
 
+    UPLOADS_DIR: z.string().trim().min(1).default('uploads'),
+    PUBLIC_BASE_URL: z
+      .string()
+      .trim()
+      .regex(/^https?:\/\/[^/\s]+$/, 'PUBLIC_BASE_URL must be an http(s) origin without a path or trailing slash')
+      .optional(),
+
     AI_PROVIDER: z.enum(['mock']).default('mock'),
-    OTP_PROVIDER: z.enum(['mock']).default('mock'),
+    OTP_PROVIDER: z.enum(['mock', 'whatsapp_cloud']).default('mock'),
     MOCK_OTP_CODE: z
       .string()
       .regex(/^\d{4,8}$/, 'MOCK_OTP_CODE must be 4-8 digits')
       .default('123456'),
+    WHATSAPP_CLOUD_ACCESS_TOKEN: z.string().trim().optional(),
+    WHATSAPP_CLOUD_PHONE_NUMBER_ID: z.string().trim().optional(),
+    WHATSAPP_CLOUD_OTP_TEMPLATE: z.string().trim().min(1).default('otp_code'),
+    WHATSAPP_CLOUD_TEMPLATE_LANGUAGE: z.string().trim().min(2).default('en'),
+    WHATSAPP_CLOUD_API_VERSION: z
+      .string()
+      .regex(/^v\d+\.\d+$/, 'WHATSAPP_CLOUD_API_VERSION must look like v21.0')
+      .default('v21.0'),
+    OTP_RATE_LIMIT_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
   })
   .superRefine((env, ctx) => {
+    if (env.NODE_ENV === 'production' && !env.OTP_RATE_LIMIT_ENABLED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['OTP_RATE_LIMIT_ENABLED'],
+        message: 'OTP rate limiting cannot be disabled in production',
+      });
+    }
     if (env.NODE_ENV === 'production' && env.OTP_PROVIDER === 'mock') {
       ctx.addIssue({
         code: 'custom',
         path: ['OTP_PROVIDER'],
         message: 'The mock OTP provider is development-only and cannot run in production',
       });
+    }
+    if (env.OTP_PROVIDER === 'whatsapp_cloud') {
+      for (const key of ['WHATSAPP_CLOUD_ACCESS_TOKEN', 'WHATSAPP_CLOUD_PHONE_NUMBER_ID'] as const) {
+        if (!env[key]) {
+          ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required when OTP_PROVIDER=whatsapp_cloud` });
+        }
+      }
     }
   });
 

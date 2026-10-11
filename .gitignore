@@ -36,3 +36,6 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 *.pem
+
+# Images uploaded from the admin dashboard
+backend/uploads/

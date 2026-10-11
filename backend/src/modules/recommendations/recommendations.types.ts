@@ -73,6 +73,9 @@ export interface RecommendedProduct {
   primaryImage: string | null;
   /** Lowest price among active variants. */
   minPrice: number;
+  /** Compare-at price of that same variant. */
+  compareAtPrice: number | null;
+  hasMultipleVariants: boolean;
   inStock: boolean;
   ratingAvg: number;
   ratingCount: number;

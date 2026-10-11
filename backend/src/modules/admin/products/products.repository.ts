@@ -45,6 +45,10 @@ const productDetailSelect = {
       sizeUnit: true,
       price: true,
       compareAtPrice: true,
+      discountType: true,
+      discountValue: true,
+      discountStartDate: true,
+      discountEndDate: true,
       isActive: true,
       inventory: { select: { quantityOnHand: true } },
     },
@@ -90,6 +94,10 @@ export interface VariantData {
   sizeUnit?: Prisma.ProductVariantUncheckedCreateInput['sizeUnit'];
   price: number;
   compareAtPrice?: number | null;
+  discountType?: 'PERCENTAGE' | 'FIXED_AMOUNT' | null;
+  discountValue?: number | null;
+  discountStartDate?: Date | null;
+  discountEndDate?: Date | null;
   isActive?: boolean;
 }
 

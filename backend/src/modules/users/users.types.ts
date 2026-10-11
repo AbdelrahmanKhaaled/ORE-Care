@@ -53,6 +53,12 @@ export interface AddressResponse {
   updatedAt: Date | string;
 }
 
+export interface DeliveryCityResponse {
+  id: string;
+  name: string;
+  areas: { id: string; name: string }[];
+}
+
 export interface UpdateProfileData {
   fullName?: string;
   email?: string | null;

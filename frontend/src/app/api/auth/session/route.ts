@@ -11,11 +11,15 @@ import {
 import type { AdminUser, AuthTokens } from "@/types/auth";
 import { ApiError } from "@/types/api-error";
 
-/** Restores an admin session from the httpOnly refresh cookie and rotates it. */
+/**
+ * Restores an admin session from the httpOnly refresh cookie and rotates it.
+ * No cookie is a normal guest state (204), not an error, so the sign-in page
+ * stays free of failed requests; a rejected token is still 401/403.
+ */
 export async function GET() {
   const refreshToken = await readRefreshToken();
   if (!refreshToken) {
-    return NextResponse.json({ success: false, message: "Authentication required", errors: [] }, { status: 401 });
+    return new NextResponse(null, { status: 204 });
   }
 
   try {

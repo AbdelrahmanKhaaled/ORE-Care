@@ -1,11 +1,13 @@
 import { AppError } from '../../common/errors/AppError.js';
 import { ProductStatus } from '../../generated/prisma/enums.js';
+import { MAX_CART_ITEM_QUANTITY } from '../cart/cart.validation.js';
 import type { WishlistItemDetail, WishlistRepository } from './wishlist.repository.js';
 import type {
   AddWishlistItemInput,
   WishlistAvailability,
   WishlistItemResponse,
   WishlistResponse,
+  WishlistVariantResponse,
 } from './wishlist.types.js';
 
 export class WishlistService {
@@ -66,21 +68,48 @@ export class WishlistService {
 
   private toWishlistItemResponse(item: WishlistItemDetail): WishlistItemResponse {
     const { product } = item;
-    const prices = product.variants.map((variant) => Number(variant.price));
+    const cheapest = product.variants.reduce<(typeof product.variants)[number] | undefined>(
+      (lowest, variant) => (!lowest || Number(variant.price) < Number(lowest.price) ? variant : lowest),
+      undefined,
+    );
+    const purchasable = product.status === ProductStatus.ACTIVE;
 
     return {
       productId: item.productId,
       name: product.name,
       slug: product.slug,
+      shortDescription: product.shortDescription,
+      isFeatured: product.isFeatured,
       brand: {
         id: product.brand.id,
         name: product.brand.name,
         slug: product.brand.slug,
       },
       primaryImage: product.images[0]?.url ?? null,
-      minPrice: prices.length > 0 ? Math.min(...prices) : null,
+      minPrice: cheapest ? Number(cheapest.price) : null,
+      compareAtPrice: cheapest?.compareAtPrice ? Number(cheapest.compareAtPrice) : null,
+      ratingAvg: Number(product.ratingAvg),
+      ratingCount: product.ratingCount,
+      hasMultipleVariants: product.variants.length > 1,
+      variants: purchasable ? product.variants.map((variant) => this.toVariantResponse(variant)) : [],
       availability: this.resolveAvailability(item),
       addedAt: item.createdAt,
+    };
+  }
+
+  private toVariantResponse(variant: WishlistItemDetail['product']['variants'][number]): WishlistVariantResponse {
+    const onHand = Math.max(0, variant.inventory?.quantityOnHand ?? 0);
+    const lowStockThreshold = variant.inventory?.lowStockThreshold ?? 0;
+    return {
+      id: variant.id,
+      sku: variant.sku,
+      sizeValue: variant.sizeValue !== null ? Number(variant.sizeValue) : null,
+      sizeUnit: variant.sizeUnit,
+      price: Number(variant.price),
+      compareAtPrice: variant.compareAtPrice !== null ? Number(variant.compareAtPrice) : null,
+      isActive: true,
+      stockStatus: onHand <= 0 ? 'OUT_OF_STOCK' : onHand <= lowStockThreshold ? 'LOW_STOCK' : 'IN_STOCK',
+      availableQuantity: Math.min(onHand, MAX_CART_ITEM_QUANTITY),
     };
   }
 

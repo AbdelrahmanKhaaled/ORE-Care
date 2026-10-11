@@ -1,7 +1,7 @@
 import type { Cart, CartItem, Prisma } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../database/prisma.js';
 
-export type CartRecord = Pick<Cart, 'id' | 'userId'>;
+export type CartRecord = Pick<Cart, 'id' | 'userId' | 'couponId'>;
 
 export type CartItemOwnership = Pick<CartItem, 'id' | 'cartId' | 'variantId' | 'quantity'> & {
   cart: Pick<Cart, 'userId'>;
@@ -10,6 +10,7 @@ export type CartItemOwnership = Pick<CartItem, 'id' | 'cartId' | 'variantId' | '
 const cartSelect = {
   id: true,
   userId: true,
+  couponId: true,
 } satisfies Prisma.CartSelect;
 
 const cartItemDetailSelect = {
@@ -24,6 +25,10 @@ const cartItemDetailSelect = {
       sizeUnit: true,
       price: true,
       compareAtPrice: true,
+      discountType: true,
+      discountValue: true,
+      discountStartDate: true,
+      discountEndDate: true,
       isActive: true,
       inventory: {
         select: { quantityOnHand: true },
@@ -35,6 +40,7 @@ const cartItemDetailSelect = {
           slug: true,
           status: true,
           deletedAt: true,
+          brand: { select: { id: true, name: true, slug: true } },
           images: {
             select: { url: true },
             orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],

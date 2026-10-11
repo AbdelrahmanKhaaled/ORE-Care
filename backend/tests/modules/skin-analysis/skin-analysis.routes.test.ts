@@ -88,6 +88,17 @@ function createInMemorySkinAnalysisPrisma() {
     metrics.splice(0, metrics.length, ...saved.metrics);
   };
 
+  const removeSession = (id: string) => {
+    sessions.splice(
+      sessions.findIndex((s) => s.id === id),
+      1,
+    );
+    metrics.splice(0, metrics.length, ...metrics.filter((m) => m.sessionId !== id));
+    for (const profile of profiles) {
+      if (profile.latestSessionId === id) profile.latestSessionId = null;
+    }
+  };
+
   const toSummary = (s: SessionFixture) => ({
     id: s.id,
     status: s.status,
@@ -153,8 +164,24 @@ function createInMemorySkinAnalysisPrisma() {
         });
         return { id: data.id };
       }),
+      delete: vi.fn(async ({ where }) => {
+        const index = responses.findIndex((r) => r.id === where.id);
+        if (index === -1) throw Object.assign(new Error('Record not found'), { code: 'P2025' });
+        responses.splice(index, 1);
+        // Cascades to the linked analysis session and its metrics.
+        const session = sessions.find((s) => s.questionnaireResponseId === where.id);
+        if (session) removeSession(session.id);
+        return { id: where.id };
+      }),
     },
     aiAnalysisSession: {
+      delete: vi.fn(async ({ where }) => {
+        if (!sessions.some((s) => s.id === where.id)) {
+          throw Object.assign(new Error('Record not found'), { code: 'P2025' });
+        }
+        removeSession(where.id);
+        return { id: where.id };
+      }),
       create: vi.fn(async ({ data }) => {
         if (sessions.some((s) => s.questionnaireResponseId === data.questionnaireResponseId)) {
           throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
@@ -189,6 +216,7 @@ function createInMemorySkinAnalysisPrisma() {
         return {
           ...toSummary(s),
           userId: s.userId,
+          questionnaireResponseId: s.questionnaireResponseId,
           headlineGoal: s.headlineGoal,
           reportSummary: s.reportSummary,
           startedAt: s.startedAt,
@@ -303,6 +331,28 @@ describe('Skin Analysis Module Integration Tests', () => {
       expect(session.provider).toBe('mock');
     });
 
+    it('runs on the skin questionnaire alone when no image URL is given', async () => {
+      const res = await startAnalysis(userA.token, {});
+
+      expect(res.status).toBe(201);
+      expect(res.body.data).toMatchObject({ imageUrl: null, status: 'COMPLETED' });
+      expect(res.body.data.result.skinType.id).toEqual(expect.any(String));
+      expect(db.fixtures.sessions[0]?.rawOutput).toMatchObject({ imageUrl: null });
+
+      const details = await request(app).get(`/api/skin-analysis/${res.body.data.id}`).set(auth(userA.token));
+      expect(details.body.data).toEqual(res.body.data);
+
+      const history = await request(app).get('/api/skin-analysis').set(auth(userA.token));
+      expect(history.body.data.items[0]).toMatchObject({ id: res.body.data.id, imageUrl: null });
+    });
+
+    it('gives the same questionnaire-only result while the answers stay the same', async () => {
+      const first = await startAnalysis(userA.token, {});
+      const second = await startAnalysis(userA.token, {});
+
+      expect(second.body.data.result).toEqual(first.body.data.result);
+    });
+
     it('saves the image URL on the session', async () => {
       await startAnalysis(userA.token, { imageUrl: `  ${IMAGE_URL}  ` });
 
@@ -407,12 +457,20 @@ describe('Skin Analysis Module Integration Tests', () => {
       skinTypes: db.fixtures.skinTypes.filter((t) => t.isActive).map(({ id, code, name }) => ({ id, code, name })),
       concerns: db.fixtures.concerns.filter((c) => c.isActive).map(({ id, code, name }) => ({ id, code, name })),
     });
+    const questionnaire = (overrides: Partial<{ skinTypeId: string; concernIds: string[] }> = {}) => ({
+      skinTypeId: activeTypeIds[0] as string,
+      ageRange: 'AGE_25_35',
+      productPreference: 'NATURAL',
+      concernIds: [activeConcernIds[0] as string, activeConcernIds[1] as string],
+      goalIds: [],
+      ...overrides,
+    });
 
     it('is deterministic and only picks from the provided candidates', () => {
       for (let i = 0; i < 25; i++) {
         const imageUrl = `https://cdn.orecare.test/img-${i}.png`;
-        const a = mockSkinAnalyzer({ imageUrl, ...candidates() });
-        const b = mockSkinAnalyzer({ imageUrl, ...candidates() });
+        const a = mockSkinAnalyzer({ imageUrl, questionnaire: questionnaire(), ...candidates() });
+        const b = mockSkinAnalyzer({ imageUrl, questionnaire: questionnaire(), ...candidates() });
 
         expect(b).toEqual(a);
         expect(a.skinType.id).not.toBe(inactiveTypeId);
@@ -426,9 +484,27 @@ describe('Skin Analysis Module Integration Tests', () => {
     });
 
     it('returns no concerns when there are no candidates', () => {
-      const result = mockSkinAnalyzer({ imageUrl: IMAGE_URL, skinTypes: candidates().skinTypes, concerns: [] });
+      const result = mockSkinAnalyzer({
+        imageUrl: IMAGE_URL,
+        questionnaire: questionnaire(),
+        skinTypes: candidates().skinTypes,
+        concerns: [],
+      });
 
       expect(result.concerns).toEqual([]);
+    });
+
+    it('without an image, is seeded by the questionnaire answers in any order', () => {
+      const answers = questionnaire();
+      const reordered = questionnaire({ concernIds: [...answers.concernIds].reverse() });
+      const a = mockSkinAnalyzer({ imageUrl: null, questionnaire: answers, ...candidates() });
+      const b = mockSkinAnalyzer({ imageUrl: null, questionnaire: reordered, ...candidates() });
+
+      expect(b).toEqual(a);
+      const results = activeTypeIds.map((skinTypeId) =>
+        JSON.stringify(mockSkinAnalyzer({ imageUrl: null, questionnaire: questionnaire({ skinTypeId }), ...candidates() })),
+      );
+      expect(new Set(results).size).toBeGreaterThan(1);
     });
   });
 
@@ -512,12 +588,60 @@ describe('Skin Analysis Module Integration Tests', () => {
     });
   });
 
+  describe('Delete', () => {
+    const remove = (token: string, id: string) =>
+      request(app).delete(`/api/skin-analysis/${id}`).set(auth(token));
+
+    it("deletes the analysis on the profile's current answers and keeps those answers", async () => {
+      const created = await startAnalysis(userA.token, {});
+      const currentResponseId = db.fixtures.profiles.find((p) => p.userId === userA.id)?.currentResponseId;
+
+      const res = await remove(userA.token, created.body.data.id);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ message: 'Skin analysis deleted successfully' });
+      expect(db.fixtures.sessions).toHaveLength(0);
+      expect(db.fixtures.metrics).toHaveLength(0);
+      expect(db.fixtures.responses.some((r) => r.id === currentResponseId)).toBe(true);
+      expect(db.fixtures.profiles.find((p) => p.userId === userA.id)?.latestSessionId).toBeNull();
+      expect((await request(app).get(`/api/skin-analysis/${created.body.data.id}`).set(auth(userA.token))).status).toBe(
+        404,
+      );
+    });
+
+    it('deletes a later analysis together with its questionnaire snapshot', async () => {
+      await startAnalysis(userA.token, {});
+      const second = await startAnalysis(userA.token, {});
+      const snapshotId = db.fixtures.sessions.find((s) => s.id === second.body.data.id)?.questionnaireResponseId;
+      const responsesBefore = db.fixtures.responses.length;
+
+      const res = await remove(userA.token, second.body.data.id);
+
+      expect(res.status).toBe(200);
+      expect(db.fixtures.sessions).toHaveLength(1);
+      expect(db.fixtures.responses).toHaveLength(responsesBefore - 1);
+      expect(db.fixtures.responses.some((r) => r.id === snapshotId)).toBe(false);
+    });
+
+    it("returns 404 for unknown and other users' analyses", async () => {
+      const created = await startAnalysis(userA.token);
+
+      expect((await remove(userB.token, created.body.data.id)).status).toBe(404);
+      expect((await remove(userA.token, generateUuidV7())).status).toBe(404);
+      expect(db.fixtures.sessions).toHaveLength(1);
+    });
+
+    it('rejects an invalid UUID with 422', async () => {
+      expect((await remove(userA.token, 'not-a-uuid')).status).toBe(422);
+    });
+  });
+
   // ===========================================================================
   // 4. VALIDATION
   // ===========================================================================
   describe('Validation', () => {
     it.each<[string, Record<string, unknown>]>([
-      ['missing image URL', {}],
+      ['null image URL', { imageUrl: null }],
       ['empty image URL', { imageUrl: '' }],
       ['non-string image URL', { imageUrl: 123 }],
       ['malformed image URL', { imageUrl: 'not-a-url' }],
@@ -549,6 +673,7 @@ describe('Skin Analysis Module Integration Tests', () => {
         request(app).post('/api/skin-analysis').send({ imageUrl: IMAGE_URL }),
         request(app).get('/api/skin-analysis'),
         request(app).get(`/api/skin-analysis/${generateUuidV7()}`),
+        request(app).delete(`/api/skin-analysis/${generateUuidV7()}`),
       ]);
 
       for (const res of responses) {

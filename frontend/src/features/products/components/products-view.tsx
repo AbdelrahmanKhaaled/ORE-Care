@@ -3,14 +3,14 @@
 import * as React from "react";
 import Link from "next/link";
 import { PackagePlusIcon, RotateCwIcon } from "lucide-react";
-import { useProducts, useDeleteProduct } from "../hooks/use-products";
+import { useProducts } from "../hooks/use-products";
 import { ProductTable } from "./product-table";
 import { ProductFilters, EMPTY_PRODUCT_FILTERS } from "./product-filters";
 import { ProductDetailSheet } from "./product-detail-sheet";
+import { DeleteProductDialog } from "./delete-product-dialog";
 import { PageHeader } from "@/components/shared/page-header";
 import { ApiErrorState } from "@/components/ui/errors";
 import { BrandButton, buttonVariants } from "@/design-system/components/buttons";
-import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Can } from "@/components/shared/can";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import type { ProductListQuery } from "@/services/api/products.api";
@@ -36,7 +36,7 @@ export function ProductsView() {
   const debouncedSearch = useDebouncedValue(filters.search.trim());
 
   const [viewing, setViewing] = React.useState<ProductSummary | null>(null);
-  const [archiving, setArchiving] = React.useState<ProductSummary | null>(null);
+  const [deleting, setDeleting] = React.useState<ProductSummary | null>(null);
 
   const query = React.useMemo<ProductListQuery>(
     () => ({
@@ -46,25 +46,17 @@ export function ProductsView() {
       status: filters.status || undefined,
       brandId: filters.brandId || undefined,
       categoryId: filters.categoryId || undefined,
-      // Archiving soft-deletes, so archived products only appear when deleted rows are included.
+      // Deleting soft-deletes (and archives), so deleted products only appear under the Archived filter.
       includeDeleted: filters.status === "ARCHIVED" ? true : undefined,
     }),
     [page, debouncedSearch, filters.status, filters.brandId, filters.categoryId]
   );
 
   const { data, isPending, error, refetch, isFetching, isPlaceholderData } = useProducts(query);
-  const deleteMutation = useDeleteProduct();
 
   function handleFiltersChange(next: ProductFilterValues) {
     setFilters(next);
     setPage(1);
-  }
-
-  function handleArchive() {
-    if (!archiving) return;
-    deleteMutation.mutate(archiving.id, {
-      onSettled: () => setArchiving(null),
-    });
   }
 
   const hasFilters = Boolean(debouncedSearch || filters.status || filters.brandId || filters.categoryId);
@@ -106,7 +98,7 @@ export function ProductsView() {
           pageSize={PAGE_SIZE}
           onPageChange={setPage}
           onView={setViewing}
-          onArchive={setArchiving}
+          onDelete={setDeleting}
           emptyTitle={hasFilters ? "No matching products" : "No products yet"}
           emptyDescription={
             hasFilters
@@ -119,14 +111,10 @@ export function ProductsView() {
 
       <ProductDetailSheet product={viewing} onClose={() => setViewing(null)} />
 
-      <ConfirmDialog
-        open={Boolean(archiving)}
-        onOpenChange={(open) => !open && setArchiving(null)}
-        title="Archive product"
-        description={`"${archiving?.name ?? "This product"}" will be hidden from the storefront and can no longer be edited. Order history is kept.`}
-        confirmLabel="Archive"
-        pending={deleteMutation.isPending}
-        onConfirm={handleArchive}
+      <DeleteProductDialog
+        product={deleting}
+        onClose={() => setDeleting(null)}
+        onDeleted={() => setViewing((current) => (current?.id === deleting?.id ? null : current))}
       />
     </div>
   );

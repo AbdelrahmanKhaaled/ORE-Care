@@ -62,4 +62,38 @@ describe('Environment Configuration Validation (Zod)', () => {
 
     expect(() => parseEnv(invalidEnv)).toThrow('The mock OTP provider is development-only');
   });
+
+  it('requires the WhatsApp Cloud credentials when OTP_PROVIDER=whatsapp_cloud', () => {
+    const whatsappEnv = { ...validBaseEnv, OTP_PROVIDER: 'whatsapp_cloud', WHATSAPP_CLOUD_ACCESS_TOKEN: '' };
+
+    expect(() => parseEnv(whatsappEnv)).toThrow(/WHATSAPP_CLOUD_ACCESS_TOKEN is required[\s\S]*WHATSAPP_CLOUD_PHONE_NUMBER_ID is required/);
+  });
+
+  it('accepts a production config using the WhatsApp Cloud provider with template defaults', () => {
+    const config = parseEnv({
+      ...validBaseEnv,
+      NODE_ENV: 'production',
+      OTP_PROVIDER: 'whatsapp_cloud',
+      WHATSAPP_CLOUD_ACCESS_TOKEN: 'token',
+      WHATSAPP_CLOUD_PHONE_NUMBER_ID: '1098765432',
+    });
+
+    expect(config).toMatchObject({
+      OTP_PROVIDER: 'whatsapp_cloud',
+      WHATSAPP_CLOUD_OTP_TEMPLATE: 'otp_code',
+      WHATSAPP_CLOUD_TEMPLATE_LANGUAGE: 'en',
+      WHATSAPP_CLOUD_API_VERSION: 'v21.0',
+    });
+  });
+
+  it('enables OTP rate limiting by default and allows opting out outside production', () => {
+    expect(parseEnv(validBaseEnv).OTP_RATE_LIMIT_ENABLED).toBe(true);
+    expect(parseEnv({ ...validBaseEnv, OTP_RATE_LIMIT_ENABLED: 'false' }).OTP_RATE_LIMIT_ENABLED).toBe(false);
+  });
+
+  it('refuses to disable OTP rate limiting in production', () => {
+    expect(() =>
+      parseEnv({ ...validBaseEnv, NODE_ENV: 'production', OTP_RATE_LIMIT_ENABLED: 'false' }),
+    ).toThrow('OTP rate limiting cannot be disabled in production');
+  });
 });

@@ -1,6 +1,7 @@
 import { OrderStatus } from '../../../generated/prisma/enums.js';
 import type { AuditService } from '../../audit/audit.service.js';
 import type { AuditActorContext } from '../../audit/audit.types.js';
+import { orderStatusAuditEntry } from '../../orders/orders.audit.js';
 import type { OrdersService } from '../../orders/orders.service.js';
 import type { OrderDetailResponse } from '../../orders/orders.types.js';
 import type { AdminActor, AdminOrdersResponse } from '../admin.types.js';
@@ -48,15 +49,7 @@ export class AdminOrdersService {
           ? await this.ordersService.cancelOrderAsAdmin(actor.id, orderId, input.note)
           : await this.ordersService.updateOrderStatus(actor.id, orderId, input);
 
-    await this.auditService.log({
-      ...audit,
-      action: 'ORDER_STATUS_UPDATED',
-      module: 'ORDERS',
-      entityType: 'Order',
-      entityId: orderId,
-      oldValue: { status: previousStatus },
-      newValue: { status: updated.status },
-    });
+    await this.auditService.log({ ...audit, ...orderStatusAuditEntry(updated, previousStatus, input.note) });
     return updated;
   }
 }

@@ -15,6 +15,7 @@ describe('Admin Module – analytics', () => {
   const [serums, cleansers] = [generateUuidV7(), generateUuidV7()];
   const [acne, dryness] = [generateUuidV7(), generateUuidV7()];
   const oily = generateUuidV7();
+  const [glow, firming] = [generateUuidV7(), generateUuidV7()];
 
   const getAnalytics = (query = '') => request(app).get(`/api/admin/analytics${query}`).set(bearer(admin.token));
 
@@ -73,6 +74,16 @@ describe('Admin Module – analytics', () => {
       { id: dryness, code: 'DRYNESS', name: 'Dryness' },
     ]);
     db.skinType!.findMany!.mockResolvedValue([{ id: oily, code: 'OILY', name: 'Oily' }]);
+    db.questionnaireResponseGoal!.groupBy!.mockResolvedValue([
+      { beautyGoalId: firming, _count: { _all: 2 } },
+      { beautyGoalId: glow, _count: { _all: 3 } },
+    ]);
+    db.beautyGoal!.findMany!.mockResolvedValue([
+      { id: glow, code: 'GLOW', name: 'Radiant glow' },
+      { id: firming, code: 'FIRMING', name: 'Firming' },
+    ]);
+    db.order!.findMany!.mockResolvedValue([]);
+    db.user!.findMany!.mockResolvedValue([]);
 
     app = buildFullApp(db);
   });
@@ -82,6 +93,7 @@ describe('Admin Module – analytics', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.salesSummary).toEqual({
+      totalOrders: 6,
       completedOrders: 4,
       revenue: 1000,
       averageOrderValue: 250,
@@ -127,10 +139,58 @@ describe('Admin Module – analytics', () => {
         { id: acne, code: 'ACNE', name: 'Acne', count: 4 },
       ],
       skinTypes: [{ id: oily, code: 'OILY', name: 'Oily', count: 6 }],
+      beautyGoals: [
+        { id: glow, code: 'GLOW', name: 'Radiant glow', count: 3 },
+        { id: firming, code: 'FIRMING', name: 'Firming', count: 2 },
+      ],
     });
     expect(db.questionnaireResponseConcern!.groupBy).toHaveBeenCalledWith(
       expect.objectContaining({ where: { response: { skinProfiles: { some: {} } } } }),
     );
+    expect(db.questionnaireResponseGoal!.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { response: { skinProfiles: { some: {} } } } }),
+    );
+  });
+
+  it('buckets orders, completed revenue and sign-ups by day across the whole range', async () => {
+    db.order!.findMany!.mockResolvedValue([
+      { placedAt: new Date('2026-09-01T09:00:00Z'), status: 'DELIVERED', totalAmount: '120.50' },
+      { placedAt: new Date('2026-09-01T18:00:00Z'), status: 'CANCELLED', totalAmount: '80.00' },
+      { placedAt: new Date('2026-09-03T10:00:00Z'), status: 'PICKED_UP', totalAmount: '99.50' },
+    ]);
+    db.user!.findMany!.mockResolvedValue([{ createdAt: new Date('2026-09-02T12:00:00Z') }]);
+
+    const res = await getAnalytics('?from=2026-09-01T00:00:00Z&to=2026-09-03T23:59:59Z');
+
+    expect(res.body.data.salesTrend).toEqual({
+      granularity: 'day',
+      points: [
+        { period: '2026-09-01', orders: 2, completedOrders: 1, revenue: 120.5, newCustomers: 0 },
+        { period: '2026-09-02', orders: 0, completedOrders: 0, revenue: 0, newCustomers: 1 },
+        { period: '2026-09-03', orders: 1, completedOrders: 1, revenue: 99.5, newCustomers: 0 },
+      ],
+    });
+    expect(db.order!.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { placedAt: { gte: new Date('2026-09-01T00:00:00Z'), lte: new Date('2026-09-03T23:59:59Z') } },
+      }),
+    );
+  });
+
+  it.each([
+    ['?from=2026-06-01&to=2026-09-30', 'week', '2026-06-01'],
+    ['?from=2025-01-15&to=2026-09-30', 'month', '2025-01-01'],
+  ])('switches trend granularity for long ranges %s', async (query, granularity, firstPeriod) => {
+    const res = await getAnalytics(query);
+
+    expect(res.body.data.salesTrend.granularity).toBe(granularity);
+    expect(res.body.data.salesTrend.points[0].period).toBe(firstPeriod);
+  });
+
+  it('returns an empty trend when the store has no orders or customers and no range', async () => {
+    const res = await getAnalytics();
+
+    expect(res.body.data.salesTrend).toEqual({ granularity: 'day', points: [] });
   });
 
   it('applies the date range to order-based metrics', async () => {

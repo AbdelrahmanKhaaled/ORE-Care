@@ -3,6 +3,7 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { adminKeys } from "@/lib/query-keys";
 import { endSession } from "@/services/api";
 import { useAuthStore } from "@/stores/auth.store";
 import { isApiError } from "@/types/api-error";
@@ -15,17 +16,35 @@ function shouldRetry(failureCount: number, error: unknown): boolean {
   return failureCount < MAX_RETRIES;
 }
 
-/** A 401 here means the axios refresh already failed, so the session is over. */
-function handleGlobalError(error: unknown) {
-  if (isApiError(error) && error.status === 401 && useAuthStore.getState().status === "authenticated") {
+/**
+ * A 401 here means the axios refresh already failed, so the session is over.
+ * A 403 for an ADMIN usually means a permission was revoked elsewhere, so the
+ * admin's own permissions are re-read and the UI hides what they lost.
+ */
+function handleGlobalError(client: QueryClient, error: unknown, failedKey?: readonly unknown[]) {
+  if (!isApiError(error)) return;
+  const { status, user } = useAuthStore.getState();
+  if (status !== "authenticated") return;
+
+  if (error.status === 401) {
     void endSession();
+    return;
+  }
+
+  const isOwnPermissionsQuery = failedKey?.[0] === adminKeys.me.all[0] && failedKey?.[1] === adminKeys.me.all[1];
+  if (error.status === 403 && user?.role === "ADMIN" && !isOwnPermissionsQuery) {
+    void client.invalidateQueries({ queryKey: adminKeys.me.all });
   }
 }
 
-function createQueryClient() {
-  return new QueryClient({
-    queryCache: new QueryCache({ onError: handleGlobalError }),
-    mutationCache: new MutationCache({ onError: handleGlobalError }),
+export function createQueryClient() {
+  const client: QueryClient = new QueryClient({
+    queryCache: new QueryCache({ onError: (error, query) => handleGlobalError(client, error, query.queryKey) }),
+    mutationCache: new MutationCache({
+      onError: (error) => handleGlobalError(client, error),
+      // Every successful admin write adds an audit entry.
+      onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.audit.all }),
+    }),
     defaultOptions: {
       queries: {
         staleTime: 60_000,
@@ -40,6 +59,7 @@ function createQueryClient() {
       },
     },
   });
+  return client;
 }
 
 export function QueryProvider({ children }: { children: ReactNode }) {

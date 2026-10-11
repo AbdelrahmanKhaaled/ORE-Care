@@ -97,7 +97,7 @@ export function OrderActivityCard({ stats, isLoading }: { stats?: DashboardStats
         ) : points.length === 0 ? (
           <EmptyState compact title="No orders yet" description="The chart fills in as soon as customers place orders." />
         ) : (
-          <RecentOrdersChart data={points} currency={stats?.currency ?? "EGP"} />
+          <RecentOrdersChart data={points} currency={stats?.currency ?? "SAR"} />
         )}
       </div>
     </SurfaceCard>

@@ -50,14 +50,14 @@ export function useDeleteProduct() {
   return useMutation({
     mutationFn: (id: string) => deleteProduct(id),
     onSuccess: (_data, id) => {
-      notifySuccess("Product archived successfully");
+      notifySuccess("Product deleted");
       queryClient.removeQueries({ queryKey: adminKeys.products.detail(id) });
       queryClient.invalidateQueries({ queryKey: adminKeys.products.all });
       queryClient.invalidateQueries({ queryKey: adminKeys.inventory.all });
       queryClient.invalidateQueries({ queryKey: adminKeys.dashboard() });
     },
     onError: (error) => {
-      notifyError(error, "Failed to archive product");
+      notifyError(error, "The product couldn't be deleted. Please try again.");
     },
   });
 }

@@ -10,8 +10,19 @@ export interface AnalysisLabel {
   name: string;
 }
 
+/** The skin questionnaire answers the analysis is based on. */
+export interface AnalyzerQuestionnaire {
+  skinTypeId: string;
+  ageRange: string;
+  productPreference: string;
+  concernIds: string[];
+  goalIds: string[];
+}
+
 export interface SkinAnalyzerInput {
-  imageUrl: string;
+  /** Null when the analysis runs on the questionnaire alone. */
+  imageUrl: string | null;
+  questionnaire: AnalyzerQuestionnaire;
   /** Active skin types the analyzer may choose from. */
   skinTypes: AnalysisLabel[];
   /** Active skin concerns the analyzer may choose from. */
@@ -51,7 +62,7 @@ export interface StoredAnalysisResult {
 }
 
 export interface StoredAnalysisOutput {
-  imageUrl: string;
+  imageUrl: string | null;
   result?: StoredAnalysisResult;
 }
 

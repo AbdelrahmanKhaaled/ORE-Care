@@ -72,7 +72,7 @@ describe('Validation Middleware', () => {
   });
 
   it('throws an internal error when getValidated is called on an unvalidated part', () => {
-    const fakeReq = {} as any;
+    const fakeReq = {} as Parameters<typeof getValidated>[0];
     expect(() => getValidated(fakeReq, 'body')).toThrow('Request body was not validated');
   });
 });

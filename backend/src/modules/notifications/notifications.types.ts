@@ -9,6 +9,8 @@ export interface CreateNotificationInput {
   message: string;
   /** Client payload such as deep-link ids, e.g. `{ orderId }`. */
   data?: Prisma.InputJsonValue;
+  /** Idempotency key; a repeated key returns the existing notification instead of creating one. */
+  eventKey?: string;
 }
 
 export interface NotificationResponse {

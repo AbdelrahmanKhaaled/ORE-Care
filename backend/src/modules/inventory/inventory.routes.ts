@@ -1,8 +1,8 @@
 import { Router, type RequestHandler } from 'express';
 
-import { authenticate as defaultAuthenticate } from '../../common/middlewares/auth.middleware.js';
 import { requireRole } from '../../common/middlewares/role.middleware.js';
 import { validate } from '../../common/middlewares/validation.middleware.js';
+import { PermissionCode } from '../permissions/permissions.catalog.js';
 import type { InventoryController } from './inventory.controller.js';
 import {
   movementListQuerySchema,
@@ -12,7 +12,8 @@ import {
 
 export function createInventoryRoutes(
   controller: InventoryController,
-  authMiddleware: RequestHandler = defaultAuthenticate,
+  authMiddleware: RequestHandler,
+  permit: (permissionCode: string) => RequestHandler,
 ): Router {
   const router = Router();
   const requireAdmin = requireRole('ADMIN', 'SUPER_ADMIN');
@@ -102,6 +103,7 @@ export function createInventoryRoutes(
   router.patch(
     '/variants/:variantId/adjust',
     requireAdmin,
+    permit(PermissionCode.INVENTORY_ADJUST),
     validate({ params: variantIdParamSchema, body: stockAdjustmentSchema }),
     controller.adjustStock,
   );
@@ -145,6 +147,7 @@ export function createInventoryRoutes(
   router.get(
     '/variants/:variantId/movements',
     requireAdmin,
+    permit(PermissionCode.INVENTORY_VIEW),
     validate({ params: variantIdParamSchema, query: movementListQuerySchema }),
     controller.getVariantMovements,
   );

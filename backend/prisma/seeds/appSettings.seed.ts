@@ -19,7 +19,7 @@ const APP_SETTINGS: SettingDefinition[] = [
     value: {
       name: 'ORÈ CARE',
       tagline: 'Elevated Skincare & Korean Beauty Rituals',
-      currency: 'EGP',
+      currency: 'SAR',
       defaultLocale: 'en',
       supportEmail: 'support@orecare.com',
       supportPhone: '+201000000001',
@@ -79,7 +79,7 @@ const APP_SETTINGS: SettingDefinition[] = [
       maintenanceMode: false,
       announcementBanner: {
         enabled: true,
-        message: 'Welcome to ORÈ CARE — Enjoy complimentary delivery on orders over 500 EGP!',
+        message: 'Welcome to ORÈ CARE — Enjoy complimentary delivery on orders over 500 SAR!',
       },
     },
   },

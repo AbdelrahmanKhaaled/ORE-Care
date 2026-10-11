@@ -71,7 +71,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function ArchivedNotice({ deletedAt }: { deletedAt: string | null }) {
   return (
     <p className="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-      Archived {formatDate(deletedAt)}. Archived products are read-only and hidden from the storefront; their order
+      Deleted {formatDate(deletedAt)}. Deleted products are read-only and hidden from the storefront; their order
       history is preserved.
     </p>
   );

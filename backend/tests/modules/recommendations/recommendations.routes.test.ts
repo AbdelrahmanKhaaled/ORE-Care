@@ -27,7 +27,7 @@ interface ProductFixture {
   purchaseCount: number;
   brand: { id: string; name: string; slug: string };
   categories: Array<{ id: string; name: string; slug: string }>;
-  variants: Array<{ price: number; isActive: boolean; quantityOnHand: number }>;
+  variants: Array<{ price: number; compareAtPrice?: number | null; isActive: boolean; quantityOnHand: number }>;
   skinTypeIds: string[];
   concernIds: string[];
   goals: Label[];
@@ -131,7 +131,11 @@ function createInMemoryRecommendationsPrisma() {
             images: [{ url: `https://cdn.orecare.test/${p.slug}.jpg` }],
             variants: p.variants
               .filter((v) => v.isActive)
-              .map((v) => ({ price: v.price, inventory: { quantityOnHand: v.quantityOnHand } })),
+              .map((v) => ({
+                price: v.price,
+                compareAtPrice: v.compareAtPrice ?? null,
+                inventory: { quantityOnHand: v.quantityOnHand },
+              })),
             skinTypes: p.skinTypeIds.map((skinTypeId) => ({ skinTypeId })),
             skinConcerns: p.concernIds.map((skinConcernId) => ({ skinConcernId })),
             beautyGoals: p.goals.map((beautyGoal) => ({ beautyGoal })),
@@ -309,9 +313,32 @@ describe('Recommendations Module Integration Tests', () => {
         categories: [serums],
         primaryImage: 'https://cdn.orecare.test/acne-spot.jpg',
         minPrice: 90,
+        compareAtPrice: null,
+        hasMultipleVariants: false,
         inStock: false,
         ratingAvg: 4,
         ratingCount: 3,
+      });
+    });
+
+    it('prices from the cheapest active variant and flags multi-variant and featured products', async () => {
+      db.fixtures.products.splice(0, db.fixtures.products.length);
+      addProduct('oilGel', {
+        skinTypeIds: [T.oily.id],
+        isFeatured: true,
+        variants: [
+          { price: 400, compareAtPrice: 480, isActive: true, quantityOnHand: 2 },
+          { price: 220, compareAtPrice: 260, isActive: true, quantityOnHand: 2 },
+          { price: 100, compareAtPrice: 150, isActive: false, quantityOnHand: 2 },
+        ],
+      });
+
+      const res = await getRecs(userA.token);
+
+      expect(res.body.data.items[0].product).toMatchObject({
+        minPrice: 220,
+        compareAtPrice: 260,
+        hasMultipleVariants: true,
       });
     });
 

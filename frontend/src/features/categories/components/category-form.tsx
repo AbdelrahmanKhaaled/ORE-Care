@@ -9,7 +9,7 @@ import { EyeIcon, FolderTreeIcon, ImageIcon, InfoIcon } from "lucide-react";
 import { BrandButton, buttonVariants } from "@/design-system/components/buttons";
 import { CardHeading, SurfaceCard } from "@/design-system/components/cards";
 import { FormField, ToggleSwitch, describedBy, fieldClass } from "@/components/shared/form-fields";
-import { ImageUrlField } from "@/components/shared/image-url-field";
+import { ImageUploadField } from "@/components/shared/image-upload-field";
 import { applyApiFieldErrors, conflictField } from "@/lib/form-errors";
 import { slugify } from "@/lib/slug";
 import { cn } from "@/lib/utils";
@@ -57,14 +57,17 @@ export function CategoryForm({ category }: { category?: CategoryItem }) {
   const updateMutation = useUpdateCategory();
   const isSubmitting = createMutation.isPending || updateMutation.isPending;
 
-  const [slugEdited, setSlugEdited] = React.useState(isEdit);
+  const [slugEdited, setSlugEdited] = React.useState(false);
+  const [uploading, setUploading] = React.useState(false);
   const slugHint = isEdit
-    ? "Changing the slug changes the category URL."
+    ? "Follows the name as you type. Changing the slug changes the category URL."
     : "Generated from the name. Leave empty to let the server create it.";
 
   const nameField = register("name", {
     onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
-      if (!slugEdited) setValue("slug", slugify(event.target.value, CATEGORY_SLUG_MAX), { shouldValidate: true });
+      if (!slugEdited) {
+        setValue("slug", slugify(event.target.value, CATEGORY_SLUG_MAX), { shouldDirty: true, shouldValidate: true });
+      }
     },
   });
 
@@ -151,14 +154,13 @@ export function CategoryForm({ category }: { category?: CategoryItem }) {
             <SurfaceCard>
               <CardHeading icon={ImageIcon} title="Image" description="Cover image shown in category navigation." tone="violet" />
               <div className="mt-4">
-                <ImageUrlField
+                <ImageUploadField
                   id="category-image"
-                  label="Image URL"
-                  hint="http(s) link to a JPG, PNG, WebP, GIF, AVIF or SVG image."
+                  label="Image"
                   error={errors.imageUrl?.message}
                   value={imageUrl}
-                  onClear={() => setValue("imageUrl", "", { shouldDirty: true, shouldValidate: true })}
-                  inputProps={register("imageUrl")}
+                  onChange={(url) => setValue("imageUrl", url, { shouldDirty: true, shouldValidate: true })}
+                  onBusyChange={setUploading}
                   previewClassName="size-24"
                 />
               </div>
@@ -241,7 +243,9 @@ export function CategoryForm({ category }: { category?: CategoryItem }) {
 
         <div className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-lg backdrop-blur-md">
           <p className="text-[11px] text-muted-foreground">
-            {Object.keys(errors).length > 0
+            {uploading
+              ? "Wait for the image to finish uploading."
+              : Object.keys(errors).length > 0
               ? "Fix the highlighted fields to continue."
               : isEdit && !isDirty
                 ? "No unsaved changes."
@@ -257,7 +261,7 @@ export function CategoryForm({ category }: { category?: CategoryItem }) {
               variant="primary"
               size="sm"
               isLoading={isSubmitting}
-              disabled={isEdit && !isDirty}
+              disabled={uploading || (isEdit && !isDirty)}
             >
               {isEdit ? "Save changes" : "Create category"}
             </BrandButton>

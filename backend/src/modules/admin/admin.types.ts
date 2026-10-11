@@ -1,11 +1,16 @@
 import type {
+  AgeRange,
+  AiSessionStatus,
+  DiscountType,
   OrderStatus,
+  ProductPreference,
   ProductStatus,
   ReviewStatus,
   SizeUnit,
   UserRole,
   UserStatus,
 } from '../../generated/prisma/enums.js';
+import type { InventoryMovementResponse } from '../inventory/inventory.types.js';
 import type { PaginatedOrdersResponse } from '../orders/orders.types.js';
 
 // -----------------------------------------------------------------------------
@@ -94,6 +99,10 @@ export interface AdminVariantResponse {
   sizeUnit: SizeUnit | null;
   price: number;
   compareAtPrice: number | null;
+  discountType: DiscountType | null;
+  discountValue: number | null;
+  discountStartDate: string | null;
+  discountEndDate: string | null;
   isActive: boolean;
   quantityOnHand: number;
 }
@@ -180,15 +189,36 @@ export interface AdminUserDetail extends AdminUserSummary {
   } | null;
   addressCount: number;
   hasSkinProfile: boolean;
+  skinProfile: AdminUserSkinProfile | null;
   orderStats: {
     completedOrders: number;
     totalSpent: number;
   };
+  reviewStats: {
+    productReviews: number;
+    hiddenProductReviews: number;
+    averageProductRating: number | null;
+    orderReviews: number;
+    averageOrderRating: number | null;
+  };
+}
+
+export interface AdminUserSkinProfile {
+  skinType: string;
+  ageRange: AgeRange;
+  productPreference: ProductPreference;
+  concerns: string[];
+  goals: string[];
+  submittedAt: Date;
+  updatedAt: Date;
+  latestAnalysis: { status: AiSessionStatus; headlineGoal: string | null; completedAt: Date | null } | null;
 }
 
 // -----------------------------------------------------------------------------
 // Inventory
 // -----------------------------------------------------------------------------
+
+export type AdminStockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
 
 export interface AdminInventoryItem {
   variantId: string;
@@ -197,11 +227,20 @@ export interface AdminInventoryItem {
   sizeUnit: SizeUnit | null;
   price: number;
   isActive: boolean;
-  product: { id: string; name: string; status: ProductStatus };
+  product: { id: string; name: string; status: ProductStatus; imageUrl: string | null };
   quantityOnHand: number;
   lowStockThreshold: number;
   isLowStock: boolean;
+  stockStatus: AdminStockStatus;
   updatedAt: Date | null;
+}
+
+export interface AdminStockMovement extends InventoryMovementResponse {
+  performer: { id: string; fullName: string } | null;
+}
+
+export interface AdminVariantMovementsResponse extends Paginated<AdminStockMovement> {
+  variant: AdminInventoryItem;
 }
 
 // -----------------------------------------------------------------------------
@@ -214,7 +253,7 @@ export interface AdminReviewResponse {
   comment: string | null;
   status: ReviewStatus;
   isVerifiedPurchase: boolean;
-  product: { id: string; name: string; slug: string };
+  product: { id: string; name: string; slug: string; imageUrl: string | null };
   reviewer: { id: string; fullName: string };
   createdAt: Date;
   updatedAt: Date;
@@ -224,14 +263,22 @@ export interface AdminReviewResponse {
 // Analytics
 // -----------------------------------------------------------------------------
 
+export type TrendGranularity = 'day' | 'week' | 'month';
+
 export interface AnalyticsResponse {
   range: { from: Date | null; to: Date | null };
   salesSummary: {
+    totalOrders: number;
     completedOrders: number;
     revenue: number;
     averageOrderValue: number;
     itemsSold: number;
     ordersByStatus: Partial<Record<OrderStatus, number>>;
+  };
+  /** `period` is the UTC start date (YYYY-MM-DD) of each day, week (Monday) or month. */
+  salesTrend: {
+    granularity: TrendGranularity;
+    points: Array<{ period: string; orders: number; completedOrders: number; revenue: number; newCustomers: number }>;
   };
   topProducts: Array<{ productId: string; name: string; quantitySold: number; revenue: number }>;
   topCategories: Array<{ categoryId: string; name: string; quantitySold: number; revenue: number }>;
@@ -247,5 +294,6 @@ export interface AnalyticsResponse {
     profiles: number;
     concerns: Array<{ id: string; code: string; name: string; count: number }>;
     skinTypes: Array<{ id: string; code: string; name: string; count: number }>;
+    beautyGoals: Array<{ id: string; code: string; name: string; count: number }>;
   };
 }

@@ -10,6 +10,7 @@ import type {
 import type {
   AnalysisDetailsResponse,
   AnalysisLabel,
+  AnalyzerQuestionnaire,
   AnalysisSummaryResponse,
   PaginatedAnalysesResponse,
   SkinAnalyzer,
@@ -39,7 +40,16 @@ export class SkinAnalysisService {
     }
 
     const sessionId = generateUuidV7();
-    const storedInput: StoredAnalysisOutput = { imageUrl: input.imageUrl };
+    const imageUrl = input.imageUrl ?? null;
+    const storedInput: StoredAnalysisOutput = { imageUrl };
+    const answers = profile.currentResponse;
+    const questionnaire: AnalyzerQuestionnaire = {
+      skinTypeId: answers.skinTypeId,
+      ageRange: answers.ageRange,
+      productPreference: answers.productPreference,
+      concernIds: answers.concerns.map((c) => c.skinConcernId),
+      goalIds: answers.goals.map((g) => g.beautyGoalId),
+    };
 
     try {
       await this.skinAnalysisRepository.runInTransaction(async (tx) => {
@@ -78,7 +88,7 @@ export class SkinAnalysisService {
         this.skinAnalysisRepository.getActiveSkinTypes(),
         this.skinAnalysisRepository.getActiveSkinConcerns(),
       ]);
-      output = await this.analyzer.analyze({ imageUrl: input.imageUrl, skinTypes, concerns });
+      output = await this.analyzer.analyze({ imageUrl, questionnaire, skinTypes, concerns });
     } catch (error) {
       await this.markFailed(sessionId, error);
       return this.getAnalysisDetails(userId, sessionId);
@@ -151,6 +161,29 @@ export class SkinAnalysisService {
     return this.toDetailsResponse(session);
   }
 
+  /**
+   * Deletes one of the user's analyses with its scores. A questionnaire snapshot
+   * copied for the analysis goes with it; the profile's current answers stay.
+   */
+  async deleteAnalysis(userId: string, analysisId: string): Promise<{ message: string }> {
+    const session = await this.skinAnalysisRepository.getAnalysisOwnership(analysisId);
+    if (!session || session.userId !== userId) {
+      throw AppError.notFound('Skin analysis not found');
+    }
+
+    await this.skinAnalysisRepository.runInTransaction(async (tx) => {
+      const profile = await this.skinAnalysisRepository.getSkinProfileByUserId(userId, tx);
+      if (profile?.currentResponse.id === session.questionnaireResponseId) {
+        await this.skinAnalysisRepository.deleteAnalysisSession(analysisId, tx);
+      } else {
+        // Deleting the snapshot cascades to its analysis session.
+        await this.skinAnalysisRepository.deleteQuestionnaireResponse(session.questionnaireResponseId, tx);
+      }
+    });
+
+    return { message: 'Skin analysis deleted successfully' };
+  }
+
   private toSummaryResponse(session: AnalysisSummaryRecord): AnalysisSummaryResponse {
     return {
       id: session.id,
@@ -197,7 +230,7 @@ function toJson(value: StoredAnalysisOutput): Prisma.InputJsonValue {
 function parseStoredOutput(raw: Prisma.JsonValue | null): StoredAnalysisOutput | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const value = raw as Record<string, unknown>;
-  if (typeof value.imageUrl !== 'string') return null;
+  if (typeof value.imageUrl !== 'string' && value.imageUrl !== null) return null;
   return value as unknown as StoredAnalysisOutput;
 }
 

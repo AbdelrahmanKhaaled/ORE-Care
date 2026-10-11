@@ -21,6 +21,11 @@ export class PermissionsController {
     sendSuccess(res, result, 'Admin permissions retrieved successfully', 200);
   };
 
+  getMyPermissions = async (req: Request, res: Response): Promise<void> => {
+    const result = await this.permissionsService.getMyPermissions(requireActor(req));
+    sendSuccess(res, result, 'Your permissions retrieved successfully', 200);
+  };
+
   createAdmin = async (req: Request, res: Response): Promise<void> => {
     const body = getValidated<CreateAdminBodyInput>(req, 'body');
     const result = await this.permissionsService.createAdmin(requireActor(req), body, requestAudit(req));

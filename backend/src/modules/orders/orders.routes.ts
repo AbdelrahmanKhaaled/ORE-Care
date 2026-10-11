@@ -1,11 +1,12 @@
 import { Router, type RequestHandler } from 'express';
 
-import { authenticate as defaultAuthenticate } from '../../common/middlewares/auth.middleware.js';
 import { requireRole } from '../../common/middlewares/role.middleware.js';
 import { validate } from '../../common/middlewares/validation.middleware.js';
+import { PermissionCode } from '../permissions/permissions.catalog.js';
 import type { OrdersController } from './orders.controller.js';
 import {
   adminOrderListQuerySchema,
+  createOrderReviewSchema,
   createOrderSchema,
   orderIdParamSchema,
   orderListQuerySchema,
@@ -14,10 +15,16 @@ import {
 
 export function createOrdersRoutes(
   controller: OrdersController,
-  authMiddleware: RequestHandler = defaultAuthenticate,
+  authMiddleware: RequestHandler,
+  permit: (permissionCode: string) => RequestHandler,
 ): Router {
   const router = Router();
   const requireAdmin = requireRole('ADMIN', 'SUPER_ADMIN');
+  /** Customers are limited to their own orders by the service; staff may read any order only with the permission. */
+  const permitStaff = (permissionCode: string): RequestHandler => {
+    const guard = permit(permissionCode);
+    return (req, res, next) => (req.user?.role === 'CUSTOMER' ? next() : guard(req, res, next));
+  };
 
   // Enforce authentication on all order routes
   router.use(authMiddleware);
@@ -55,6 +62,7 @@ export function createOrdersRoutes(
   router.get(
     '/admin/all',
     requireAdmin,
+    permit(PermissionCode.ORDERS_VIEW),
     validate({ query: adminOrderListQuerySchema }),
     controller.getAllOrders,
   );
@@ -87,6 +95,7 @@ export function createOrdersRoutes(
   router.patch(
     '/:id/confirm',
     requireAdmin,
+    permit(PermissionCode.ORDERS_UPDATE_STATUS),
     validate({ params: orderIdParamSchema }),
     controller.confirmOrder,
   );
@@ -96,7 +105,7 @@ export function createOrdersRoutes(
    * /orders/{id}/status:
    *   patch:
    *     summary: Advance order status (admin only)
-   *     description: "Allowed transitions: CONFIRMED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. DELIVERED marks the COD payment as PAID."
+   *     description: "Allowed transitions: CONFIRMED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. DELIVERED marks the COD payment as PAID and credits the customer's loyalty points (once per order)."
    *     tags: [Orders]
    *     security:
    *       - BearerAuth: []
@@ -136,6 +145,7 @@ export function createOrdersRoutes(
   router.patch(
     '/:id/status',
     requireAdmin,
+    permit(PermissionCode.ORDERS_UPDATE_STATUS),
     validate({ params: orderIdParamSchema, body: updateOrderStatusSchema }),
     controller.updateOrderStatus,
   );
@@ -164,6 +174,10 @@ export function createOrdersRoutes(
    *               notes:
    *                 type: string
    *                 maxLength: 500
+   *               loyaltyPoints:
+   *                 type: integer
+   *                 minimum: 0
+   *                 description: Points to spend (10 points = 1 SAR). Spent atomically with the order.
    *     responses:
    *       201:
    *         description: Order created with status PENDING
@@ -174,11 +188,51 @@ export function createOrdersRoutes(
    *       404:
    *         description: Address not found
    *       409:
-   *         description: Cart items unavailable or insufficient stock
+   *         description: Cart items unavailable, insufficient stock, or loyalty points unavailable (LOYALTY_POINTS_UNAVAILABLE / INSUFFICIENT_LOYALTY_POINTS)
    *       422:
    *         description: Validation error
    */
   router.post('/', validate({ body: createOrderSchema }), controller.createOrder);
+
+  /**
+   * @openapi
+   * /orders/preview:
+   *   post:
+   *     summary: Price the current cart for delivery to an address without placing the order
+   *     description: Applies the same cart and address checks as POST /orders and returns the totals and payment methods it would use.
+   *     tags: [Orders]
+   *     security:
+   *       - BearerAuth: []
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [addressId]
+   *             properties:
+   *               addressId:
+   *                 type: string
+   *                 format: uuid
+   *               loyaltyPoints:
+   *                 type: integer
+   *                 minimum: 0
+   *                 description: Points to apply (10 points = 1 SAR); validated against the live balance
+   *     responses:
+   *       200:
+   *         description: Priced lines, subtotal, discount, delivery fee, loyalty discount, total, loyalty quote (available, max redeemable, points to earn) and supported payment methods
+   *       400:
+   *         description: Cart empty or address not deliverable
+   *       401:
+   *         description: Unauthorized
+   *       404:
+   *         description: Address not found
+   *       409:
+   *         description: Cart items unavailable, insufficient stock, or more points than available/payable (LOYALTY_POINTS_UNAVAILABLE)
+   *       422:
+   *         description: Validation error
+   */
+  router.post('/preview', validate({ body: createOrderSchema }), controller.previewOrder);
 
   /**
    * @openapi
@@ -195,11 +249,17 @@ export function createOrdersRoutes(
    *       - in: query
    *         name: limit
    *         schema: { type: integer, default: 20, maximum: 100 }
+   *       - in: query
+   *         name: scope
+   *         description: "current = PENDING, CONFIRMED, PREPARING, READY_FOR_PICKUP, OUT_FOR_DELIVERY; past = DELIVERED, PICKED_UP, CANCELLED"
+   *         schema: { type: string, enum: [current, past] }
    *     responses:
    *       200:
-   *         description: Paginated orders
+   *         description: Paginated orders, each with up to 3 item previews
    *       401:
    *         description: Unauthorized
+   *       422:
+   *         description: Validation error
    */
   router.get('/', validate({ query: orderListQuerySchema }), controller.getMyOrders);
 
@@ -207,7 +267,7 @@ export function createOrdersRoutes(
    * @openapi
    * /orders/{id}:
    *   get:
-   *     summary: Get order details (own orders; admins can view any order)
+   *     summary: Get order details (own orders; admins with ORDERS_VIEW can view any order)
    *     tags: [Orders]
    *     security:
    *       - BearerAuth: []
@@ -221,10 +281,17 @@ export function createOrdersRoutes(
    *         description: Order details
    *       401:
    *         description: Unauthorized
+   *       403:
+   *         description: Forbidden - admin without ORDERS_VIEW
    *       404:
    *         description: Order not found
    */
-  router.get('/:id', validate({ params: orderIdParamSchema }), controller.getOrderDetails);
+  router.get(
+    '/:id',
+    permitStaff(PermissionCode.ORDERS_VIEW),
+    validate({ params: orderIdParamSchema }),
+    controller.getOrderDetails,
+  );
 
   /**
    * @openapi
@@ -250,6 +317,90 @@ export function createOrdersRoutes(
    *         description: Order is not PENDING
    */
   router.delete('/:id', validate({ params: orderIdParamSchema }), controller.cancelOrder);
+
+  /**
+   * @openapi
+   * /orders/{id}/review:
+   *   post:
+   *     summary: Rate the current user's delivered order (once per order)
+   *     tags: [Orders]
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - in: path
+   *         name: id
+   *         required: true
+   *         schema: { type: string, format: uuid }
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             description: >
+   *               Send `items` with one rating per product of the order (every product must be rated).
+   *               Each becomes a verified review that replaces the customer's earlier review of that product.
+   *               The older order-wide `rating` / `comment` form is still accepted and applies to every product.
+   *             properties:
+   *               items:
+   *                 type: array
+   *                 minItems: 1
+   *                 maxItems: 50
+   *                 items:
+   *                   type: object
+   *                   required: [productId, rating]
+   *                   properties:
+   *                     productId: { type: string, format: uuid }
+   *                     rating: { type: integer, minimum: 1, maximum: 5 }
+   *                     comment: { type: string, minLength: 3, maxLength: 2000 }
+   *               rating: { type: integer, minimum: 1, maximum: 5 }
+   *               comment: { type: string, minLength: 3, maxLength: 2000 }
+   *     responses:
+   *       201:
+   *         description: Order rated; returns the order details with each item's review
+   *       401:
+   *         description: Unauthorized
+   *       404:
+   *         description: Order not found
+   *       409:
+   *         description: Order not delivered yet, or already rated
+   *       422:
+   *         description: Validation error, a product outside the order, or a product left unrated
+   */
+  router.post(
+    '/:id/review',
+    validate({ params: orderIdParamSchema, body: createOrderReviewSchema }),
+    controller.createOrderReview,
+  );
+
+  /**
+   * @openapi
+   * /orders/{id}/reorder:
+   *   post:
+   *     summary: Add the products of one of the current user's orders to their cart again
+   *     description: >
+   *       Lines are added at today's prices, capped by stock; products no longer sold are skipped.
+   *       Returns the cart, each line's outcome (ADDED, PARTIAL, OUT_OF_STOCK, UNAVAILABLE) with the
+   *       price paid and today's price, and how many prices changed.
+   *     tags: [Orders]
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - in: path
+   *         name: id
+   *         required: true
+   *         schema: { type: string, format: uuid }
+   *     responses:
+   *       200:
+   *         description: Products added to the cart
+   *       401:
+   *         description: Unauthorized
+   *       404:
+   *         description: Order not found
+   *       409:
+   *         description: None of the order's products can be added right now
+   */
+  router.post('/:id/reorder', validate({ params: orderIdParamSchema }), controller.reorder);
 
   return router;
 }

@@ -1,6 +1,7 @@
-import { get, patch } from "./client";
+import { get, patch, post } from "./client";
 import type {
   PaginatedResult,
+  PermissionSummary,
   UserSummary,
   UserDetail,
   UserStatus,
@@ -12,7 +13,30 @@ export interface UserListQuery {
   limit?: number;
   search?: string;
   status?: UserStatus;
-  role?: UserRole;
+  /** `STAFF` lists ADMIN and SUPER_ADMIN accounts together. */
+  role?: UserRole | "STAFF";
+}
+
+export type StaffRole = Extract<UserRole, "ADMIN" | "SUPER_ADMIN">;
+
+export interface CreateAdminInput {
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  role: StaffRole;
+  /** Ignored for SUPER_ADMIN, which has every permission. */
+  permissions: string[];
+}
+
+export interface CreatedAdmin {
+  id: string;
+  fullName: string;
+  email: string;
+  phoneE164: string;
+  role: StaffRole;
+  status: UserStatus;
+  permissions: PermissionSummary[];
 }
 
 export async function getUsers(query?: UserListQuery): Promise<PaginatedResult<UserSummary>> {
@@ -25,4 +49,8 @@ export async function getUserById(id: string): Promise<UserDetail> {
 
 export async function updateUserStatus(id: string, status: UserStatus): Promise<UserDetail> {
   return patch<UserDetail>(`/admin/users/${id}/status`, { status });
+}
+
+export async function createAdmin(input: CreateAdminInput): Promise<CreatedAdmin> {
+  return post<CreatedAdmin>("/admin/users/admins", input);
 }

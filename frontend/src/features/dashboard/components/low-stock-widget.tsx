@@ -6,6 +6,7 @@ import { CardHeading, SurfaceCard } from "@/design-system/components/cards";
 import { StatusBadge } from "@/design-system/components/badges";
 import { buttonVariants } from "@/design-system/components/buttons";
 import { EmptyState } from "@/components/ui/errors";
+import { Can } from "@/components/shared/can";
 import { SkeletonList } from "@/components/ui/loading";
 import { cn } from "@/lib/utils";
 import type { LowStockItem } from "@/types/admin";
@@ -68,13 +69,15 @@ export function LowStockWidget({
         </div>
       </div>
 
-      <Link
-        href="/inventory"
-        className={cn(buttonVariants({ variant: "outline", size: "xs" }), "w-full justify-between")}
-      >
-        Manage inventory
-        <ArrowRightIcon className="size-3.5" aria-hidden="true" />
-      </Link>
+      <Can permission="inventory.view">
+        <Link
+          href="/inventory"
+          className={cn(buttonVariants({ variant: "outline", size: "xs" }), "w-full justify-between")}
+        >
+          Manage inventory
+          <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+        </Link>
+      </Can>
     </SurfaceCard>
   );
 }

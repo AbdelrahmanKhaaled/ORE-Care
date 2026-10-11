@@ -1,11 +1,16 @@
 import type { Prisma } from '../../generated/prisma/client.js';
-import type { OrderStatus, PaymentStatus } from '../../generated/prisma/enums.js';
+import { LoyaltyTransactionType, type OrderStatus, type PaymentStatus } from '../../generated/prisma/enums.js';
 import type { PrismaClient } from '../../database/prisma.js';
 
 export type OrdersDbClient = PrismaClient | Prisma.TransactionClient;
 
+/** Lines returned with each order summary for thumbnails. */
+export const ORDER_ITEM_PREVIEWS = 3;
+
 const checkoutCartSelect = {
   id: true,
+  couponId: true,
+  coupon: { select: { code: true } },
   items: {
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: {
@@ -19,6 +24,10 @@ const checkoutCartSelect = {
           sizeUnit: true,
           price: true,
           compareAtPrice: true,
+          discountType: true,
+          discountValue: true,
+          discountStartDate: true,
+          discountEndDate: true,
           isActive: true,
           inventory: { select: { quantityOnHand: true } },
           product: {
@@ -79,10 +88,18 @@ const orderDetailSelect = {
   subtotalAmount: true,
   discountAmount: true,
   deliveryFee: true,
+  couponCode: true,
+  couponRedemption: { select: { discountAmount: true } },
+  loyaltyPointsRedeemed: true,
+  loyaltyDiscountAmount: true,
   totalAmount: true,
   customerName: true,
   customerPhone: true,
   user: { select: { email: true } },
+  loyaltyTransactions: {
+    where: { type: LoyaltyTransactionType.EARN },
+    select: { pointsDelta: true },
+  },
   notes: true,
   placedAt: true,
   completedAt: true,
@@ -102,6 +119,7 @@ const orderDetailSelect = {
       unitPrice: true,
       quantity: true,
       lineTotal: true,
+      productReview: { select: { rating: true, comment: true, createdAt: true } },
     },
   },
   delivery: {
@@ -126,6 +144,7 @@ const orderDetailSelect = {
     orderBy: { createdAt: 'asc' },
     select: { fromStatus: true, toStatus: true, note: true, createdAt: true },
   },
+  orderReview: { select: { rating: true, comment: true, createdAt: true } },
 } satisfies Prisma.OrderSelect;
 
 export type OrderDetail = Prisma.OrderGetPayload<{ select: typeof orderDetailSelect }>;
@@ -145,6 +164,11 @@ const orderSummarySelect = {
     select: { method: true, status: true },
   },
   _count: { select: { items: true } },
+  items: {
+    orderBy: { id: 'asc' },
+    take: ORDER_ITEM_PREVIEWS,
+    select: { productName: true, imageUrl: true },
+  },
 } satisfies Prisma.OrderSelect;
 
 export type OrderSummary = Prisma.OrderGetPayload<{ select: typeof orderSummarySelect }>;
@@ -152,6 +176,8 @@ export type OrderSummary = Prisma.OrderGetPayload<{ select: typeof orderSummaryS
 export interface OrderListFilters {
   userId?: string;
   status?: OrderStatus;
+  /** Any of these statuses (ignored when `status` is set). */
+  statuses?: OrderStatus[];
   /** Matches order number, customer name or customer phone. */
   search?: string;
   placedFrom?: Date;
@@ -260,15 +286,17 @@ export class OrdersRepository {
 
   async getOrdersByUserId(
     userId: string,
-    pagination: { skip: number; take: number },
+    options: { skip: number; take: number; statuses?: OrderStatus[] },
   ): Promise<{ items: OrderSummary[]; total: number }> {
-    return this.getAllOrders({ userId, ...pagination });
+    return this.getAllOrders({ userId, ...options });
   }
 
   async getAllOrders(filters: OrderListFilters): Promise<{ items: OrderSummary[]; total: number }> {
     const where: Prisma.OrderWhereInput = {
       ...(filters.userId !== undefined && { userId: filters.userId }),
-      ...(filters.status !== undefined && { status: filters.status }),
+      ...(filters.status !== undefined
+        ? { status: filters.status }
+        : filters.statuses !== undefined && { status: { in: filters.statuses } }),
       ...(filters.search !== undefined && {
         OR: [
           { orderNumber: { contains: filters.search } },
@@ -329,6 +357,13 @@ export class OrdersRepository {
       data,
     });
     return result.count;
+  }
+
+  async createOrderReview(
+    data: Prisma.OrderReviewUncheckedCreateInput,
+    db: OrdersDbClient = this.prisma,
+  ): Promise<void> {
+    await db.orderReview.create({ data, select: { id: true } });
   }
 
   async updateOrderDelivery(

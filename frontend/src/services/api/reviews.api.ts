@@ -8,6 +8,8 @@ import type {
 export interface ReviewListQuery {
   page?: number;
   limit?: number;
+  /** Reviewer name, product name or comment text. */
+  search?: string;
   status?: ReviewStatus;
   productId?: string;
   rating?: number;

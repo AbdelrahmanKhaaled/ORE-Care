@@ -1,15 +1,16 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { hasPermission, type Permission } from "@/lib/permissions";
-import { useAuthStore } from "@/stores/auth.store";
+import { useCan } from "@/features/permissions/hooks/use-my-permissions";
+import type { Permission } from "@/lib/permissions";
 
-export function useCan(permission: Permission): boolean {
-  const role = useAuthStore((state) => state.user?.role);
-  return hasPermission(role, permission);
-}
+export { useCan };
 
-/** UI gate only; the backend enforces the same permission on every request. */
+/**
+ * UI gate only; the backend enforces the same permission on every request.
+ * Renders `fallback` while the admin's permissions are still loading, so
+ * protected actions never flash into view.
+ */
 export function Can({
   permission,
   children,

@@ -115,6 +115,15 @@ export class SkinProfileRepository {
     await db.skinProfile.update({ where: { userId }, data, select: { id: true } });
   }
 
+  /**
+   * Removes the profile and the user's questionnaire history. Responses an AI analysis
+   * was run on stay, so deleting answers never deletes an analysis with them.
+   */
+  async deleteSkinProfile(userId: string, db: SkinProfileDbClient = this.prisma): Promise<void> {
+    await db.skinProfile.delete({ where: { userId }, select: { id: true } });
+    await db.skinQuestionnaireResponse.deleteMany({ where: { userId, aiAnalysisSession: { is: null } } });
+  }
+
   // ---------------------------------------------------------------------------
   // Master data
   // ---------------------------------------------------------------------------

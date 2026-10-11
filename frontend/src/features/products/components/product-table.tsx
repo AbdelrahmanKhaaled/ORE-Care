@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { ArchiveIcon, EyeIcon, PackageIcon, PencilIcon, StarIcon } from "lucide-react";
+import { EyeIcon, PackageIcon, PencilIcon, StarIcon, Trash2Icon } from "lucide-react";
 import {
   DataTableContainer,
   TableEmptyState,
@@ -30,7 +30,7 @@ interface ProductTableProps {
   pageSize: number;
   onPageChange: (page: number) => void;
   onView: (product: ProductSummary) => void;
-  onArchive: (product: ProductSummary) => void;
+  onDelete: (product: ProductSummary) => void;
   emptyTitle?: string;
   emptyDescription?: string;
   emptyAction?: ReactNode;
@@ -60,7 +60,7 @@ export function ProductTable({
   pageSize,
   onPageChange,
   onView,
-  onArchive,
+  onDelete,
   emptyTitle = "No products yet",
   emptyDescription = "Create your first product to start selling.",
   emptyAction,
@@ -164,10 +164,11 @@ export function ProductTable({
                             <BrandButton
                               variant="dangerOutline"
                               size="iconSm"
-                              onClick={() => onArchive(product)}
-                              title={`Archive ${product.name}`}
+                              onClick={() => onDelete(product)}
+                              title={`Delete ${product.name}`}
+                              aria-label={`Delete ${product.name}`}
                             >
-                              <ArchiveIcon className="size-3.5" aria-hidden="true" />
+                              <Trash2Icon className="size-3.5" aria-hidden="true" />
                             </BrandButton>
                           </Can>
                         </>

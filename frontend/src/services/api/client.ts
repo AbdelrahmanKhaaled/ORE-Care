@@ -47,6 +47,25 @@ export async function del<T>(url: string, params?: Record<string, unknown>): Pro
   }
 }
 
+/** Sends `multipart/form-data`; axios sets the boundary header from the FormData body. */
+export async function upload<T>(
+  url: string,
+  body: FormData,
+  options: { onProgress?: (percent: number) => void; signal?: AbortSignal } = {}
+): Promise<T> {
+  try {
+    const response = await api.post<ApiResponseEnvelope<T>>(url, body, {
+      signal: options.signal,
+      onUploadProgress: (event) => {
+        if (options.onProgress && event.total) options.onProgress(Math.round((event.loaded / event.total) * 100));
+      },
+    });
+    return response.data.data;
+  } catch (error) {
+    throw normalizeError(error);
+  }
+}
+
 function normalizeError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   if (typeof error === "object" && error !== null && "status" in error && "message" in error) {

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '@/app.js';
 import { generateAccessToken } from '@/common/utils/jwt.js';
+import { logger } from '@/common/utils/logger.js';
 import { generateUuidV7 } from '@/common/utils/uuid.js';
 import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
@@ -13,6 +14,8 @@ import {
   type NotificationProvider,
   type OutgoingNotification,
 } from '@/modules/notifications/notification.provider.js';
+import { notificationEventKey, notificationIdFromEventKey } from '@/modules/notifications/notification-events.js';
+import type { NotificationRealtimeChannel } from '@/modules/notifications/notification-realtime.js';
 import { createNotificationsModule } from '@/modules/notifications/notifications.module.js';
 
 interface NotificationFixture {
@@ -53,6 +56,9 @@ function createInMemoryNotificationsPrisma() {
     },
     notification: {
       create: vi.fn(async ({ data }) => {
+        if (notifications.some((n) => n.id === data.id)) {
+          throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+        }
         const row: NotificationFixture = { data: null, readAt: null, ...data, createdAt: tick() };
         notifications.push(row);
         return { ...row };
@@ -407,6 +413,113 @@ describe('Notifications Module Integration Tests', () => {
         service.notify({ userId: 'not-a-uuid', type: 'SYSTEM', title: 'Hi', message: 'Hello' }),
       ).rejects.toBeDefined();
       expect(db.fixtures.notifications).toHaveLength(0);
+    });
+
+    it('deduplicates by eventKey: a repeated event returns the stored notification without redelivery', async () => {
+      const provider: NotificationProvider = {
+        name: 'push',
+        send: vi.fn(async () => ({ provider: 'push', delivered: true })),
+      };
+      const { service } = createNotificationsModule({ database: db as unknown as PrismaClient, providers: [provider] });
+      const input = {
+        userId: alice.id,
+        type: 'ORDER_STATUS' as const,
+        title: 'Order confirmed',
+        message: 'Your order ORE-1 has been confirmed.',
+        eventKey: `ORDER_CONFIRMED:order-1:${alice.id}`,
+      };
+
+      const first = await service.notify(input);
+      const second = await service.notify(input);
+
+      expect(second.id).toBe(first.id);
+      expect(first.id).toBe(notificationIdFromEventKey(input.eventKey));
+      expect(db.fixtures.notifications).toHaveLength(1);
+      expect(provider.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps event keys recipient-scoped', async () => {
+      const { service } = createNotificationsModule({ database: db as unknown as PrismaClient, providers: [] });
+      const base = { type: 'SYSTEM' as const, title: 'Hi', message: 'Hello' };
+
+      await service.notify({ ...base, userId: alice.id, eventKey: notificationEventKey('REVIEW_HIDDEN', 'r1', alice.id) });
+      await service.notify({ ...base, userId: bob.id, eventKey: notificationEventKey('REVIEW_HIDDEN', 'r1', bob.id) });
+
+      expect(db.fixtures.notifications.map((n) => n.userId).sort()).toEqual([alice.id, bob.id].sort());
+    });
+
+    it('pushes a new notification and the unread count to the realtime channel', async () => {
+      const realtime: NotificationRealtimeChannel = { publishNotification: vi.fn(), publishUnreadCount: vi.fn() };
+      const { service } = createNotificationsModule({ database: db as unknown as PrismaClient, providers: [], realtime });
+
+      const created = await service.notify({ userId: alice.id, type: 'PROMOTION', title: 'Sale', message: '20% off' });
+
+      expect(realtime.publishNotification).toHaveBeenCalledWith(alice.id, created, 1);
+      expect(realtime.publishUnreadCount).not.toHaveBeenCalled();
+    });
+
+    it('does not push a deduplicated event twice', async () => {
+      const realtime: NotificationRealtimeChannel = { publishNotification: vi.fn(), publishUnreadCount: vi.fn() };
+      const { service } = createNotificationsModule({ database: db as unknown as PrismaClient, providers: [], realtime });
+      const input = { userId: alice.id, type: 'SYSTEM' as const, title: 'Hi', message: 'Hello', eventKey: 'X:1:alice' };
+
+      await service.notify(input);
+      await service.notify(input);
+
+      expect(realtime.publishNotification).toHaveBeenCalledTimes(1);
+    });
+
+    it('pushes the new unread count when notifications are read', async () => {
+      const realtime: NotificationRealtimeChannel = { publishNotification: vi.fn(), publishUnreadCount: vi.fn() };
+      const { service } = createNotificationsModule({ database: db as unknown as PrismaClient, providers: [], realtime });
+      const first = await service.notify({ userId: alice.id, type: 'SYSTEM', title: 'One', message: 'First' });
+      await service.notify({ userId: alice.id, type: 'SYSTEM', title: 'Two', message: 'Second' });
+
+      await service.markAsRead(alice.id, first.id);
+      expect(realtime.publishUnreadCount).toHaveBeenLastCalledWith(alice.id, 1);
+
+      await service.markAsRead(alice.id, first.id);
+      expect(realtime.publishUnreadCount).toHaveBeenCalledTimes(1);
+
+      await service.markAllAsRead(alice.id);
+      expect(realtime.publishUnreadCount).toHaveBeenLastCalledWith(alice.id, 0);
+
+      await service.markAllAsRead(alice.id);
+      expect(realtime.publishUnreadCount).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the notification when the realtime push fails', async () => {
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      const realtime: NotificationRealtimeChannel = {
+        publishNotification: vi.fn(() => {
+          throw new Error('socket down');
+        }),
+        publishUnreadCount: vi.fn(),
+      };
+      const { service } = createNotificationsModule({ database: db as unknown as PrismaClient, providers: [], realtime });
+
+      const created = await service.notify({ userId: alice.id, type: 'SYSTEM', title: 'Hi', message: 'Welcome' });
+
+      expect(db.fixtures.notifications.map((n) => n.id)).toEqual([created.id]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Realtime notification update'), expect.any(Error));
+      warn.mockRestore();
+    });
+
+    it('notifySafely() never throws and logs the failure', async () => {
+      const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+      db.notification.create.mockRejectedValueOnce(new Error('db down'));
+      const { service } = createNotificationsModule({ database: db as unknown as PrismaClient, providers: [] });
+
+      await expect(
+        service.notifySafely({ userId: alice.id, type: 'SYSTEM', title: 'Hi', message: 'Hello', eventKey: 'X:1:2' }),
+      ).resolves.toBeUndefined();
+      await expect(
+        service.notifySafely({ userId: 'not-a-uuid', type: 'SYSTEM', title: 'Hi', message: 'Hello' }),
+      ).resolves.toBeUndefined();
+
+      expect(errorLog).toHaveBeenCalledTimes(2);
+      expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('X:1:2'), expect.any(Error));
+      errorLog.mockRestore();
     });
   });
 });

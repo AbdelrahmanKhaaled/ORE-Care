@@ -48,7 +48,7 @@ const candidateProductSelect = {
   },
   variants: {
     where: { isActive: true },
-    select: { price: true, inventory: { select: { quantityOnHand: true } } },
+    select: { price: true, compareAtPrice: true, inventory: { select: { quantityOnHand: true } } },
   },
   skinTypes: { select: { skinTypeId: true } },
   skinConcerns: { select: { skinConcernId: true } },

@@ -6,4 +6,8 @@ export * from "./orders.api";
 export * from "./inventory.api";
 export * from "./users.api";
 export * from "./reviews.api";
+export * from "./loyalty.api";
+export * from "./coupons.api";
+export * from "./permissions.api";
+export * from "./audit.api";
 export * from "./catalog.api";

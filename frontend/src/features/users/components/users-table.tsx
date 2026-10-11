@@ -1,6 +1,8 @@
 "use client";
 
-import { EyeIcon, ShieldAlertIcon, ShieldCheckIcon, UsersIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { EyeIcon, UsersIcon } from "lucide-react";
 import {
   DataTableContainer,
   TableEmptyState,
@@ -9,11 +11,14 @@ import {
   TableStateRow,
   tableHeadClass,
 } from "@/design-system/components/tables";
-import { StatusBadge } from "@/design-system/components/badges";
-import { BrandButton } from "@/design-system/components/buttons";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { formatDate, humanizeEnum } from "@/lib/format";
+import { buttonVariants } from "@/design-system/components/buttons";
+import { formatDate } from "@/lib/format";
+import { useAuthStore } from "@/stores/auth.store";
 import type { UserSummary } from "@/types/admin";
+import { RoleBadge, UserAvatar, UserStatusBadge, YouBadge } from "./user-badges";
+import { UserStatusAction } from "./user-status-action";
+
+const COLUMN_COUNT = 7;
 
 interface UsersTableProps {
   users: UserSummary[];
@@ -24,13 +29,9 @@ interface UsersTableProps {
   totalItems: number;
   pageSize: number;
   onPageChange: (page: number) => void;
-  onViewUser: (user: UserSummary) => void;
-  onToggleStatus: (user: UserSummary) => void;
-}
-
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
+  emptyTitle: string;
+  emptyDescription: string;
+  emptyAction?: ReactNode;
 }
 
 export function UsersTable({
@@ -42,20 +43,23 @@ export function UsersTable({
   totalItems,
   pageSize,
   onPageChange,
-  onViewUser,
-  onToggleStatus,
+  emptyTitle,
+  emptyDescription,
+  emptyAction,
 }: UsersTableProps) {
+  const currentUserId = useAuthStore((state) => state.user?.id);
+
   return (
     <DataTableContainer label="Users" isRefreshing={isRefreshing}>
-      <table className="w-full min-w-[860px] text-left text-xs">
+      <table className="w-full min-w-[920px] text-left text-xs">
         <thead className={tableHeadClass}>
           <tr>
-            <th scope="col" className="p-4">User</th>
-            <th scope="col" className="p-4">Contact</th>
+            <th scope="col" className="p-4">Name</th>
+            <th scope="col" className="p-4">Email</th>
+            <th scope="col" className="p-4">Phone</th>
             <th scope="col" className="p-4">Role</th>
             <th scope="col" className="p-4">Status</th>
-            <th scope="col" className="p-4">Orders</th>
-            <th scope="col" className="p-4">Joined</th>
+            <th scope="col" className="p-4">Registered</th>
             <th scope="col" className="p-4 text-right">
               <span className="sr-only">Actions</span>
             </th>
@@ -63,81 +67,65 @@ export function UsersTable({
         </thead>
 
         {isLoading ? (
-          <TableSkeletonRows cols={7} rows={6} leading="avatar" />
+          <TableSkeletonRows cols={COLUMN_COUNT} rows={6} leading="avatar" />
         ) : users.length === 0 ? (
-          <TableStateRow colSpan={7}>
-            <TableEmptyState
-              icon={UsersIcon}
-              title="No users found"
-              description="No accounts match your search, role, or status filter."
-            />
+          <TableStateRow colSpan={COLUMN_COUNT}>
+            <TableEmptyState icon={UsersIcon} title={emptyTitle} description={emptyDescription} action={emptyAction} />
           </TableStateRow>
         ) : (
           <tbody className="divide-y divide-border/60">
-            {users.map((user) => (
-              <tr key={user.id} className="transition-colors hover:bg-primary/[0.03]">
+            {users.map((user, index) => (
+              <tr
+                key={user.id}
+                className="group transition-colors animate-in fade-in hover:bg-primary/[0.03]"
+                style={{ animationDelay: `${Math.min(index, 10) * 25}ms`, animationFillMode: "backwards" }}
+              >
                 <td className="p-4">
                   <div className="flex items-center gap-3">
-                    <Avatar size="sm">
-                      <AvatarFallback className="bg-primary/10 font-bold text-primary">
-                        {initials(user.fullName)}
-                      </AvatarFallback>
-                    </Avatar>
-                    <span className="max-w-[200px] truncate font-semibold text-foreground">{user.fullName}</span>
+                    <UserAvatar name={user.fullName} size="sm" className="transition-transform group-hover:scale-105" />
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <Link
+                        href={`/users/${user.id}`}
+                        className="max-w-[200px] truncate font-semibold text-foreground underline-offset-2 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {user.fullName}
+                      </Link>
+                      {user.id === currentUserId ? <YouBadge /> : null}
+                    </div>
                   </div>
                 </td>
 
-                <td className="p-4">
-                  <div className="flex flex-col text-[11px]">
-                    <span className="font-mono font-medium text-foreground" dir="ltr">{user.phoneE164}</span>
-                    <span className="max-w-[220px] truncate text-muted-foreground">{user.email ?? "No email"}</span>
-                  </div>
+                <td className="max-w-[220px] truncate p-4 text-muted-foreground">
+                  {user.email ?? <span className="italic text-muted-foreground/70">Not provided</span>}
+                </td>
+
+                <td className="whitespace-nowrap p-4 font-mono text-[11px] font-medium text-foreground" dir="ltr">
+                  {user.phoneE164}
                 </td>
 
                 <td className="p-4">
-                  <StatusBadge
-                    variant={user.role === "SUPER_ADMIN" ? "superAdmin" : user.role === "ADMIN" ? "admin" : "customer"}
-                    dot={false}
-                  >
-                    {humanizeEnum(user.role)}
-                  </StatusBadge>
+                  <RoleBadge role={user.role} />
                 </td>
 
                 <td className="p-4">
-                  <StatusBadge variant={user.status === "ACTIVE" ? "active" : "suspended"}>
-                    {humanizeEnum(user.status)}
-                  </StatusBadge>
+                  <UserStatusBadge status={user.status} />
                 </td>
 
-                <td className="p-4 font-semibold tabular-nums text-foreground">{user.orderCount}</td>
-
-                <td className="whitespace-nowrap p-4 text-muted-foreground">{formatDate(user.createdAt)}</td>
+                <td className="whitespace-nowrap p-4 text-muted-foreground">
+                  <time dateTime={user.createdAt}>{formatDate(user.createdAt)}</time>
+                </td>
 
                 <td className="p-4 text-right">
                   <div className="flex items-center justify-end gap-1.5">
-                    <BrandButton
-                      variant="outline"
-                      size="iconSm"
-                      onClick={() => onViewUser(user)}
+                    <Link
+                      href={`/users/${user.id}`}
+                      className={buttonVariants({ variant: "outline", size: "iconSm" })}
+                      aria-label={`View ${user.fullName}`}
                       title={`View ${user.fullName}`}
                     >
                       <EyeIcon className="size-3.5" aria-hidden="true" />
-                    </BrandButton>
-
-                    {user.role === "CUSTOMER" && (
-                      <BrandButton
-                        variant={user.status === "ACTIVE" ? "dangerOutline" : "brandOutline"}
-                        size="iconSm"
-                        onClick={() => onToggleStatus(user)}
-                        title={user.status === "ACTIVE" ? `Suspend ${user.fullName}` : `Activate ${user.fullName}`}
-                      >
-                        {user.status === "ACTIVE" ? (
-                          <ShieldAlertIcon className="size-3.5" aria-hidden="true" />
-                        ) : (
-                          <ShieldCheckIcon className="size-3.5" aria-hidden="true" />
-                        )}
-                      </BrandButton>
-                    )}
+                    </Link>
+                    <UserStatusAction user={user} compact />
                   </div>
                 </td>
               </tr>

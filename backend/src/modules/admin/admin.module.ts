@@ -5,10 +5,19 @@ import type { PrismaClient } from '../../database/prisma.js';
 import { AuditController } from '../audit/audit.controller.js';
 import { AuditRepository } from '../audit/audit.repository.js';
 import { AuditService } from '../audit/audit.service.js';
+import { AdminCouponsController } from '../coupons/coupons.controller.js';
+import { CouponsRepository } from '../coupons/coupons.repository.js';
+import { CouponsService } from '../coupons/coupons.service.js';
 import type { InventoryService } from '../inventory/inventory.service.js';
+import { AdminLoyaltyController } from '../loyalty/loyalty.controller.js';
+import { LoyaltyRepository } from '../loyalty/loyalty.repository.js';
+import { LoyaltyService } from '../loyalty/loyalty.service.js';
 import type { OrdersService } from '../orders/orders.service.js';
 import { createPermissionsModule } from '../permissions/permissions.module.js';
 import type { ReviewsService } from '../reviews/reviews.service.js';
+import { UploadsController } from '../uploads/uploads.controller.js';
+import { UploadsService } from '../uploads/uploads.service.js';
+import type { UploadsOptions } from '../uploads/uploads.types.js';
 import { createAdminRoutes, type AdminControllers } from './admin.routes.js';
 import { AnalyticsController } from './analytics/analytics.controller.js';
 import { AnalyticsRepository } from './analytics/analytics.repository.js';
@@ -45,6 +54,10 @@ export interface AdminModuleDependencies {
   ordersService: OrdersService;
   inventoryService: InventoryService;
   reviewsService: ReviewsService;
+  auditService?: AuditService;
+  loyaltyService?: LoyaltyService;
+  couponsService?: CouponsService;
+  uploads?: UploadsOptions;
 }
 
 export interface AdminServices {
@@ -74,15 +87,18 @@ export function createAdminModule({
   ordersService,
   inventoryService,
   reviewsService,
+  auditService = new AuditService(new AuditRepository(database)),
+  loyaltyService = new LoyaltyService(new LoyaltyRepository(database)),
+  couponsService = new CouponsService(new CouponsRepository(database), auditService),
+  uploads = { directory: 'uploads' },
 }: AdminModuleDependencies): AdminModule {
-  const auditService = new AuditService(new AuditRepository(database));
   const permissions = createPermissionsModule({ database, auditService });
 
   const services: AdminServices = {
     dashboard: new DashboardService(new DashboardRepository(database), ordersService),
     products: new AdminProductsService(new AdminProductsRepository(database), auditService),
     categories: new AdminCategoriesService(new AdminCategoriesRepository(database), auditService),
-    brands: new AdminBrandsService(new AdminBrandsRepository(database)),
+    brands: new AdminBrandsService(new AdminBrandsRepository(database), auditService),
     orders: new AdminOrdersService(new AdminOrdersRepository(database), ordersService, auditService),
     users: new AdminUsersService(new AdminUsersRepository(database), auditService),
     inventory: new AdminInventoryService(new AdminInventoryRepository(database), inventoryService, auditService),
@@ -102,6 +118,9 @@ export function createAdminModule({
     analytics: new AnalyticsController(services.analytics),
     permissions: permissions.controller,
     audit: new AuditController(auditService),
+    loyalty: new AdminLoyaltyController(loyaltyService),
+    coupons: new AdminCouponsController(couponsService),
+    uploads: new UploadsController(new UploadsService(uploads)),
   };
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });

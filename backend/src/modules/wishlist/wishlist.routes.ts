@@ -24,7 +24,7 @@ export function createWishlistRoutes(
    *       - BearerAuth: []
    *     responses:
    *       200:
-   *         description: Wishlist items with brand, image, minimum price and availability
+   *         description: Wishlist items with brand, image, pricing (minimum and compare-at), rating, purchasable sizes with stock status, and availability
    *       401:
    *         description: Unauthorized
    */

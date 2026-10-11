@@ -4,6 +4,8 @@ import type {
   PaymentMethod,
   PaymentStatus,
 } from '../../generated/prisma/enums.js';
+import type { CheckoutCouponResponse } from '../coupons/coupons.types.js';
+import type { CheckoutLoyaltyQuote } from '../loyalty/loyalty.types.js';
 
 export interface OrderPaymentSummary {
   method: PaymentMethod;
@@ -24,6 +26,14 @@ export interface OrderSummaryResponse {
   paymentMethod: PaymentMethod | null;
   paymentStatus: PaymentStatus | null;
   placedAt: Date | string;
+  /** The first few lines, for thumbnails. */
+  itemPreviews: Array<{ productName: string; imageUrl: string | null }>;
+}
+
+export interface OrderReviewSummary {
+  rating: number;
+  comment: string | null;
+  createdAt: Date | string;
 }
 
 export interface OrderItemResponse {
@@ -38,6 +48,14 @@ export interface OrderItemResponse {
   unitPrice: number;
   quantity: number;
   lineTotal: number;
+  /** The customer's review of this product written from this order; null once replaced by a later order's review. */
+  review: OrderItemReview | null;
+}
+
+export interface OrderItemReview {
+  rating: number;
+  comment: string | null;
+  createdAt: Date | string;
 }
 
 export interface OrderAddressSnapshot {
@@ -59,6 +77,12 @@ export interface OrderStatusHistoryEntry {
   createdAt: Date | string;
 }
 
+export interface OrderCouponSnapshot {
+  code: string;
+  /** Everything the coupon saved on this order: product discount plus any waived delivery fee. */
+  discountAmount: number;
+}
+
 export interface OrderDetailResponse {
   id: string;
   orderNumber: string;
@@ -66,8 +90,16 @@ export interface OrderDetailResponse {
   fulfillmentType: FulfillmentType;
   currency: string;
   subtotalAmount: number;
+  /** Coupon discount on the products. */
   discountAmount: number;
+  /** Delivery fee charged (after a free-delivery coupon). */
   deliveryFee: number;
+  /** The coupon as charged when the order was placed; independent of later coupon edits. */
+  coupon: OrderCouponSnapshot | null;
+  loyaltyPointsRedeemed: number;
+  loyaltyDiscountAmount: number;
+  /** Points credited when the order was delivered (0 until then). */
+  loyaltyPointsEarned: number;
   totalAmount: number;
   customer: {
     name: string;
@@ -83,6 +115,77 @@ export interface OrderDetailResponse {
   completedAt: Date | string | null;
   cancelledAt: Date | string | null;
   cancelReason: string | null;
+  /** Whether the customer may cancel it now (`DELETE /orders/:id`). */
+  canCancel: boolean;
+  /** Whether the customer may rate it now (`POST /orders/:id/review`). */
+  canReview: boolean;
+  review: OrderReviewSummary | null;
+}
+
+export interface OrderProductRatingInput {
+  productId: string;
+  rating: number;
+  comment?: string;
+}
+
+/** Per-product `items`, or the older order-wide `rating` / `comment` applied to every product. */
+export interface CreateOrderReviewInput {
+  items?: OrderProductRatingInput[];
+  rating?: number;
+  comment?: string;
+}
+
+export type ReorderItemStatus = 'ADDED' | 'PARTIAL' | 'UNAVAILABLE' | 'OUT_OF_STOCK';
+
+export interface ReorderItemResult {
+  orderItemId: string;
+  productName: string;
+  sizeLabel: string | null;
+  status: ReorderItemStatus;
+  requestedQuantity: number;
+  addedQuantity: number;
+  /** What the customer paid per unit on the original order. */
+  previousUnitPrice: number;
+  /** Today's price, which the cart and the new order charge; null when the product can't be added. */
+  currentUnitPrice: number | null;
+}
+
+export interface ReorderResponse<TCart = unknown> {
+  cart: TCart;
+  items: ReorderItemResult[];
+  /** Number of lines whose current price differs from what was paid. */
+  priceChangedCount: number;
+}
+
+export interface OrderPreviewItem {
+  variantId: string | null;
+  productName: string;
+  brandName: string;
+  sku: string;
+  sizeLabel: string | null;
+  imageUrl: string | null;
+  unitPrice: number;
+  quantity: number;
+  lineTotal: number;
+}
+
+/** What `POST /orders` would charge right now; nothing is persisted. */
+export interface OrderPreviewResponse {
+  currency: string;
+  fulfillmentType: FulfillmentType;
+  paymentMethods: PaymentMethod[];
+  itemCount: number;
+  subtotalAmount: number;
+  /** Coupon discount on the products. */
+  discountAmount: number;
+  /** Delivery fee charged (after a free-delivery coupon). */
+  deliveryFee: number;
+  coupon: CheckoutCouponResponse | null;
+  loyaltyDiscountAmount: number;
+  totalAmount: number;
+  loyalty: CheckoutLoyaltyQuote;
+  deliveryAddress: OrderAddressSnapshot;
+  items: OrderPreviewItem[];
 }
 
 export interface PaginatedOrdersResponse {
@@ -98,6 +201,13 @@ export interface PaginatedOrdersResponse {
 export interface CreateOrderInput {
   addressId: string;
   notes?: string;
+  /** Points the customer wants to spend; validated against their live balance server-side. */
+  loyaltyPoints?: number;
+  /**
+   * The coupon code the customer saw on the checkout page (null = none). When given, the order is
+   * refused with COUPON_CHANGED if the cart's coupon differs, so a stale page never charges a surprise.
+   */
+  couponCode?: string | null;
 }
 
 export interface UpdateOrderStatusInput {

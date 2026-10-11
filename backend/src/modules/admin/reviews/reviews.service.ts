@@ -17,6 +17,7 @@ export class AdminReviewsService {
   async listReviews(query: ReviewListQueryInput): Promise<Paginated<AdminReviewResponse>> {
     const { items, total } = await this.adminReviewsRepository.listReviews({
       ...toSkipTake(query),
+      search: query.search,
       status: query.status,
       productId: query.productId,
       rating: query.rating,
@@ -51,13 +52,14 @@ export class AdminReviewsService {
 }
 
 function toReviewResponse(review: AdminReviewRecord): AdminReviewResponse {
+  const { images, ...product } = review.product;
   return {
     id: review.id,
     rating: review.rating,
     comment: review.comment,
     status: review.status,
     isVerifiedPurchase: review.orderItemId !== null,
-    product: review.product,
+    product: { ...product, imageUrl: images[0]?.url ?? null },
     reviewer: review.user,
     createdAt: review.createdAt,
     updatedAt: review.updatedAt,

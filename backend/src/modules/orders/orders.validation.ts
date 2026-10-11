@@ -18,6 +18,19 @@ export const createOrderSchema = z.object({
     .min(1, 'Notes cannot be empty')
     .max(500, 'Notes cannot exceed 500 characters')
     .optional(),
+  loyaltyPoints: z
+    .number({ message: 'Loyalty points must be a number' })
+    .int('Loyalty points must be a whole number')
+    .min(0, 'Loyalty points cannot be negative')
+    .max(1_000_000_000, 'Loyalty points are too large')
+    .optional(),
+  couponCode: z
+    .string({ message: 'Coupon code must be a string' })
+    .trim()
+    .max(40, 'Coupon code cannot exceed 40 characters')
+    .transform((value) => value.toUpperCase() || null)
+    .nullable()
+    .optional(),
 });
 
 export type CreateOrderBodyInput = z.infer<typeof createOrderSchema>;
@@ -42,6 +55,59 @@ export const updateOrderStatusSchema = z.object({
 
 export type UpdateOrderStatusBodyInput = z.infer<typeof updateOrderStatusSchema>;
 
+const reviewRatingSchema = z
+  .number({ message: 'Rating must be a number' })
+  .int('Rating must be a whole number')
+  .min(1, 'Rating must be between 1 and 5')
+  .max(5, 'Rating must be between 1 and 5');
+
+const reviewCommentSchema = z
+  .string({ message: 'Comment must be a string' })
+  .trim()
+  .min(3, 'Comment must be at least 3 characters')
+  .max(2000, 'Comment cannot exceed 2000 characters')
+  .optional();
+
+export const MAX_ORDER_REVIEW_ITEMS = 50;
+
+/**
+ * `items` rates each product of the order on its own. The order-wide `rating` / `comment` form is
+ * still accepted from older clients and applies the same rating to every product.
+ */
+export const createOrderReviewSchema = z
+  .object({
+    items: z
+      .array(
+        z.object({
+          productId: uuidField('Product ID'),
+          rating: reviewRatingSchema,
+          comment: reviewCommentSchema,
+        }),
+      )
+      .min(1, 'Rate at least one product')
+      .max(MAX_ORDER_REVIEW_ITEMS, `An order review cannot exceed ${MAX_ORDER_REVIEW_ITEMS} products`)
+      .optional(),
+    rating: reviewRatingSchema.optional(),
+    comment: reviewCommentSchema,
+  })
+  .superRefine((data, ctx) => {
+    if (data.items && data.rating !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['rating'], message: 'Send either items or rating, not both' });
+    }
+    if (!data.items && data.rating === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['items'], message: 'Rate each product in the order' });
+    }
+    const seen = new Set<string>();
+    data.items?.forEach((item, index) => {
+      if (seen.has(item.productId)) {
+        ctx.addIssue({ code: 'custom', path: ['items', index, 'productId'], message: 'Each product can only be rated once' });
+      }
+      seen.add(item.productId);
+    });
+  });
+
+export type CreateOrderReviewBodyInput = z.infer<typeof createOrderReviewSchema>;
+
 const paginationFields = {
   page: z.coerce.number().int().min(1, 'Page must be at least 1').default(1),
   limit: z.coerce
@@ -52,7 +118,14 @@ const paginationFields = {
     .default(20),
 };
 
-export const orderListQuerySchema = z.object(paginationFields);
+export const ORDER_LIST_SCOPES = ['current', 'past'] as const;
+
+export const orderListQuerySchema = z.object({
+  ...paginationFields,
+  scope: z
+    .enum(ORDER_LIST_SCOPES, { message: `Scope must be one of: ${ORDER_LIST_SCOPES.join(', ')}` })
+    .optional(),
+});
 
 export type OrderListQueryInput = z.infer<typeof orderListQuerySchema>;
 

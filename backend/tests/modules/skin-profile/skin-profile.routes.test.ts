@@ -28,6 +28,8 @@ interface ResponseFixture {
   submittedAt: Date;
   concernIds: string[];
   goalIds: string[];
+  /** Stands in for a linked `AiAnalysisSession`. */
+  analyzed?: boolean;
 }
 
 interface ProfileFixture {
@@ -134,6 +136,12 @@ function createInMemorySkinProfilePrisma() {
         });
         return { id: data.id };
       }),
+      deleteMany: vi.fn(async ({ where }) => {
+        const keep = responses.filter((r) => r.userId !== where.userId || (where.aiAnalysisSession?.is === null && r.analyzed));
+        const count = responses.length - keep.length;
+        responses.splice(0, responses.length, ...keep);
+        return { count };
+      }),
     },
     skinProfile: {
       findUnique: vi.fn(async ({ where }) => {
@@ -153,6 +161,12 @@ function createInMemorySkinProfilePrisma() {
         if (!profile) throw Object.assign(new Error('Record not found'), { code: 'P2025' });
         Object.assign(profile, data, { updatedAt: tick() });
         return { id: profile.id };
+      }),
+      delete: vi.fn(async ({ where }) => {
+        const index = profiles.findIndex((p) => p.userId === where.userId);
+        if (index === -1) throw Object.assign(new Error('Record not found'), { code: 'P2025' });
+        const [removed] = profiles.splice(index, 1);
+        return { id: removed?.id };
       }),
     },
     fixtures: { users, skinTypes, concerns, goals, responses, profiles },
@@ -382,6 +396,42 @@ describe('Skin Profile Module Integration Tests', () => {
       expect(res.status).toBe(404);
     });
 
+    it('deletes the profile and its questionnaire history so the user can start over', async () => {
+      await createProfile(userA.token);
+      await updateProfile(userA.token, { concernIds: [ids.redness] });
+      await createProfile(userB.token);
+
+      const res = await request(app).delete('/api/skin-profile').set(auth(userA.token));
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ message: 'Skin profile deleted successfully' });
+      expect(db.fixtures.profiles.map((p) => p.userId)).toEqual([userB.id]);
+      expect(db.fixtures.responses.map((r) => r.userId)).toEqual([userB.id]);
+      const getRes = await request(app).get('/api/skin-profile').set(auth(userA.token));
+      expect(getRes.body.data.exists).toBe(false);
+      expect((await createProfile(userA.token)).status).toBe(201);
+    });
+
+    it('keeps answers an AI analysis was run on when deleting', async () => {
+      await createProfile(userA.token);
+      const analyzedId = db.fixtures.profiles[0]?.currentResponseId;
+      const analyzed = db.fixtures.responses.find((r) => r.id === analyzedId);
+      if (analyzed) analyzed.analyzed = true;
+      await updateProfile(userA.token, { ageRange: 'AGE_18_25' });
+
+      const res = await request(app).delete('/api/skin-profile').set(auth(userA.token));
+
+      expect(res.status).toBe(200);
+      expect(db.fixtures.responses.map((r) => r.id)).toEqual([analyzedId]);
+    });
+
+    it('returns 404 when deleting a profile that does not exist', async () => {
+      const res = await request(app).delete('/api/skin-profile').set(auth(userA.token));
+
+      expect(res.status).toBe(404);
+      expect(db.skinProfile.delete).not.toHaveBeenCalled();
+    });
+
     it('rolls back the new response when updating the profile fails', async () => {
       await createProfile(userA.token);
       db.skinProfile.update.mockRejectedValueOnce(new Error('DB write failed'));
@@ -493,6 +543,7 @@ describe('Skin Profile Module Integration Tests', () => {
         request(app).get('/api/skin-profile'),
         request(app).post('/api/skin-profile').send(validBody()),
         request(app).patch('/api/skin-profile').send({ skinTypeId: ids.dry }),
+        request(app).delete('/api/skin-profile'),
       ]);
 
       for (const res of responses) {

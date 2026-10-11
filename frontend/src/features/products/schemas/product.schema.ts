@@ -21,6 +21,9 @@ const moneyField = (label: string) =>
     .refine(isPositiveNumber, `${label} must be greater than 0`)
     .refine(hasAtMostTwoDecimals, `${label} can have at most 2 decimals`);
 
+export const DISCOUNT_TYPES = ["PERCENTAGE", "FIXED_AMOUNT"] as const;
+export type VariantDiscountType = (typeof DISCOUNT_TYPES)[number];
+
 export const variantFormSchema = z
   .object({
     id: z.string().optional(),
@@ -36,11 +39,12 @@ export const variantFormSchema = z
       .refine((v) => v === "" || isPositiveNumber(v), "Size must be greater than 0"),
     sizeUnit: z.enum(["", ...SIZE_UNITS]),
     price: moneyField("Price"),
-    compareAtPrice: z
-      .string()
-      .trim()
-      .refine((v) => v === "" || isPositiveNumber(v), "Compare-at price must be greater than 0")
-      .refine((v) => v === "" || hasAtMostTwoDecimals(v), "Compare-at price can have at most 2 decimals"),
+    compareAtPrice: z.string().optional(),
+    hasDiscount: z.boolean(),
+    discountType: z.enum(DISCOUNT_TYPES),
+    discountValue: z.string().trim(),
+    discountStartDate: z.string().trim(),
+    discountEndDate: z.string().trim(),
     stock: z
       .string()
       .trim()
@@ -51,12 +55,31 @@ export const variantFormSchema = z
     isActive: z.boolean(),
   })
   .superRefine((variant, ctx) => {
-    if (
-      variant.compareAtPrice !== "" &&
-      isPositiveNumber(variant.price) &&
-      Number(variant.compareAtPrice) <= Number(variant.price)
-    ) {
-      ctx.addIssue({ code: "custom", path: ["compareAtPrice"], message: "Must be higher than the price" });
+    if (variant.hasDiscount) {
+      if (!variant.discountValue || !isPositiveNumber(variant.discountValue)) {
+        ctx.addIssue({ code: "custom", path: ["discountValue"], message: "Discount value is required" });
+      } else if (!hasAtMostTwoDecimals(variant.discountValue)) {
+        ctx.addIssue({ code: "custom", path: ["discountValue"], message: "At most 2 decimals allowed" });
+      } else {
+        const val = Number(variant.discountValue);
+        if (variant.discountType === "PERCENTAGE") {
+          if (val <= 0 || val >= 100) {
+            ctx.addIssue({ code: "custom", path: ["discountValue"], message: "Percentage must be between 1% and 99%" });
+          }
+        } else if (variant.discountType === "FIXED_AMOUNT") {
+          if (isPositiveNumber(variant.price) && val >= Number(variant.price)) {
+            ctx.addIssue({ code: "custom", path: ["discountValue"], message: "Discount must be less than base price" });
+          }
+        }
+      }
+
+      if (variant.discountStartDate && variant.discountEndDate) {
+        const start = new Date(variant.discountStartDate).getTime();
+        const end = new Date(variant.discountEndDate).getTime();
+        if (!Number.isNaN(start) && !Number.isNaN(end) && end < start) {
+          ctx.addIssue({ code: "custom", path: ["discountEndDate"], message: "End date must be after start date" });
+        }
+      }
     }
   });
 

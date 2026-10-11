@@ -11,7 +11,14 @@ const adminReviewSelect = {
   orderItemId: true,
   createdAt: true,
   updatedAt: true,
-  product: { select: { id: true, name: true, slug: true } },
+  product: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      images: { select: { url: true }, orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }], take: 1 },
+    },
+  },
   user: { select: { id: true, fullName: true } },
 } satisfies Prisma.ProductReviewSelect;
 
@@ -20,6 +27,7 @@ export type AdminReviewRecord = Prisma.ProductReviewGetPayload<{ select: typeof 
 export interface ReviewListFilters {
   skip: number;
   take: number;
+  search?: string;
   status?: ReviewStatus;
   productId?: string;
   rating?: number;
@@ -33,6 +41,13 @@ export class AdminReviewsRepository {
       ...(filters.status !== undefined && { status: filters.status }),
       ...(filters.productId !== undefined && { productId: filters.productId }),
       ...(filters.rating !== undefined && { rating: filters.rating }),
+      ...(filters.search !== undefined && {
+        OR: [
+          { user: { fullName: { contains: filters.search } } },
+          { product: { name: { contains: filters.search } } },
+          { comment: { contains: filters.search } },
+        ],
+      }),
     };
 
     const [items, total] = await Promise.all([

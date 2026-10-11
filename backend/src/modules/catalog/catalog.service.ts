@@ -1,4 +1,5 @@
 import { AppError } from '../../common/errors/AppError.js';
+import { resolveVariantPricing } from '../../common/utils/variant-pricing.js';
 import type {
   BrandDetail,
   BrandSummary,
@@ -8,11 +9,14 @@ import type {
   ProductDetail,
   ProductListFilters,
   ProductListItem,
+  VariantStockStatus,
 } from './catalog.types.js';
+import { MAX_CART_ITEM_QUANTITY } from '../cart/cart.validation.js';
 import type {
   BrandWithRelations,
   CatalogRepository,
   CategoryWithRelations,
+  ProductDetailWithRelations,
   ProductWithRelations,
 } from './catalog.repository.js';
 
@@ -193,11 +197,15 @@ export class CatalogService {
     let compareAtPrice: number | null = null;
 
     if (activeVariants.length > 0) {
-      const sorted = [...activeVariants].sort((a, b) => Number(a.price) - Number(b.price));
-      const first = sorted[0];
+      const withPricing = activeVariants.map((v) => ({
+        variant: v,
+        pricing: resolveVariantPricing(v),
+      }));
+      withPricing.sort((a, b) => a.pricing.price - b.pricing.price);
+      const first = withPricing[0];
       if (first) {
-        minPrice = Number(first.price);
-        compareAtPrice = first.compareAtPrice !== null ? Number(first.compareAtPrice) : null;
+        minPrice = first.pricing.price;
+        compareAtPrice = first.pricing.compareAtPrice;
       }
     }
 
@@ -234,7 +242,7 @@ export class CatalogService {
   /**
    * Formats a Product entity into a comprehensive product detail response.
    */
-  private toProductDetail(product: ProductWithRelations): ProductDetail {
+  private toProductDetail(product: ProductDetailWithRelations): ProductDetail {
     return {
       id: product.id,
       name: product.name,
@@ -267,16 +275,31 @@ export class CatalogService {
         isPrimary: img.isPrimary,
         sortOrder: img.sortOrder,
       })),
-      variants: product.variants.map((v) => ({
-        id: v.id,
-        sku: v.sku,
-        sizeValue: v.sizeValue !== null ? Number(v.sizeValue) : null,
-        sizeUnit: v.sizeUnit,
-        price: Number(v.price),
-        compareAtPrice: v.compareAtPrice !== null ? Number(v.compareAtPrice) : null,
-        isActive: v.isActive,
-      })),
+      variants: product.variants.map((v) => {
+        const onHand = Math.max(0, v.inventory?.quantityOnHand ?? 0);
+        const lowStockThreshold = v.inventory?.lowStockThreshold ?? 0;
+        const pricing = resolveVariantPricing(v);
+        return {
+          id: v.id,
+          sku: v.sku,
+          sizeValue: v.sizeValue !== null ? Number(v.sizeValue) : null,
+          sizeUnit: v.sizeUnit,
+          price: pricing.price,
+          compareAtPrice: pricing.compareAtPrice,
+          isActive: v.isActive,
+          stockStatus: toStockStatus(onHand, lowStockThreshold),
+          availableQuantity: Math.min(onHand, MAX_CART_ITEM_QUANTITY),
+        };
+      }),
+      skinTypes: (product.skinTypes ?? []).map((entry) => entry.skinType),
+      skinConcerns: (product.skinConcerns ?? []).map((entry) => entry.skinConcern),
+      beautyGoals: (product.beautyGoals ?? []).map((entry) => entry.beautyGoal),
       createdAt: product.createdAt,
     };
   }
+}
+
+function toStockStatus(onHand: number, lowStockThreshold: number): VariantStockStatus {
+  if (onHand <= 0) return 'OUT_OF_STOCK';
+  return onHand <= lowStockThreshold ? 'LOW_STOCK' : 'IN_STOCK';
 }

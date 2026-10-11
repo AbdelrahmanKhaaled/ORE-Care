@@ -5,7 +5,7 @@ test.describe("Admin dashboard foundation", () => {
     await page.goto("/");
 
     await expect(page).toHaveURL(/\/login$/);
-    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
   });
 
   test("requires an email and password before submit", async ({ page }) => {

@@ -24,6 +24,10 @@ export interface ProductVariantInput {
   sizeUnit?: SizeUnit | null;
   price: number;
   compareAtPrice?: number | null;
+  discountType?: 'PERCENTAGE' | 'FIXED_AMOUNT' | null;
+  discountValue?: number | null;
+  discountStartDate?: string | null;
+  discountEndDate?: string | null;
   isActive?: boolean;
 }
 

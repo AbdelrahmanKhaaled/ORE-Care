@@ -32,32 +32,21 @@ export const createAdminSchema = z.object({
     .trim()
     .min(8, 'Phone number must be at least 8 characters')
     .max(20, 'Phone number cannot exceed 20 characters'),
-  permissions: permissionCodes,
+  /** SUPER_ADMIN has every permission, so `permissions` is ignored for it. */
+  role: z.enum(['ADMIN', 'SUPER_ADMIN'], { message: 'Role must be ADMIN or SUPER_ADMIN' }).default('ADMIN'),
+  permissions: permissionCodes.default([]),
 });
 
 export const updateAdminPermissionsSchema = z.object({
   permissions: permissionCodes,
-});
-
-export const auditListQuerySchema = z.object({
-  page: z.coerce.number().int().min(1, 'Page must be at least 1').default(1),
-  limit: z.coerce.number().int().min(1, 'Limit must be at least 1').max(100, 'Limit cannot exceed 100').default(20),
-  module: z
-    .string()
+  /** `version` from the last read; a mismatch means someone else saved first (409). */
+  expectedVersion: z
+    .string({ message: 'expectedVersion must be a string' })
     .trim()
-    .min(1)
-    .max(50)
-    .regex(/^[A-Z][A-Z0-9_]*$/, 'module must be an uppercase code')
-    .optional(),
-  action: z
-    .string()
-    .trim()
-    .min(1)
-    .max(100)
-    .regex(/^[A-Z][A-Z0-9_]*$/, 'action must be an uppercase code')
+    .min(1, 'expectedVersion cannot be empty')
+    .max(64, 'expectedVersion cannot exceed 64 characters')
     .optional(),
 });
 
 export type CreateAdminBodyInput = z.infer<typeof createAdminSchema>;
 export type UpdateAdminPermissionsBodyInput = z.infer<typeof updateAdminPermissionsSchema>;
-export type AuditListQueryInput = z.infer<typeof auditListQuerySchema>;

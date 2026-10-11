@@ -60,11 +60,19 @@ export function OrderItemsCard({ order }: { order: OrderDetail }) {
           <dt>Subtotal</dt>
           <dd className="tabular-nums text-foreground">{formatMoney(order.subtotalAmount, order.currency)}</dd>
         </div>
-        {order.discountAmount > 0 ? (
+        {order.discountAmount > 0 || order.coupon ? (
           <div className="flex justify-between text-muted-foreground">
-            <dt>Discount</dt>
+            <dt>{order.coupon ? `Coupon (${order.coupon.code})` : "Discount"}</dt>
             <dd className="tabular-nums text-emerald-700 dark:text-emerald-400">
-              − {formatMoney(order.discountAmount, order.currency)}
+              {order.discountAmount > 0 ? `− ${formatMoney(order.discountAmount, order.currency)}` : "Free delivery"}
+            </dd>
+          </div>
+        ) : null}
+        {order.loyaltyDiscountAmount > 0 ? (
+          <div className="flex justify-between text-muted-foreground">
+            <dt>Loyalty discount ({order.loyaltyPointsRedeemed.toLocaleString()} points)</dt>
+            <dd className="tabular-nums text-emerald-700 dark:text-emerald-400">
+              − {formatMoney(order.loyaltyDiscountAmount, order.currency)}
             </dd>
           </div>
         ) : null}
@@ -78,6 +86,12 @@ export function OrderItemsCard({ order }: { order: OrderDetail }) {
           <dt>Total</dt>
           <dd className="tabular-nums">{formatMoney(order.totalAmount, order.currency)}</dd>
         </div>
+        {order.loyaltyPointsEarned > 0 ? (
+          <div className="flex justify-between text-muted-foreground">
+            <dt>Loyalty points earned</dt>
+            <dd className="tabular-nums font-semibold text-primary">+{order.loyaltyPointsEarned.toLocaleString()}</dd>
+          </div>
+        ) : null}
       </dl>
     </SurfaceCard>
   );

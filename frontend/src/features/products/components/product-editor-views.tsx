@@ -1,14 +1,18 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
-import { ArrowLeftIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowLeftIcon, Trash2Icon } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
+import { Can } from "@/components/shared/can";
 import { ApiErrorState } from "@/components/ui/errors";
 import { SkeletonCard } from "@/components/ui/loading";
-import { buttonVariants } from "@/design-system/components/buttons";
+import { BrandButton, buttonVariants } from "@/design-system/components/buttons";
 import { useProductDetail } from "../hooks/use-products";
 import { ProductForm } from "./product-form";
 import { ArchivedNotice } from "./product-detail-sheet";
+import { DeleteProductDialog } from "./delete-product-dialog";
 
 function BackLink() {
   return (
@@ -34,7 +38,9 @@ export function ProductCreateView() {
 }
 
 export function ProductEditView({ id }: { id: string }) {
+  const router = useRouter();
   const { data: product, isPending, error, refetch, isFetching } = useProductDetail(id);
+  const [confirming, setConfirming] = React.useState(false);
 
   return (
     <div className="flex flex-col gap-6">
@@ -42,7 +48,23 @@ export function ProductEditView({ id }: { id: string }) {
         eyebrow="Catalog · Products"
         title={product ? `Edit ${product.name}` : "Edit product"}
         description="Update product information, variants, images, and targeting."
-        actions={<BackLink />}
+        actions={
+          <>
+            {product && !product.deletedAt ? (
+              <Can permission="products.delete">
+                <BrandButton
+                  variant="dangerOutline"
+                  size="sm"
+                  onClick={() => setConfirming(true)}
+                  leftIcon={<Trash2Icon className="size-3.5" />}
+                >
+                  Delete product
+                </BrandButton>
+              </Can>
+            ) : null}
+            <BackLink />
+          </>
+        }
       />
       {isPending ? (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]" aria-busy="true">
@@ -62,6 +84,12 @@ export function ProductEditView({ id }: { id: string }) {
       ) : (
         <ProductForm key={product.updatedAt} mode="edit" product={product} />
       )}
+
+      <DeleteProductDialog
+        product={confirming && product ? product : null}
+        onClose={() => setConfirming(false)}
+        onDeleted={() => router.push("/products")}
+      />
     </div>
   );
 }

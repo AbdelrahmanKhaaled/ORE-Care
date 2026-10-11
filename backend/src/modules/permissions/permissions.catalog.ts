@@ -85,6 +85,17 @@ export const PERMISSION_CATALOG: readonly CatalogModule[] = [
     ],
   },
   {
+    code: 'COUPONS',
+    name: 'Coupons',
+    description: 'Checkout discount codes',
+    sortOrder: 65,
+    permissions: [
+      { code: 'COUPONS_VIEW', name: 'View Coupons', description: 'List coupons, their usage and redemption history' },
+      { code: 'COUPONS_CREATE', name: 'Create Coupons', description: 'Create coupons' },
+      { code: 'COUPONS_UPDATE', name: 'Update Coupons', description: 'Edit, enable and disable coupons' },
+    ],
+  },
+  {
     code: 'INVENTORY',
     name: 'Inventory',
     description: 'Stock levels',
@@ -121,6 +132,15 @@ export const PERMISSION_CATALOG: readonly CatalogModule[] = [
     ],
   },
   {
+    code: 'LOYALTY',
+    name: 'Loyalty',
+    description: 'Customer loyalty points',
+    sortOrder: 105,
+    permissions: [
+      { code: 'LOYALTY_VIEW', name: 'View Loyalty', description: 'Read customer points balances and history' },
+    ],
+  },
+  {
     code: 'AUDIT',
     name: 'Audit',
     description: 'Administrative audit log',
@@ -149,12 +169,16 @@ export const PermissionCode = {
   BRANDS_DELETE: 'BRANDS_DELETE',
   ORDERS_VIEW: 'ORDERS_VIEW',
   ORDERS_UPDATE_STATUS: 'ORDERS_UPDATE_STATUS',
+  COUPONS_VIEW: 'COUPONS_VIEW',
+  COUPONS_CREATE: 'COUPONS_CREATE',
+  COUPONS_UPDATE: 'COUPONS_UPDATE',
   INVENTORY_VIEW: 'INVENTORY_VIEW',
   INVENTORY_ADJUST: 'INVENTORY_ADJUST',
   REVIEWS_VIEW: 'REVIEWS_VIEW',
   REVIEWS_MODERATE: 'REVIEWS_MODERATE',
   ANALYTICS_VIEW: 'ANALYTICS_VIEW',
   NOTIFICATIONS_VIEW: 'NOTIFICATIONS_VIEW',
+  LOYALTY_VIEW: 'LOYALTY_VIEW',
   AUDIT_VIEW: 'AUDIT_VIEW',
 } as const;
 

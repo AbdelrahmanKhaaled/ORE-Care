@@ -9,8 +9,64 @@ import { adjustStock } from "@/services/api/inventory.api";
 import type { ProductDetail } from "@/types/admin";
 import type { ProductFormValues, ProductVariantFormValues, StockSyncResult } from "../types/product.types";
 
+export function toDatetimeLocalValue(dateString?: string | null): string {
+  if (!dateString) return "";
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const year = date.getFullYear();
+  const month = pad(date.getMonth() + 1);
+  const day = pad(date.getDate());
+  const hours = pad(date.getHours());
+  const minutes = pad(date.getMinutes());
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+export function calculateDiscountPreview(
+  basePriceStr: string,
+  discountType: "PERCENTAGE" | "FIXED_AMOUNT",
+  discountValueStr: string,
+) {
+  const base = Number(basePriceStr);
+  const val = Number(discountValueStr);
+  if (!Number.isFinite(base) || base <= 0) return null;
+  if (!Number.isFinite(val) || val <= 0) return null;
+
+  let discountAmount = 0;
+  if (discountType === "PERCENTAGE") {
+    if (val >= 100) return null;
+    discountAmount = Math.round(((base * val) / 100) * 100) / 100;
+  } else {
+    if (val >= base) return null;
+    discountAmount = val;
+  }
+
+  const finalPrice = Math.max(0.01, Math.round((base - discountAmount) * 100) / 100);
+  const percentageSaved = Math.round((discountAmount / base) * 100);
+
+  return {
+    basePrice: base,
+    discountAmount,
+    finalPrice,
+    percentageSaved,
+  };
+}
+
 export function emptyVariant(): ProductVariantFormValues {
-  return { sku: "", sizeValue: "", sizeUnit: "", price: "", compareAtPrice: "", stock: "0", isActive: true };
+  return {
+    sku: "",
+    sizeValue: "",
+    sizeUnit: "",
+    price: "",
+    compareAtPrice: "",
+    hasDiscount: false,
+    discountType: "PERCENTAGE",
+    discountValue: "",
+    discountStartDate: "",
+    discountEndDate: "",
+    stock: "0",
+    isActive: true,
+  };
 }
 
 export function emptyProductForm(): ProductFormValues {
@@ -51,17 +107,35 @@ export function productToFormValues(product: ProductDetail): ProductFormValues {
     skinTypeIds: product.skinTypes.map((s) => s.id),
     skinConcernIds: product.skinConcerns.map((s) => s.id),
     beautyGoalIds: product.beautyGoals.map((g) => g.id),
-    variants: product.variants.map((v) => ({
-      id: v.id,
-      sku: v.sku,
-      sizeValue: v.sizeValue !== null ? String(v.sizeValue) : "",
-      sizeUnit: v.sizeUnit ?? "",
-      price: String(v.price),
-      compareAtPrice: v.compareAtPrice !== null ? String(v.compareAtPrice) : "",
-      stock: String(v.quantityOnHand),
-      currentStock: v.quantityOnHand,
-      isActive: v.isActive,
-    })),
+    variants: product.variants.map((v) => {
+      const hasDiscount = v.compareAtPrice !== null && v.compareAtPrice > 0;
+      let discountValue = "";
+      if (hasDiscount) {
+        if (v.discountValue != null) {
+          discountValue = String(v.discountValue);
+        } else if (v.compareAtPrice && v.price) {
+          discountValue = String(Math.round(((v.compareAtPrice - v.price) / v.compareAtPrice) * 100));
+        }
+      }
+
+      return {
+        id: v.id,
+        sku: v.sku,
+        sizeValue: v.sizeValue !== null ? String(v.sizeValue) : "",
+        sizeUnit: v.sizeUnit ?? "",
+        // If there's a compareAtPrice, the original price before discount is compareAtPrice
+        price: hasDiscount ? String(v.compareAtPrice) : String(v.price),
+        compareAtPrice: v.compareAtPrice !== null ? String(v.compareAtPrice) : "",
+        hasDiscount,
+        discountType: (v.discountType as "PERCENTAGE" | "FIXED_AMOUNT") || "PERCENTAGE",
+        discountValue,
+        discountStartDate: toDatetimeLocalValue(v.discountStartDate),
+        discountEndDate: toDatetimeLocalValue(v.discountEndDate),
+        stock: String(v.quantityOnHand),
+        currentStock: v.quantityOnHand,
+        isActive: v.isActive,
+      };
+    }),
     images: images.map((image) => ({ url: image.url, altText: image.altText ?? "", isPrimary: image.isPrimary })),
   };
 }
@@ -69,12 +143,41 @@ export function productToFormValues(product: ProductDetail): ProductFormValues {
 const orNull = (value: string) => (value.trim() === "" ? null : value.trim());
 
 function toVariantInput(variant: ProductVariantFormValues): ProductVariantInput {
+  if (variant.hasDiscount && variant.discountValue) {
+    const basePrice = Number(variant.price);
+    const discVal = Number(variant.discountValue);
+    let discountAmount = 0;
+    if (variant.discountType === "PERCENTAGE") {
+      discountAmount = Math.round(((basePrice * discVal) / 100) * 100) / 100;
+    } else {
+      discountAmount = discVal;
+    }
+    const finalPrice = Math.max(0.01, Math.round((basePrice - discountAmount) * 100) / 100);
+
+    return {
+      sku: variant.sku.trim(),
+      sizeValue: variant.sizeValue ? Number(variant.sizeValue) : null,
+      sizeUnit: variant.sizeUnit || null,
+      price: finalPrice,
+      compareAtPrice: basePrice,
+      discountType: variant.discountType,
+      discountValue: discVal,
+      discountStartDate: variant.discountStartDate ? new Date(variant.discountStartDate).toISOString() : null,
+      discountEndDate: variant.discountEndDate ? new Date(variant.discountEndDate).toISOString() : null,
+      isActive: variant.isActive,
+    };
+  }
+
   return {
     sku: variant.sku.trim(),
     sizeValue: variant.sizeValue ? Number(variant.sizeValue) : null,
     sizeUnit: variant.sizeUnit || null,
     price: Number(variant.price),
-    compareAtPrice: variant.compareAtPrice ? Number(variant.compareAtPrice) : null,
+    compareAtPrice: null,
+    discountType: null,
+    discountValue: null,
+    discountStartDate: null,
+    discountEndDate: null,
     isActive: variant.isActive,
   };
 }

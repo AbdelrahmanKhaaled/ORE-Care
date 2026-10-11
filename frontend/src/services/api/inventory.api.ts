@@ -4,17 +4,26 @@ import type {
   InventoryItem,
   ManualStockMovementType,
   StockAdjustmentResult,
-  StockMovement,
+  VariantMovementsResponse,
 } from "@/types/admin";
 
 export interface InventoryListQuery {
   page?: number;
   limit?: number;
   search?: string;
+  /** At or below the threshold, including empty variants. */
   lowStock?: boolean;
+  /** `low` = 1..threshold units, `out` = no units on hand. */
+  stockStatus?: "low" | "out";
+}
+
+export interface MovementListQuery {
+  page?: number;
+  limit?: number;
 }
 
 export interface StockAdjustmentInput {
+  /** Positive for RESTOCK/RETURN; signed, non-zero delta for ADJUSTMENT. */
   quantity: number;
   movementType: ManualStockMovementType;
   note?: string;
@@ -26,9 +35,9 @@ export async function getInventory(query?: InventoryListQuery): Promise<Paginate
 
 export async function getStockMovements(
   variantId: string,
-  query?: { page?: number; limit?: number }
-): Promise<PaginatedResult<StockMovement>> {
-  return get<PaginatedResult<StockMovement>>(`/admin/inventory/${variantId}/movements`, query as Record<string, unknown>);
+  query?: MovementListQuery
+): Promise<VariantMovementsResponse> {
+  return get<VariantMovementsResponse>(`/admin/inventory/${variantId}/movements`, query as Record<string, unknown>);
 }
 
 export async function adjustStock(variantId: string, input: StockAdjustmentInput): Promise<StockAdjustmentResult> {

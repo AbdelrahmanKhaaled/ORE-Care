@@ -3,6 +3,9 @@ import type { Request, Response } from 'express';
 import { AppError } from '../../common/errors/AppError.js';
 import { getValidated } from '../../common/middlewares/validation.middleware.js';
 import { sendSuccess } from '../../common/utils/response.js';
+import { auditContextFromRequest } from '../audit/audit.context.js';
+import type { AuditService } from '../audit/audit.service.js';
+import { stockAdjustmentAuditEntry } from './inventory.audit.js';
 import type { InventoryService } from './inventory.service.js';
 import type {
   MovementListQueryInput,
@@ -11,7 +14,10 @@ import type {
 } from './inventory.validation.js';
 
 export class InventoryController {
-  constructor(private readonly inventoryService: InventoryService) {}
+  constructor(
+    private readonly inventoryService: InventoryService,
+    private readonly auditService: AuditService,
+  ) {}
 
   /**
    * Retrieves stock availability of a product variant.
@@ -35,6 +41,10 @@ export class InventoryController {
     const params = getValidated<VariantIdParamInput>(req, 'params');
     const body = getValidated<StockAdjustmentBodyInput>(req, 'body');
     const result = await this.inventoryService.adjustStock(params.variantId, body, req.user.id);
+    await this.auditService.log({
+      ...auditContextFromRequest(req),
+      ...stockAdjustmentAuditEntry(params.variantId, result),
+    });
     sendSuccess(res, result, 'Stock adjusted successfully', 200);
   };
 

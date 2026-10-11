@@ -2,31 +2,54 @@
 
 import * as React from "react";
 import { RotateCwIcon } from "lucide-react";
-import { useReviews, useUpdateReviewStatus } from "../hooks/use-reviews";
-import { ReviewsTable } from "./reviews-table";
 import { PageHeader } from "@/components/shared/page-header";
 import { ApiErrorState } from "@/components/ui/errors";
-import { FilterSelect } from "@/design-system/components/inputs";
 import { BrandButton } from "@/design-system/components/buttons";
-import type { ReviewItem, ReviewStatus } from "@/types/admin";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import type { ReviewListQuery } from "@/services/api/reviews.api";
+import { useReviews } from "../hooks/use-reviews";
+import { reviewFiltersSchema } from "../schemas/review.schema";
+import type { ReviewFilterValues, ReviewItem } from "../types/review.types";
+import { EMPTY_REVIEW_FILTERS, hasActiveReviewFilters, toReviewQuery } from "../utils/review-status";
+import { ReviewFilters } from "./review-filters";
+import { ReviewStatusDialog } from "./review-status-dialog";
+import { ReviewsAccessGate } from "./reviews-access-gate";
+import { ReviewsTable } from "./reviews-table";
 
 const PAGE_SIZE = 10;
 
 export function ReviewsView() {
-  const [status, setStatus] = React.useState<ReviewStatus | undefined>(undefined);
-  const [rating, setRating] = React.useState<number | undefined>(undefined);
-  const [page, setPage] = React.useState(1);
+  return (
+    <ReviewsAccessGate>
+      <ReviewsModeration />
+    </ReviewsAccessGate>
+  );
+}
 
-  const query = React.useMemo(() => ({ page, limit: PAGE_SIZE, status, rating }), [page, status, rating]);
+function ReviewsModeration() {
+  const [filters, setFilters] = React.useState<ReviewFilterValues>(EMPTY_REVIEW_FILTERS);
+  const [page, setPage] = React.useState(1);
+  const [moderating, setModerating] = React.useState<ReviewItem | null>(null);
+
+  const validation = reviewFiltersSchema.safeParse(filters);
+  const searchError = validation.success ? undefined : validation.error.issues[0]?.message;
+  const debouncedSearch = useDebouncedValue(validation.success ? validation.data.search : "");
+
+  const query = React.useMemo<ReviewListQuery>(
+    () => ({
+      page,
+      limit: PAGE_SIZE,
+      ...toReviewQuery({ status: filters.status, rating: filters.rating }, debouncedSearch),
+    }),
+    [page, debouncedSearch, filters.status, filters.rating]
+  );
 
   const { data, isPending, error, refetch, isFetching, isPlaceholderData } = useReviews(query);
-  const updateStatusMutation = useUpdateReviewStatus();
+  const hasFilters = hasActiveReviewFilters(filters);
 
-  function handleToggleStatus(review: ReviewItem) {
-    updateStatusMutation.mutate({
-      id: review.id,
-      status: review.status === "PUBLISHED" ? "HIDDEN" : "PUBLISHED",
-    });
+  function handleFiltersChange(next: ReviewFilterValues) {
+    setFilters(next);
+    setPage(1);
   }
 
   return (
@@ -34,7 +57,7 @@ export function ReviewsView() {
       <PageHeader
         eyebrow="Operations"
         title="Reviews"
-        description="Moderate customer ratings and control which reviews are publicly visible."
+        description="Moderate customer ratings and decide which reviews appear on the storefront."
         actions={
           <BrandButton
             variant="outline"
@@ -48,36 +71,7 @@ export function ReviewsView() {
         }
       />
 
-      <div className="flex flex-wrap items-center gap-3">
-        <FilterSelect
-          label="Status"
-          value={status ?? ""}
-          onChange={(e) => {
-            setStatus((e.target.value as ReviewStatus) || undefined);
-            setPage(1);
-          }}
-        >
-          <option value="">All reviews</option>
-          <option value="PUBLISHED">Published</option>
-          <option value="HIDDEN">Hidden</option>
-        </FilterSelect>
-
-        <FilterSelect
-          label="Rating"
-          value={rating ? String(rating) : ""}
-          onChange={(e) => {
-            setRating(e.target.value ? Number(e.target.value) : undefined);
-            setPage(1);
-          }}
-        >
-          <option value="">All ratings</option>
-          <option value="5">5 stars</option>
-          <option value="4">4 stars</option>
-          <option value="3">3 stars</option>
-          <option value="2">2 stars</option>
-          <option value="1">1 star</option>
-        </FilterSelect>
-      </div>
+      <ReviewFilters value={filters} onChange={handleFiltersChange} error={searchError} />
 
       {error && !data ? (
         <ApiErrorState error={error} resource="reviews" onRetry={() => refetch()} isRetrying={isFetching} />
@@ -86,15 +80,29 @@ export function ReviewsView() {
           reviews={data?.items ?? []}
           isLoading={isPending}
           isRefreshing={isPlaceholderData}
-          pendingReviewId={updateStatusMutation.isPending ? updateStatusMutation.variables?.id : undefined}
-          currentPage={data?.pagination?.page ?? 1}
-          totalPages={data?.pagination?.totalPages ?? 1}
-          totalItems={data?.pagination?.total ?? 0}
+          currentPage={data?.pagination.page ?? 1}
+          totalPages={data?.pagination.totalPages ?? 1}
+          totalItems={data?.pagination.total ?? 0}
           pageSize={PAGE_SIZE}
           onPageChange={setPage}
-          onToggleStatus={handleToggleStatus}
+          onModerate={setModerating}
+          emptyTitle={hasFilters ? "No matching reviews" : "No reviews yet"}
+          emptyDescription={
+            hasFilters
+              ? "No reviews match your search, rating or visibility filter. Try widening the filters."
+              : "Customer reviews appear here as soon as they're submitted on the storefront."
+          }
+          emptyAction={
+            hasFilters ? (
+              <BrandButton variant="outline" size="sm" onClick={() => handleFiltersChange(EMPTY_REVIEW_FILTERS)}>
+                Clear filters
+              </BrandButton>
+            ) : undefined
+          }
         />
       )}
+
+      {moderating ? <ReviewStatusDialog review={moderating} onClose={() => setModerating(null)} /> : null}
     </div>
   );
 }

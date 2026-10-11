@@ -131,12 +131,31 @@ export class SkinAnalysisRepository {
     });
   }
 
+  async getAnalysisOwnership(id: string): Promise<{ userId: string; questionnaireResponseId: string } | null> {
+    return this.prisma.aiAnalysisSession.findUnique({
+      where: { id },
+      select: { userId: true, questionnaireResponseId: true },
+    });
+  }
+
+  /** Metrics and recommendations cascade; the profile's latest-session link is cleared by the database. */
+  async deleteAnalysisSession(id: string, db: SkinAnalysisDbClient = this.prisma): Promise<void> {
+    await db.aiAnalysisSession.delete({ where: { id }, select: { id: true } });
+  }
+
+  async deleteQuestionnaireResponse(id: string, db: SkinAnalysisDbClient = this.prisma): Promise<void> {
+    await db.skinQuestionnaireResponse.delete({ where: { id }, select: { id: true } });
+  }
+
   // ---------------------------------------------------------------------------
   // Skin profile / questionnaire (analysis input)
   // ---------------------------------------------------------------------------
 
-  async getSkinProfileByUserId(userId: string): Promise<AnalysisProfileRecord | null> {
-    return this.prisma.skinProfile.findUnique({
+  async getSkinProfileByUserId(
+    userId: string,
+    db: SkinAnalysisDbClient = this.prisma,
+  ): Promise<AnalysisProfileRecord | null> {
+    return db.skinProfile.findUnique({
       where: { userId },
       select: analysisProfileSelect,
     });

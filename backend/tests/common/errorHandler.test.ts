@@ -86,6 +86,83 @@ describe('Centralized Error Handler', () => {
     expect(res.body.message).toBe('An unexpected error occurred');
   });
 
+  it('hides internal details and stack traces in production but keeps them in development', async () => {
+    const build = (exposeInternalErrors: boolean) => {
+      const app = express();
+      app.get('/crash', (_req, _res, next) => {
+        next(AppError.internal('Invalid notification payload', [{ path: 'userId', secret: 'jwt-signing-key' }]));
+      });
+      app.use(createErrorHandler({ exposeInternalErrors }));
+      return app;
+    };
+
+    const production = await request(build(false)).get('/crash');
+    const development = await request(build(true)).get('/crash');
+
+    expect(production.status).toBe(500);
+    expect(production.body).toEqual({
+      success: false,
+      message: 'An unexpected error occurred',
+      code: 'INTERNAL_ERROR',
+      error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' },
+    });
+    expect(production.text).not.toMatch(/jwt-signing-key|at .+\.ts:\d+/);
+    expect(development.body.message).toBe('Invalid notification payload');
+    expect(development.body.error.details).toHaveLength(1);
+  });
+
+  it('turns unique-constraint violations into 409 without leaking driver SQL or values', async () => {
+    const duplicate = (target: unknown) =>
+      Object.assign(new Error('Unique constraint failed'), {
+        code: 'P2002',
+        meta: {
+          modelName: 'User',
+          target,
+          driverAdapterError: {
+            cause: { originalMessage: "Duplicate entry 'layla@example.com' for key 'users_email_key'", kind: 'UniqueConstraintViolation' },
+          },
+        },
+      });
+    const app = express();
+    app.get('/array', (_req, _res, next) => next(duplicate(['email'])));
+    app.get('/string', (_req, _res, next) => next(duplicate('users_email_key')));
+    app.get('/none', (_req, _res, next) => next(duplicate(undefined)));
+    app.use(createErrorHandler({ exposeInternalErrors: false }));
+
+    const byFields = await request(app).get('/array');
+    const byIndex = await request(app).get('/string');
+    const unknown = await request(app).get('/none');
+
+    expect(byFields.status).toBe(409);
+    expect(byFields.body.message).toBe('A record with this email already exists');
+    expect(byFields.body.error.details).toEqual({ fields: ['email'] });
+    expect(byIndex.status).toBe(409);
+    expect(byIndex.body.error.details).toEqual({ fields: ['users_email_key'] });
+    expect(unknown.status).toBe(409);
+    expect(unknown.body.message).toBe('A record with this value already exists');
+    expect(unknown.body.error.details).toBeUndefined();
+    for (const res of [byFields, byIndex, unknown]) {
+      expect(res.text).not.toMatch(/Duplicate entry|layla@example\.com|driverAdapterError|modelName/);
+    }
+  });
+
+  it('answers other client body errors with 4xx instead of 500', async () => {
+    const app = express();
+    app.use(express.json());
+    app.post('/test-json', (_req, res) => res.json({ ok: true }));
+    app.use(createErrorHandler({ exposeInternalErrors: false }));
+
+    const res = await request(app)
+      .post('/test-json')
+      .set('Content-Type', 'application/json')
+      .set('Content-Encoding', 'x-unknown')
+      .send('{"a":1}');
+
+    expect(res.status).toBe(415);
+    expect(res.body.code).toBe('BAD_REQUEST');
+    expect(res.body.message).toBe('Invalid request body');
+  });
+
   it('handles unknown routes with 404 NOT_FOUND via notFoundMiddleware', async () => {
     const app = express();
     app.use(notFoundMiddleware);

@@ -1,4 +1,4 @@
-import type { OtpChannel, OtpPurpose, UserRole, UserStatus } from '../../generated/prisma/enums.js';
+import type { OtpChannel, UserRole, UserStatus } from '../../generated/prisma/enums.js';
 
 export interface AuthUserDto {
   id: string;
@@ -25,17 +25,51 @@ export interface RequestOtpResponseData {
   phoneE164: string;
   channel: OtpChannel;
   expiresInSeconds: number;
+  /** Only present with the mock OTP provider outside production. */
   mockOtp?: string;
 }
 
-export interface RequestOtpInput {
+export interface OtpProviderSettings {
+  /** `OTP_PROVIDER`; only `mock` uses the fixed code and echoes it back. */
+  provider: string;
+  mockCode: string;
+  nodeEnv: string;
+}
+
+/** Sign-up details parked on the REGISTRATION code until the phone is proven. */
+export interface PendingRegistration {
+  fullName: string;
+  passwordHash: string;
+  countryCode: string;
+  nationalNumber: string;
+  termsAcceptedAt: string;
+}
+
+export interface RegisterRequestOtpInput {
+  fullName: string;
   phone: string;
-  channel?: OtpChannel;
+  password: string;
+  acceptTerms: true;
 }
 
 export interface VerifyOtpInput {
   phone: string;
   otpCode: string;
+}
+
+export interface CustomerLoginInput {
+  phone: string;
+  password: string;
+}
+
+export interface ForgotPasswordInput {
+  phone: string;
+}
+
+export interface ResetPasswordInput {
+  phone: string;
+  otpCode: string;
+  password: string;
 }
 
 export interface AdminLoginInput {

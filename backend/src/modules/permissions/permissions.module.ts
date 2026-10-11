@@ -1,5 +1,3 @@
-import type { RequestHandler } from 'express';
-
 import { createPermissionGuard } from '../../common/middlewares/permission.middleware.js';
 import type { PrismaClient } from '../../database/prisma.js';
 import type { AuditService } from '../audit/audit.service.js';

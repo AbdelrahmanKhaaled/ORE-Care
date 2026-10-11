@@ -1,0 +1,226 @@
+@import "tailwindcss";
+
+/*
+ * ORÈ CARE customer design tokens, extracted from the mobile app (docs/designs/screens).
+ * Documented in docs/design-system.md. Components use these tokens, never raw hex values.
+ */
+
+@theme {
+  /* Brand: indigo-violet from the logo and every primary CTA. */
+  --color-brand-50: #f6f4ff;
+  --color-brand-100: #eeebfc;
+  --color-brand-200: #ddd7f8;
+  --color-brand-300: #bfb3f3;
+  --color-brand-400: #9a87ec;
+  --color-brand-500: #735ae4;
+  --color-brand-600: #5543d1;
+  --color-brand-700: #4535b3;
+  --color-brand-800: #372b8e;
+  --color-brand-900: #241d5e;
+  --color-violet-accent: #8b5cf6;
+
+  /* Ink and neutrals: navy headings, cool gray body copy. */
+  --color-ink: #1f1d2b;
+  --color-ink-soft: #3b3950;
+  --color-muted: #6e6b80;
+  --color-subtle: #9a98aa;
+
+  /* Surfaces: white cards on a faint lavender canvas. */
+  --color-canvas: #fbfaff;
+  --color-surface: #ffffff;
+  --color-lavender: #f4f2fe;
+  --color-lavender-strong: #eae6fc;
+  --color-line: #ecebf5;
+  --color-line-strong: #dcd8ee;
+
+  /* Feedback: order status badges, savings lines, ratings and deal badges. */
+  --color-success: #16a34a;
+  --color-success-soft: #e8f7ee;
+  --color-warning: #d97706;
+  --color-warning-soft: #fef5e1;
+  --color-info: #2563eb;
+  --color-info-soft: #e7eefe;
+  --color-danger: #dc3c45;
+  --color-danger-soft: #fdecee;
+  --color-rating: #f59e0b;
+  --color-deal: #ec4899;
+
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-cormorant), ui-serif, Georgia, serif;
+
+  /* Radii: 14px inputs, 20px cards, 28px hero panels, pills for CTAs and chips. */
+  --radius-xs: 0.5rem;
+  --radius-sm: 0.75rem;
+  --radius-field: 0.875rem;
+  --radius-card: 1.25rem;
+  --radius-panel: 1.75rem;
+  --radius-hero: 2.25rem;
+
+  --shadow-soft: 0 1px 2px rgb(31 29 43 / 0.04), 0 10px 28px -16px rgb(85 67 209 / 0.22);
+  --shadow-lift: 0 2px 4px rgb(31 29 43 / 0.04), 0 22px 44px -20px rgb(85 67 209 / 0.38);
+  --shadow-glow: 0 12px 28px -12px rgb(91 71 214 / 0.65);
+  --shadow-float: 0 18px 50px -18px rgb(36 29 94 / 0.35);
+
+  --animate-fade-up: fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-fade-in: fade-in 0.4s ease-out both;
+  --animate-scale-in: scale-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-float: float 7s ease-in-out infinite;
+  --animate-pulse-ring: pulse-ring 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  --animate-bell-ring: bell-ring 1s ease-in-out both;
+
+  @keyframes fade-up {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes scale-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: -200% 0;
+    }
+  }
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-12px);
+    }
+  }
+  @keyframes pulse-ring {
+    0% {
+      transform: scale(0.9);
+      opacity: 0.55;
+    }
+    100% {
+      transform: scale(1.5);
+      opacity: 0;
+    }
+  }
+  @keyframes bell-ring {
+    0%,
+    100% {
+      transform: rotate(0);
+    }
+    15%,
+    45% {
+      transform: rotate(14deg);
+    }
+    30%,
+    60% {
+      transform: rotate(-12deg);
+    }
+    75% {
+      transform: rotate(4deg);
+    }
+  }
+}
+
+/* Signature gradients: CTA pill (violet to indigo) and the soft lavender splash wash. */
+@utility bg-brand-gradient {
+  background-image: linear-gradient(110deg, #7b5bf0 0%, #5b47d6 55%, #4a3ec4 100%);
+}
+
+@utility bg-brand-gradient-deep {
+  background-image: linear-gradient(160deg, #3b2f9c 0%, #5543d1 50%, #8b5cf6 100%);
+}
+
+@utility bg-splash {
+  background-image:
+    radial-gradient(60% 50% at 15% 10%, rgb(139 92 246 / 0.16) 0%, transparent 70%),
+    radial-gradient(50% 45% at 90% 20%, rgb(85 67 209 / 0.12) 0%, transparent 70%),
+    radial-gradient(70% 60% at 50% 100%, rgb(191 179 243 / 0.28) 0%, transparent 70%);
+}
+
+@utility text-brand-gradient {
+  background-image: linear-gradient(100deg, #4535b3 0%, #5543d1 45%, #8b5cf6 100%);
+  background-clip: text;
+  color: transparent;
+}
+
+/* Horizontal chip and card rails scroll by touch or trackpad without a visible bar. */
+@utility scrollbar-none {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@utility container-page {
+  width: 100%;
+  max-width: 80rem;
+  margin-inline: auto;
+  padding-inline: 1.25rem;
+
+  @media (width >= 48rem) {
+    padding-inline: 2rem;
+  }
+  @media (width >= 80rem) {
+    padding-inline: 2.5rem;
+  }
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+  }
+
+  ::selection {
+    @apply bg-brand-200 text-brand-900;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand-500;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

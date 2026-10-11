@@ -80,6 +80,22 @@ export function createUsersRoutes(
 
   /**
    * @openapi
+   * /users/delivery-areas:
+   *   get:
+   *     summary: List active cities with the areas addresses can be delivered to
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: Cities, each with its active deliverable areas
+   *       401:
+   *         description: Unauthorized
+   */
+  router.get('/delivery-areas', controller.getDeliveryAreas);
+
+  /**
+   * @openapi
    * /users/addresses:
    *   get:
    *     summary: List all saved addresses for current user

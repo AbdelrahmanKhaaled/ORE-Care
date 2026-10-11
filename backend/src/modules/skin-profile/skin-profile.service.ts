@@ -114,6 +114,19 @@ export class SkinProfileService {
   }
 
   /**
+   * Deletes the user's skin profile so they can start over; afterwards GET returns the empty state.
+   */
+  async deleteProfile(userId: string): Promise<{ message: string }> {
+    const existing = await this.skinProfileRepository.getSkinProfileByUserId(userId);
+    if (!existing) {
+      throw AppError.notFound('Skin profile not found');
+    }
+
+    await this.skinProfileRepository.runInTransaction((tx) => this.skinProfileRepository.deleteSkinProfile(userId, tx));
+    return { message: 'Skin profile deleted successfully' };
+  }
+
+  /**
    * Verifies that every referenced skin type, concern and goal exists and is active.
    * Only the fields present in the input are checked.
    */

@@ -263,6 +263,25 @@ export class UsersRepository {
   }
 
   /**
+   * Active cities with their active, deliverable areas, in display order.
+   */
+  async getDeliveryAreas(): Promise<{ id: string; name: string; areas: { id: string; name: string }[] }[]> {
+    return this.prisma.city.findMany({
+      where: { isActive: true },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      select: {
+        id: true,
+        name: true,
+        areas: {
+          where: { isActive: true, isDeliverable: true },
+          orderBy: { name: 'asc' },
+          select: { id: true, name: true },
+        },
+      },
+    });
+  }
+
+  /**
    * Looks up an area by its ID including city relation.
    */
   async findAreaById(id: string): Promise<(Area & { city?: City | null }) | null> {

@@ -2,6 +2,7 @@ import { UserStatus } from '../../../generated/prisma/enums.js';
 import type { AnalyticsResponse } from '../admin.types.js';
 import type { AnalyticsQueryInput } from '../admin.validation.js';
 import type { AnalyticsRepository, DateRange, ProductSales } from './analytics.repository.js';
+import { buildSalesTrend } from './analytics.trend.js';
 
 type Label = { id: string; code: string; name: string };
 
@@ -11,16 +12,19 @@ export class AnalyticsService {
   async getAnalytics(query: AnalyticsQueryInput): Promise<AnalyticsResponse> {
     const range: DateRange = { from: query.from, to: query.to };
 
-    const [salesSummary, productSales, customerStatistics, skinStatistics] = await Promise.all([
+    const [salesSummary, productSales, customerStatistics, skinStatistics, orderTimeline, signups] = await Promise.all([
       this.getSalesSummary(range),
       this.analyticsRepository.getProductSales(range),
       this.getCustomerStatistics(range),
       this.getSkinStatistics(),
+      this.analyticsRepository.getOrderTimeline(range),
+      this.analyticsRepository.getCustomerSignupDates(range),
     ]);
 
     return {
       range: { from: query.from ?? null, to: query.to ?? null },
       salesSummary,
+      salesTrend: buildSalesTrend(range, orderTimeline, signups),
       topProducts: await this.getTopProducts(productSales, query.top),
       topCategories: await this.getTopCategories(productSales, query.top),
       customerStatistics,
@@ -36,6 +40,7 @@ export class AnalyticsService {
     ]);
 
     return {
+      totalOrders: byStatus.reduce((sum, s) => sum + s.count, 0),
       completedOrders: totals.count,
       revenue: totals.revenue,
       averageOrderValue: totals.count > 0 ? round2(totals.revenue / totals.count) : 0,
@@ -100,18 +105,21 @@ export class AnalyticsService {
   }
 
   private async getSkinStatistics(): Promise<AnalyticsResponse['skinStatistics']> {
-    const [profiles, concerns, skinTypes, concernLabels, skinTypeLabels] = await Promise.all([
+    const [profiles, concerns, skinTypes, goals, concernLabels, skinTypeLabels, goalLabels] = await Promise.all([
       this.analyticsRepository.countSkinProfiles(),
       this.analyticsRepository.countConcerns(),
       this.analyticsRepository.countSkinTypes(),
+      this.analyticsRepository.countBeautyGoals(),
       this.analyticsRepository.getConcernLabels(),
       this.analyticsRepository.getSkinTypeLabels(),
+      this.analyticsRepository.getBeautyGoalLabels(),
     ]);
 
     return {
       profiles,
       concerns: withLabels(concerns, concernLabels),
       skinTypes: withLabels(skinTypes, skinTypeLabels),
+      beautyGoals: withLabels(goals, goalLabels),
     };
   }
 }

@@ -1,106 +1,111 @@
 "use client";
 
 import * as React from "react";
-import { RotateCwIcon } from "lucide-react";
-import { useUsers, useUpdateUserStatus } from "../hooks/use-users";
-import { UsersTable } from "./users-table";
-import { UserDetailSheet } from "./user-detail-sheet";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { RotateCwIcon, ShieldIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import { Can } from "@/components/shared/can";
 import { PageHeader } from "@/components/shared/page-header";
 import { ApiErrorState } from "@/components/ui/errors";
-import { SearchInput, FilterSelect } from "@/design-system/components/inputs";
-import { BrandButton } from "@/design-system/components/buttons";
-import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { BrandButton, buttonVariants } from "@/design-system/components/buttons";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import type { UserSummary, UserStatus, UserRole } from "@/types/admin";
+import { cn } from "@/lib/utils";
+import type { UserListQuery } from "@/services/api/users.api";
+import { useUsers } from "../hooks/use-users";
+import { userFiltersSchema } from "../schemas/user.schema";
+import type { UserFilterValues, UserTab } from "../types/user.types";
+import { ROLE_FILTER_LABEL } from "../utils/user-format";
+import { emptyFiltersFor, hasActiveUserFilters } from "../utils/user-status";
+import { UserFilters } from "./user-filters";
+import { UsersAccessGate } from "./users-access-gate";
+import { UsersTable } from "./users-table";
 
 const PAGE_SIZE = 10;
 
-export function UsersView() {
-  const [search, setSearch] = React.useState("");
-  const [status, setStatus] = React.useState<UserStatus | undefined>(undefined);
-  const [role, setRole] = React.useState<UserRole>("CUSTOMER");
+const TABS: { value: UserTab; label: string; icon: typeof UsersIcon }[] = [
+  { value: "customers", label: "Customers", icon: UsersIcon },
+  { value: "admins", label: "Admins", icon: ShieldIcon },
+];
+
+export function UsersView({ initialTab = "customers" }: { initialTab?: UserTab }) {
+  return (
+    <UsersAccessGate>
+      <UsersList initialTab={initialTab} />
+    </UsersAccessGate>
+  );
+}
+
+function UsersList({ initialTab }: { initialTab: UserTab }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [tab, setTab] = React.useState<UserTab>(initialTab);
+  const [filters, setFilters] = React.useState<UserFilterValues>(() => emptyFiltersFor(initialTab));
   const [page, setPage] = React.useState(1);
-  const debouncedSearch = useDebouncedValue(search.trim());
 
-  const [selectedUserId, setSelectedUserId] = React.useState<string | null>(null);
-  const [userToToggle, setUserToToggle] = React.useState<UserSummary | null>(null);
+  const validation = userFiltersSchema.safeParse(filters);
+  const searchError = validation.success ? undefined : validation.error.issues[0]?.message;
+  const debouncedSearch = useDebouncedValue(validation.success ? validation.data.search : "");
 
-  const query = React.useMemo(
-    () => ({ page, limit: PAGE_SIZE, search: debouncedSearch || undefined, status, role }),
-    [page, debouncedSearch, status, role]
+  const query = React.useMemo<UserListQuery>(
+    () => ({
+      page,
+      limit: PAGE_SIZE,
+      search: debouncedSearch || undefined,
+      role: filters.role,
+      status: filters.status || undefined,
+    }),
+    [page, debouncedSearch, filters.role, filters.status]
   );
 
   const { data, isPending, error, refetch, isFetching, isPlaceholderData } = useUsers(query);
-  const updateStatusMutation = useUpdateUserStatus();
+  const hasFilters = hasActiveUserFilters(filters);
+  const roleLabel = tab === "admins" && filters.role === "STAFF" ? "admins" : ROLE_FILTER_LABEL[filters.role].toLowerCase();
 
-  function handleConfirmToggleStatus() {
-    if (!userToToggle) return;
-    updateStatusMutation.mutate(
-      { id: userToToggle.id, status: userToToggle.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" },
-      { onSettled: () => setUserToToggle(null) },
-    );
+  function handleFiltersChange(next: UserFilterValues) {
+    setFilters(next);
+    setPage(1);
   }
 
-  const isSuspending = userToToggle?.status === "ACTIVE";
+  function handleTabChange(next: UserTab) {
+    if (next === tab) return;
+    setTab(next);
+    setFilters(emptyFiltersFor(next));
+    setPage(1);
+    router.replace(next === "admins" ? `${pathname}?tab=admins` : pathname, { scroll: false });
+  }
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         eyebrow="Operations"
         title="Users"
-        description="Browse customer and admin accounts and control account access."
+        description="Browse customer and staff accounts, review their activity and control account access."
         actions={
-          <BrandButton
-            variant="outline"
-            size="sm"
-            onClick={() => refetch()}
-            isLoading={isFetching && !isPending}
-            leftIcon={<RotateCwIcon className="size-3.5" />}
-          >
-            Refresh
-          </BrandButton>
+          <>
+            <BrandButton
+              variant="outline"
+              size="sm"
+              onClick={() => refetch()}
+              isLoading={isFetching && !isPending}
+              leftIcon={<RotateCwIcon className="size-3.5" />}
+            >
+              Refresh
+            </BrandButton>
+            {tab === "admins" ? (
+              <Can permission="users.manage_admins">
+                <Link href="/users/admins/create" className={buttonVariants({ variant: "primary", size: "sm" })}>
+                  <UserPlusIcon className="size-3.5" aria-hidden="true" />
+                  Add admin
+                </Link>
+              </Can>
+            ) : null}
+          </>
         }
       />
 
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <SearchInput
-          value={search}
-          onChange={(val) => {
-            setSearch(val);
-            setPage(1);
-          }}
-          placeholder="Search by name, phone (+20…), or email"
-          wrapperClassName="w-full lg:max-w-md"
-        />
+      <UserTabSwitcher value={tab} onChange={handleTabChange} />
 
-        <div className="flex flex-wrap items-center gap-3">
-          <FilterSelect
-            label="Role"
-            value={role}
-            onChange={(e) => {
-              setRole(e.target.value as UserRole);
-              setPage(1);
-            }}
-          >
-            <option value="CUSTOMER">Customers</option>
-            <option value="ADMIN">Admins</option>
-            <option value="SUPER_ADMIN">Super admins</option>
-          </FilterSelect>
-
-          <FilterSelect
-            label="Status"
-            value={status ?? ""}
-            onChange={(e) => {
-              setStatus((e.target.value as UserStatus) || undefined);
-              setPage(1);
-            }}
-          >
-            <option value="">All statuses</option>
-            <option value="ACTIVE">Active</option>
-            <option value="SUSPENDED">Suspended</option>
-          </FilterSelect>
-        </div>
-      </div>
+      <UserFilters tab={tab} value={filters} onChange={handleFiltersChange} error={searchError} />
 
       {error && !data ? (
         <ApiErrorState error={error} resource="users" onRetry={() => refetch()} isRetrying={isFetching} />
@@ -109,31 +114,57 @@ export function UsersView() {
           users={data?.items ?? []}
           isLoading={isPending}
           isRefreshing={isPlaceholderData}
-          currentPage={data?.pagination?.page ?? 1}
-          totalPages={data?.pagination?.totalPages ?? 1}
-          totalItems={data?.pagination?.total ?? 0}
+          currentPage={data?.pagination.page ?? 1}
+          totalPages={data?.pagination.totalPages ?? 1}
+          totalItems={data?.pagination.total ?? 0}
           pageSize={PAGE_SIZE}
           onPageChange={setPage}
-          onViewUser={(user) => setSelectedUserId(user.id)}
-          onToggleStatus={setUserToToggle}
+          emptyTitle={hasFilters ? `No matching ${roleLabel}` : `No ${roleLabel} yet`}
+          emptyDescription={
+            hasFilters
+              ? "No accounts match your search or filters. Try a different name, email or phone."
+              : tab === "customers"
+                ? "Customers appear here once they register on the storefront."
+                : `There are no ${roleLabel} accounts.`
+          }
+          emptyAction={
+            hasFilters ? (
+              <BrandButton variant="outline" size="sm" onClick={() => handleFiltersChange(emptyFiltersFor(tab))}>
+                Clear filters
+              </BrandButton>
+            ) : undefined
+          }
         />
       )}
+    </div>
+  );
+}
 
-      <UserDetailSheet userId={selectedUserId} onClose={() => setSelectedUserId(null)} />
-
-      <ConfirmDialog
-        open={Boolean(userToToggle)}
-        onOpenChange={(open) => !open && setUserToToggle(null)}
-        title={isSuspending ? "Suspend account" : "Activate account"}
-        description={
-          isSuspending
-            ? `${userToToggle?.fullName} will be signed out and unable to log in or place orders.`
-            : `${userToToggle?.fullName} will regain access immediately.`
-        }
-        confirmLabel={isSuspending ? "Suspend" : "Activate"}
-        pending={updateStatusMutation.isPending}
-        onConfirm={handleConfirmToggleStatus}
-      />
+function UserTabSwitcher({ value, onChange }: { value: UserTab; onChange: (next: UserTab) => void }) {
+  return (
+    <div
+      role="group"
+      aria-label="Account type"
+      className="inline-flex w-full rounded-xl border border-border bg-muted/40 p-1 sm:w-auto sm:self-start"
+    >
+      {TABS.map(({ value: option, label, icon: Icon }) => {
+        const active = option === value;
+        return (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(option)}
+            className={cn(
+              "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none",
+              active ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <Icon className="size-4" aria-hidden="true" />
+            {label}
+          </button>
+        );
+      })}
     </div>
   );
 }

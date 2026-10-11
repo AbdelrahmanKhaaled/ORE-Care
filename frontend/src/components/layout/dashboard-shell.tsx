@@ -6,6 +6,8 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { DashboardHeader } from "@/components/layout/dashboard-header";
+import { RoutePermissionGate } from "@/components/layout/route-permission-gate";
+import { usePermissionSync } from "@/features/permissions/hooks/use-my-permissions";
 import { BrandEmblem } from "@/components/shared/brand-logo";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
 import { ErrorState } from "@/components/ui/errors";
@@ -18,6 +20,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [retrying, setRetrying] = useState(false);
+  usePermissionSync();
 
   useEffect(() => {
     if (status === "anonymous") {
@@ -65,7 +68,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       <SidebarInset className="min-w-0">
         <DashboardHeader />
         <div id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-6 p-4 outline-none md:p-6 xl:p-8">
-          <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-6">{children}</div>
+          <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-6">
+            <RoutePermissionGate>{children}</RoutePermissionGate>
+          </div>
         </div>
       </SidebarInset>
     </SidebarProvider>

@@ -5,7 +5,8 @@
   "description": "ORÃˆ CARE â€” beauty e-commerce web application (Next.js frontend + Express/Prisma backend).",
   "workspaces": [
     "backend",
-    "frontend"
+    "frontend",
+    "customer"
   ],
   "engines": {
     "node": ">=22.12.0",
@@ -15,15 +16,19 @@
     "dev": "concurrently -k -n backend,frontend -c magenta,cyan \"npm run dev -w @ore-care/backend\" \"npm run dev -w @ore-care/frontend\"",
     "dev:backend": "npm run dev -w @ore-care/backend",
     "dev:frontend": "npm run dev -w @ore-care/frontend",
-    "build": "npm run build:backend && npm run build:frontend",
+    "dev:customer": "npm run dev -w @ore-care/customer",
+    "build": "npm run build:backend && npm run build:frontend && npm run build:customer",
     "build:backend": "npm run build -w @ore-care/backend",
     "build:frontend": "npm run build -w @ore-care/frontend",
+    "build:customer": "npm run build -w @ore-care/customer",
     "start:backend": "npm run start -w @ore-care/backend",
     "start:frontend": "npm run start -w @ore-care/frontend",
+    "start:customer": "npm run start -w @ore-care/customer",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "npm run test:e2e -w @ore-care/frontend",
+    "test:e2e:customer": "npm run test:e2e -w @ore-care/customer",
     "prisma:validate": "npm run prisma:validate -w @ore-care/backend",
     "prisma:generate": "npm run prisma:generate -w @ore-care/backend",
     "prisma:seed": "npm run prisma:seed -w @ore-care/backend"

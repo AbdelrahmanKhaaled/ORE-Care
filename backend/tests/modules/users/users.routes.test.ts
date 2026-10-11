@@ -9,43 +9,72 @@ import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
 import type { PrismaClient } from '@/database/prisma.js';
 
+interface UserRow {
+  id: string;
+  email?: string | null;
+  phoneE164?: string;
+  [field: string]: unknown;
+}
+
+interface ProfileRow {
+  userId: string;
+  preferredAreaId?: string | null;
+  [field: string]: unknown;
+}
+
+interface AddressRow {
+  id: string;
+  userId: string;
+  areaId: string;
+  isDefault: boolean;
+  createdAt: Date | string;
+  [field: string]: unknown;
+}
+
+interface LocationRow {
+  id: string;
+  [field: string]: unknown;
+}
+
 function createInMemoryUsersPrisma() {
-  const users: any[] = [];
-  const profiles: any[] = [];
-  const addresses: any[] = [];
-  const cities: any[] = [
-    {
-      id: generateUuidV7(),
-      name: 'Cairo',
-      code: 'CAI',
-    },
+  const users: UserRow[] = [];
+  const profiles: ProfileRow[] = [];
+  const addresses: AddressRow[] = [];
+  const cairo: LocationRow = {
+    id: generateUuidV7(),
+    name: 'Cairo',
+    code: 'CAI',
+  };
+  const deliverableArea: LocationRow = {
+    id: generateUuidV7(),
+    cityId: cairo.id,
+    name: 'New Cairo - Fifth Settlement',
+    deliveryFee: 30.0,
+    isDeliverable: true,
+    isActive: true,
+    city: cairo,
+  };
+  const undeliverableArea: LocationRow = {
+    id: generateUuidV7(),
+    cityId: cairo.id,
+    name: 'Remote Undeliverable Area',
+    deliveryFee: null,
+    isDeliverable: false,
+    isActive: true,
+    city: cairo,
+  };
+  const cities: LocationRow[] = [
+    cairo,
+    { id: generateUuidV7(), name: 'Alexandria', isActive: true },
+    { id: generateUuidV7(), name: 'Closed City', isActive: false },
   ];
-  const areas: any[] = [
-    {
-      id: generateUuidV7(),
-      cityId: cities[0].id,
-      name: 'New Cairo - Fifth Settlement',
-      deliveryFee: 30.0,
-      isDeliverable: true,
-      isActive: true,
-      city: cities[0],
-    },
-    {
-      id: generateUuidV7(),
-      cityId: cities[0].id,
-      name: 'Remote Undeliverable Area',
-      deliveryFee: null,
-      isDeliverable: false,
-      isActive: true,
-      city: cities[0],
-    },
-  ];
+  const areas: [LocationRow, LocationRow] = [deliverableArea, undeliverableArea];
 
   const mockPrisma = {
     $queryRaw: vi.fn().mockResolvedValue([{ 1: 1 }]),
     user: {
       findUnique: vi.fn(async ({ where }) => {
-        let user = null;
+        let user: UserRow | null = null;
         if (where.id) user = users.find((u) => u.id === where.id) ?? null;
         else if (where.email) user = users.find((u) => u.email === where.email) ?? null;
         else if (where.phoneE164) user = users.find((u) => u.phoneE164 === where.phoneE164) ?? null;
@@ -80,7 +109,7 @@ function createInMemoryUsersPrisma() {
         const userIndex = users.findIndex((u) => u.id === where.id);
         if (userIndex === -1) throw new Error('User not found');
 
-        const currentUser = users[userIndex];
+        const currentUser = users[userIndex]!;
         if (data.fullName !== undefined) currentUser.fullName = data.fullName;
         if (data.email !== undefined) currentUser.email = data.email;
 
@@ -136,9 +165,9 @@ function createInMemoryUsersPrisma() {
       }),
       findFirst: vi.fn(async ({ where }) => {
         const matched = addresses.filter((a) => a.userId === where.userId);
-        if (matched.length === 0) return null;
         const sorted = matched.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         const address = sorted[0];
+        if (!address) return null;
         const area = areas.find((ar) => ar.id === address.areaId);
         return { ...address, area };
       }),
@@ -186,6 +215,24 @@ function createInMemoryUsersPrisma() {
       findUnique: vi.fn(async ({ where }) => {
         return areas.find((a) => a.id === where.id) ?? null;
       }),
+    },
+    city: {
+      findMany: vi.fn(async ({ where, select }) =>
+        cities
+          .filter((city) => (where?.isActive === undefined ? true : (city.isActive ?? true) === where.isActive))
+          .map((city) => ({
+            id: city.id,
+            name: city.name,
+            areas: (areas as LocationRow[])
+              .filter(
+                (area) =>
+                  area.cityId === city.id &&
+                  area.isActive === select.areas.where.isActive &&
+                  area.isDeliverable === select.areas.where.isDeliverable,
+              )
+              .map((area) => ({ id: area.id, name: area.name })),
+          })),
+      ),
     },
     fixtures: {
       users,
@@ -383,6 +430,25 @@ describe('Users Module Integration Tests', () => {
   // ===========================================================================
   // 3. ADDRESS MANAGEMENT (GET, POST, PATCH, DELETE, SET DEFAULT)
   // ===========================================================================
+  describe('GET /api/v1/users/delivery-areas', () => {
+    it('lists active cities with only their deliverable areas', async () => {
+      const res = await request(app)
+        .get('/api/v1/users/delivery-areas')
+        .set('Authorization', `Bearer ${primaryUserToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual([
+        { id: mockPrisma.fixtures.cities[0]?.id, name: 'Cairo', areas: [{ id: validAreaId, name: 'New Cairo - Fifth Settlement' }] },
+      ]);
+      expect(mockPrisma.city.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { isActive: true } }));
+    });
+
+    it('requires authentication', async () => {
+      const res = await request(app).get('/api/v1/users/delivery-areas');
+      expect(res.status).toBe(401);
+    });
+  });
+
   describe('User Address Operations', () => {
     it('creates first address and automatically sets it as default', async () => {
       const res = await request(app)

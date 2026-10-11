@@ -8,6 +8,12 @@ export interface DateRange {
   to?: Date;
 }
 
+export interface OrderTimelineEntry {
+  placedAt: Date;
+  status: OrderStatus;
+  totalAmount: number;
+}
+
 export interface ProductSales {
   productId: string;
   quantity: number;
@@ -49,6 +55,17 @@ export class AnalyticsRepository {
       _count: { _all: true },
     });
     return groups.map((g) => ({ status: g.status, count: g._count._all }));
+  }
+
+  /** Every order placed in the range, oldest first, for the sales trend. */
+  async getOrderTimeline(range: DateRange): Promise<OrderTimelineEntry[]> {
+    const placedAt = dateFilter(range);
+    const rows = await this.prisma.order.findMany({
+      where: placedAt ? { placedAt } : {},
+      select: { placedAt: true, status: true, totalAmount: true },
+      orderBy: { placedAt: 'asc' },
+    });
+    return rows.map((r) => ({ placedAt: r.placedAt, status: r.status, totalAmount: Number(r.totalAmount) }));
   }
 
   async countItemsSold(range: DateRange): Promise<number> {
@@ -111,6 +128,17 @@ export class AnalyticsRepository {
     });
   }
 
+  /** Sign-up dates of customers created in the range, oldest first. */
+  async getCustomerSignupDates(range: DateRange): Promise<Date[]> {
+    const createdAt = dateFilter(range);
+    const rows = await this.prisma.user.findMany({
+      where: { role: UserRole.CUSTOMER, deletedAt: null, ...(createdAt && { createdAt }) },
+      select: { createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map((r) => r.createdAt);
+  }
+
   /** Completed order count per customer. */
   async getOrdersPerCustomer(range: DateRange): Promise<number[]> {
     const groups = await this.prisma.order.groupBy({
@@ -143,6 +171,19 @@ export class AnalyticsRepository {
       _count: { _all: true },
     });
     return groups.map((g) => ({ id: g.skinTypeId, count: g._count._all }));
+  }
+
+  async countBeautyGoals(): Promise<Array<{ id: string; count: number }>> {
+    const groups = await this.prisma.questionnaireResponseGoal.groupBy({
+      by: ['beautyGoalId'],
+      where: { response: currentResponseWhere },
+      _count: { _all: true },
+    });
+    return groups.map((g) => ({ id: g.beautyGoalId, count: g._count._all }));
+  }
+
+  async getBeautyGoalLabels(): Promise<Array<{ id: string; code: string; name: string }>> {
+    return this.prisma.beautyGoal.findMany({ select: { id: true, code: true, name: true } });
   }
 
   async getConcernLabels(): Promise<Array<{ id: string; code: string; name: string }>> {

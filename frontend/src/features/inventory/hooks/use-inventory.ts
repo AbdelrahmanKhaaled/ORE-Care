@@ -1,16 +1,14 @@
 "use client";
 
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import {
   getInventory,
   getStockMovements,
-  adjustStock,
   type InventoryListQuery,
-  type StockAdjustmentInput,
+  type MovementListQuery,
 } from "@/services/api/inventory.api";
-import { notifyError, notifySuccess } from "@/lib/notify";
 import { adminKeys } from "@/lib/query-keys";
-import type { PaginatedResult, InventoryItem, StockMovement } from "@/types/admin";
+import type { PaginatedResult, InventoryItem, VariantMovementsResponse } from "@/types/admin";
 
 export function useInventory(query: InventoryListQuery) {
   return useQuery<PaginatedResult<InventoryItem>>({
@@ -21,27 +19,36 @@ export function useInventory(query: InventoryListQuery) {
   });
 }
 
-export function useStockMovements(variantId: string | null) {
-  return useQuery<PaginatedResult<StockMovement>>({
-    queryKey: adminKeys.inventory.movements(variantId),
-    queryFn: () => getStockMovements(variantId as string),
-    enabled: Boolean(variantId),
+const SUMMARY_QUERIES: Array<{ key: "total" | "low" | "out"; query: InventoryListQuery }> = [
+  { key: "total", query: { page: 1, limit: 1 } },
+  { key: "low", query: { page: 1, limit: 1, stockStatus: "low" } },
+  { key: "out", query: { page: 1, limit: 1, stockStatus: "out" } },
+];
+
+/** Variant counts per stock bucket, read from the list endpoint's pagination totals. */
+export function useInventorySummary() {
+  return useQueries({
+    queries: SUMMARY_QUERIES.map(({ query }) => ({
+      queryKey: adminKeys.inventory.list(query),
+      queryFn: () => getInventory(query),
+      staleTime: 1000 * 30,
+    })),
+    combine: (results) => ({
+      counts: Object.fromEntries(
+        SUMMARY_QUERIES.map(({ key }, index) => [key, results[index]?.data?.pagination.total])
+      ) as Record<"total" | "low" | "out", number | undefined>,
+      isPending: results.some((result) => result.isPending),
+      isError: results.some((result) => result.isError),
+      refetch: () => Promise.all(results.map((result) => result.refetch())),
+    }),
   });
 }
 
-export function useAdjustStock() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ variantId, input }: { variantId: string; input: StockAdjustmentInput }) =>
-      adjustStock(variantId, input),
-    onSuccess: (data) => {
-      notifySuccess(`Stock adjusted to ${data.inventory.quantityOnHand} units`);
-      queryClient.invalidateQueries({ queryKey: adminKeys.inventory.all });
-      queryClient.invalidateQueries({ queryKey: adminKeys.products.all });
-      queryClient.invalidateQueries({ queryKey: adminKeys.dashboard() });
-    },
-    onError: (error) => {
-      notifyError(error, "Failed to adjust stock");
-    },
+export function useInventoryMovements(variantId: string | null, query: MovementListQuery) {
+  return useQuery<VariantMovementsResponse>({
+    queryKey: adminKeys.inventory.movements(variantId, query),
+    queryFn: () => getStockMovements(variantId as string, query),
+    enabled: Boolean(variantId),
+    placeholderData: keepPreviousData,
   });
 }

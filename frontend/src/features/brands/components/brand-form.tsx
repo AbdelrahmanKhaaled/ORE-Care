@@ -9,7 +9,8 @@ import { EyeIcon, ImageIcon, InfoIcon } from "lucide-react";
 import { BrandButton, buttonVariants } from "@/design-system/components/buttons";
 import { CardHeading, SurfaceCard } from "@/design-system/components/cards";
 import { FormField, ToggleSwitch, describedBy, fieldClass } from "@/components/shared/form-fields";
-import { ImagePreview, ImageUrlField } from "@/components/shared/image-url-field";
+import { ImagePreview } from "@/components/shared/image-url-field";
+import { ImageUploadField } from "@/components/shared/image-upload-field";
 import { applyApiFieldErrors, conflictField } from "@/lib/form-errors";
 import { slugify } from "@/lib/slug";
 import { cn } from "@/lib/utils";
@@ -21,7 +22,6 @@ import { brandToFormValues, emptyBrandForm } from "../utils/brand-form";
 
 const FORM_ID = "brand-form";
 const FIELDS = Object.keys(emptyBrandForm());
-const IMAGE_HINT = "http(s) link to a JPG, PNG, WebP, GIF, AVIF or SVG image.";
 
 export function BrandForm({ brand }: { brand?: BrandItem }) {
   const router = useRouter();
@@ -45,14 +45,19 @@ export function BrandForm({ brand }: { brand?: BrandItem }) {
   const updateMutation = useUpdateBrand();
   const isSubmitting = createMutation.isPending || updateMutation.isPending;
 
-  const [slugEdited, setSlugEdited] = React.useState(isEdit);
+  const [slugEdited, setSlugEdited] = React.useState(false);
+  const [activeUploads, setActiveUploads] = React.useState(0);
+  const trackUpload = React.useCallback((busy: boolean) => setActiveUploads((count) => count + (busy ? 1 : -1)), []);
+  const uploading = activeUploads > 0;
   const slugHint = isEdit
-    ? "Changing the slug changes the brand URL."
+    ? "Follows the name as you type. Changing the slug changes the brand URL."
     : "Generated from the name. Leave empty to let the server create it.";
 
   const nameField = register("name", {
     onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
-      if (!slugEdited) setValue("slug", slugify(event.target.value, BRAND_SLUG_MAX), { shouldValidate: true });
+      if (!slugEdited) {
+        setValue("slug", slugify(event.target.value, BRAND_SLUG_MAX), { shouldDirty: true, shouldValidate: true });
+      }
     },
   });
 
@@ -144,26 +149,26 @@ export function BrandForm({ brand }: { brand?: BrandItem }) {
           <SurfaceCard>
             <CardHeading icon={ImageIcon} title="Logo & banner" description="Brand imagery for the storefront." tone="violet" />
             <div className="mt-4 flex flex-col gap-5">
-              <ImageUrlField
+              <ImageUploadField
                 id="brand-logo"
-                label="Logo URL"
-                hint={`${IMAGE_HINT} A square, transparent logo works best.`}
+                label="Logo"
+                hint="A square logo with a transparent background works best."
                 error={errors.logoUrl?.message}
                 value={logoUrl}
-                onClear={() => setValue("logoUrl", "", { shouldDirty: true, shouldValidate: true })}
-                inputProps={register("logoUrl")}
-                previewClassName="size-20 bg-white dark:bg-card"
+                onChange={(url) => setValue("logoUrl", url, { shouldDirty: true, shouldValidate: true })}
+                onBusyChange={trackUpload}
+                previewClassName="size-24 bg-white dark:bg-card"
                 fit="contain"
               />
-              <ImageUrlField
+              <ImageUploadField
                 id="brand-banner"
-                label="Banner URL"
-                hint={`${IMAGE_HINT} Wide images (about 3:1) work best.`}
+                label="Banner"
+                hint="Wide images (about 3:1) work best."
                 error={errors.bannerUrl?.message}
                 value={bannerUrl}
-                onClear={() => setValue("bannerUrl", "", { shouldDirty: true, shouldValidate: true })}
-                inputProps={register("bannerUrl")}
-                previewClassName="h-20 w-40"
+                onChange={(url) => setValue("bannerUrl", url, { shouldDirty: true, shouldValidate: true })}
+                onBusyChange={trackUpload}
+                previewClassName="h-24 w-40"
               />
             </div>
           </SurfaceCard>
@@ -222,7 +227,9 @@ export function BrandForm({ brand }: { brand?: BrandItem }) {
 
       <div className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-lg backdrop-blur-md">
         <p className="text-[11px] text-muted-foreground">
-          {Object.keys(errors).length > 0
+          {uploading
+            ? "Wait for the images to finish uploading."
+            : Object.keys(errors).length > 0
             ? "Fix the highlighted fields to continue."
             : isEdit && !isDirty
               ? "No unsaved changes."
@@ -238,7 +245,7 @@ export function BrandForm({ brand }: { brand?: BrandItem }) {
             variant="primary"
             size="sm"
             isLoading={isSubmitting}
-            disabled={isEdit && !isDirty}
+            disabled={uploading || (isEdit && !isDirty)}
           >
             {isEdit ? "Save changes" : "Create brand"}
           </BrandButton>

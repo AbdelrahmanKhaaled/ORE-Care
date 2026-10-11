@@ -2,6 +2,7 @@ import { AppError } from '../../common/errors/AppError.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type {
   AddressResponse,
+  DeliveryCityResponse,
   UserProfileResponse,
 } from './users.types.js';
 import type {
@@ -85,6 +86,14 @@ export class UsersService {
   async getAddresses(userId: string): Promise<AddressResponse[]> {
     const addresses = await this.usersRepository.getUserAddresses(userId);
     return addresses.map((addr) => this.toAddressResponse(addr));
+  }
+
+  /**
+   * Cities and areas an address can be created in; cities without a deliverable area are omitted.
+   */
+  async getDeliveryAreas(): Promise<DeliveryCityResponse[]> {
+    const cities = await this.usersRepository.getDeliveryAreas();
+    return cities.filter((city) => city.areas.length > 0);
   }
 
   /**

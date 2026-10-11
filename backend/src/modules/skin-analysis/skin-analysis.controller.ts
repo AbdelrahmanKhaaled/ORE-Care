@@ -46,6 +46,17 @@ export class SkinAnalysisController {
     sendSuccess(res, result, 'Skin analysis retrieved successfully', 200);
   };
 
+  /**
+   * Deletes one of the current user's analyses.
+   * DELETE /api/skin-analysis/:id
+   */
+  deleteAnalysis = async (req: Request, res: Response): Promise<void> => {
+    const userId = this.requireUserId(req);
+    const { id } = getValidated<AnalysisIdParamInput>(req, 'params');
+    const result = await this.skinAnalysisService.deleteAnalysis(userId, id);
+    sendSuccess(res, result, result.message, 200);
+  };
+
   private requireUserId(req: Request): string {
     if (!req.user) {
       throw AppError.unauthorized('Authentication required');

@@ -124,7 +124,7 @@ export function restoreSession(): Promise<LoginResult | null> {
 
 async function fetchSession(): Promise<LoginResult | null> {
   const response = await fetch("/api/auth/session", { method: "GET", cache: "no-store" });
-  if (response.status === 401) return null;
+  if (response.status === 204 || response.status === 401) return null;
 
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok || !isLoginResult(body)) {

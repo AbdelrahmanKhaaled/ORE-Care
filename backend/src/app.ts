@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import cors from 'cors';
 import express, { type Express, Router } from 'express';
 import helmet from 'helmet';
@@ -14,17 +16,24 @@ import type { Env } from '@/config/env.js';
 import { createOpenApiSpec } from '@/config/swagger.js';
 import type { PrismaClient } from '@/database/prisma.js';
 import { createAdminModule } from '@/modules/admin/admin.module.js';
+import { createAuditModule } from '@/modules/audit/audit.module.js';
 import { createAuthModule } from '@/modules/auth/auth.module.js';
+import { createOtpSender } from '@/modules/auth/otp-sender.js';
 import { createCartModule } from '@/modules/cart/cart.module.js';
 import { createCatalogModule } from '@/modules/catalog/catalog.module.js';
+import { createCouponsModule } from '@/modules/coupons/coupons.module.js';
 import { createHealthModule } from '@/modules/health/health.module.js';
 import { createInventoryModule } from '@/modules/inventory/inventory.module.js';
+import { createLoyaltyModule } from '@/modules/loyalty/loyalty.module.js';
 import { createNotificationsModule } from '@/modules/notifications/notifications.module.js';
 import { createOrdersModule } from '@/modules/orders/orders.module.js';
+import { SocketNotificationChannel } from '@/modules/realtime/notification-realtime.channel.js';
+import type { RealtimeGateway } from '@/modules/realtime/realtime.gateway.js';
 import { createRecommendationsModule } from '@/modules/recommendations/recommendations.module.js';
 import { createReviewsModule } from '@/modules/reviews/reviews.module.js';
 import { createSkinAnalysisModule } from '@/modules/skin-analysis/skin-analysis.module.js';
 import { createSkinProfileModule } from '@/modules/skin-profile/skin-profile.module.js';
+import { UPLOADS_ROUTE } from '@/modules/uploads/uploads.service.js';
 import { createUsersModule } from '@/modules/users/users.module.js';
 import { createWishlistModule } from '@/modules/wishlist/wishlist.module.js';
 
@@ -32,9 +41,11 @@ export interface AppDependencies {
   config: Env;
   appInfo: AppInfo;
   prisma: PrismaClient;
+  /** Socket.IO gateway for live notifications; attached to the HTTP server by `server.ts`. */
+  realtime?: RealtimeGateway;
 }
 
-export function createApp({ config, appInfo, prisma }: AppDependencies): Express {
+export function createApp({ config, appInfo, prisma, realtime }: AppDependencies): Express {
   const app = express();
 
   // Basic security and proxy configuration
@@ -48,6 +59,21 @@ export function createApp({ config, appInfo, prisma }: AppDependencies): Express
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
+  // Uploaded images are embedded by the dashboard and storefront, which run on other origins.
+  app.use(
+    UPLOADS_ROUTE,
+    express.static(path.resolve(config.UPLOADS_DIR), {
+      index: false,
+      dotfiles: 'deny',
+      maxAge: '30d',
+      immutable: true,
+      setHeaders: (res) => {
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      },
+    }),
+  );
+
   // ---- Dedicated Core Health Check Endpoint (GET /api/health) ----
   app.get('/api/health', async (_req, res, next) => {
     try {
@@ -60,7 +86,7 @@ export function createApp({ config, appInfo, prisma }: AppDependencies): Express
         },
         'Health check passed',
       );
-    } catch (error) {
+    } catch {
       next(
         AppError.serviceUnavailable('Database connection failed', {
           status: 'degraded',
@@ -76,8 +102,14 @@ export function createApp({ config, appInfo, prisma }: AppDependencies): Express
     options: { serviceName: appInfo.name, version: appInfo.version, environment: config.NODE_ENV },
   });
 
+  const auditModule = createAuditModule(prisma);
+
   const authModule = createAuthModule({
     database: prisma,
+    auditService: auditModule.service,
+    otpRateLimitEnabled: config.OTP_RATE_LIMIT_ENABLED,
+    otpProvider: { provider: config.OTP_PROVIDER, mockCode: config.MOCK_OTP_CODE, nodeEnv: config.NODE_ENV },
+    otpSender: createOtpSender(config),
   });
 
   const usersModule = createUsersModule({
@@ -90,20 +122,47 @@ export function createApp({ config, appInfo, prisma }: AppDependencies): Express
 
   const inventoryModule = createInventoryModule({
     database: prisma,
+    auditService: auditModule.service,
+  });
+
+  const couponsModule = createCouponsModule({
+    database: prisma,
+    auditService: auditModule.service,
   });
 
   const cartModule = createCartModule({
     database: prisma,
     inventoryService: inventoryModule.service,
+    couponsService: couponsModule.service,
   });
 
   const wishlistModule = createWishlistModule({
     database: prisma,
   });
 
+  const notificationsModule = createNotificationsModule({
+    database: prisma,
+    ...(realtime && { realtime: new SocketNotificationChannel(realtime) }),
+  });
+
+  const loyaltyModule = createLoyaltyModule({
+    database: prisma,
+  });
+
+  const reviewsModule = createReviewsModule({
+    database: prisma,
+    notifications: notificationsModule.service,
+  });
+
   const ordersModule = createOrdersModule({
     database: prisma,
     inventoryService: inventoryModule.service,
+    loyaltyService: loyaltyModule.service,
+    couponsService: couponsModule.service,
+    notifications: notificationsModule.service,
+    reviews: reviewsModule.service,
+    cartService: cartModule.service,
+    auditService: auditModule.service,
   });
 
   const skinProfileModule = createSkinProfileModule({
@@ -118,19 +177,15 @@ export function createApp({ config, appInfo, prisma }: AppDependencies): Express
     database: prisma,
   });
 
-  const reviewsModule = createReviewsModule({
-    database: prisma,
-  });
-
-  const notificationsModule = createNotificationsModule({
-    database: prisma,
-  });
-
   const adminModule = createAdminModule({
     database: prisma,
     ordersService: ordersModule.service,
     inventoryService: inventoryModule.service,
     reviewsService: reviewsModule.service,
+    auditService: auditModule.service,
+    loyaltyService: loyaltyModule.service,
+    couponsService: couponsModule.service,
+    uploads: { directory: config.UPLOADS_DIR, publicBaseUrl: config.PUBLIC_BASE_URL },
   });
 
   const apiRouter = Router();
@@ -142,6 +197,7 @@ export function createApp({ config, appInfo, prisma }: AppDependencies): Express
   apiRouter.use('/cart', cartModule.router);
   apiRouter.use('/wishlist', wishlistModule.router);
   apiRouter.use('/orders', ordersModule.router);
+  apiRouter.use('/loyalty', loyaltyModule.router);
   apiRouter.use('/skin-profile', skinProfileModule.router);
   apiRouter.use('/skin-analysis', skinAnalysisModule.router);
   apiRouter.use('/recommendations', recommendationsModule.router);
@@ -162,6 +218,7 @@ export function createApp({ config, appInfo, prisma }: AppDependencies): Express
     app.use('/api/cart', cartModule.router);
     app.use('/api/wishlist', wishlistModule.router);
     app.use('/api/orders', ordersModule.router);
+    app.use('/api/loyalty', loyaltyModule.router);
     app.use('/api/skin-profile', skinProfileModule.router);
     app.use('/api/skin-analysis', skinAnalysisModule.router);
     app.use('/api/recommendations', recommendationsModule.router);

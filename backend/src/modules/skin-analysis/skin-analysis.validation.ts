@@ -2,12 +2,14 @@ import { z } from 'zod';
 
 export const MAX_IMAGE_URL_LENGTH = 2048;
 
+/** Without an image, the analysis runs on the user's skin questionnaire alone. */
 export const createAnalysisSchema = z.object({
   imageUrl: z
-    .string({ message: 'Image URL is required' })
+    .string({ message: 'Image URL must be a string' })
     .trim()
     .max(MAX_IMAGE_URL_LENGTH, `Image URL cannot exceed ${MAX_IMAGE_URL_LENGTH} characters`)
-    .pipe(z.url({ protocol: /^https?$/, message: 'Image URL must be a valid http(s) URL' })),
+    .pipe(z.url({ protocol: /^https?$/, message: 'Image URL must be a valid http(s) URL' }))
+    .optional(),
 });
 
 export type CreateAnalysisBodyInput = z.infer<typeof createAnalysisSchema>;

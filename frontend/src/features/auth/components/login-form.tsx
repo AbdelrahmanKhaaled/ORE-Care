@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
@@ -28,10 +28,14 @@ function safeNextPath(search: string): string {
   return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
 }
 
+const subscribeNoop = () => () => {};
+
 export function LoginForm() {
   const router = useRouter();
   const setSession = useAuthStore((state) => state.setSession);
   const [showPassword, setShowPassword] = useState(false);
+  // false in the server HTML, true once hydrated: a native submit before then would bypass the handler.
+  const hydrated = useSyncExternalStore(subscribeNoop, () => true, () => false);
 
   const {
     register,
@@ -53,7 +57,8 @@ export function LoginForm() {
   }
 
   return (
-    <form className="flex flex-col gap-5" onSubmit={handleSubmit(onSubmit)} noValidate>
+    // POST so credentials can never end up in the URL, history or server logs.
+    <form method="post" className="flex flex-col gap-5" onSubmit={handleSubmit(onSubmit)} noValidate>
       <FieldGroup>
         <Field data-invalid={errors.email ? true : undefined}>
           <FieldLabel htmlFor="email">Email</FieldLabel>
@@ -96,7 +101,7 @@ export function LoginForm() {
           <FieldError errors={[errors.password]} />
         </Field>
       </FieldGroup>
-      <Button type="submit" disabled={isSubmitting} className="w-full">
+      <Button type="submit" disabled={isSubmitting || !hydrated} className="w-full">
         {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
         Sign in
       </Button>

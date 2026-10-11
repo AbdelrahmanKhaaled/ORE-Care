@@ -20,16 +20,16 @@ const HEADLINE_BY_METRIC: Record<AiMetricType, string> = {
 };
 
 /**
- * Deterministic stand-in for a real skin analysis model: the same image URL
- * (against the same candidate lists) always yields the same result.
- * It does not fetch or inspect the image.
+ * Deterministic stand-in for a real skin analysis model: the same image URL, or
+ * without one the same questionnaire answers (against the same candidate lists),
+ * always yields the same result. It does not fetch or inspect the image.
  */
 export function mockSkinAnalyzer(input: SkinAnalyzerInput): SkinAnalyzerOutput {
   if (input.skinTypes.length === 0) {
     throw new Error('No active skin types available for analysis');
   }
 
-  const bytes = createHash('sha256').update(input.imageUrl.trim()).digest();
+  const bytes = createHash('sha256').update(analysisSeed(input)).digest();
   const byte = (index: number) => bytes[index % bytes.length] as number;
 
   const skinType = input.skinTypes[byte(0) % input.skinTypes.length] as AnalysisLabel;
@@ -62,6 +62,13 @@ export function mockSkinAnalyzer(input: SkinAnalyzerInput): SkinAnalyzerOutput {
     headlineGoal: HEADLINE_BY_METRIC[weakest.metric],
     summary: `Your skin appears ${skinType.name.toLowerCase()}${concernText}.`,
   };
+}
+
+function analysisSeed({ imageUrl, questionnaire }: SkinAnalyzerInput): string {
+  if (imageUrl) return imageUrl.trim();
+  const { skinTypeId, ageRange, productPreference, concernIds, goalIds } = questionnaire;
+  const ids = (values: string[]) => [...values].sort().join(',');
+  return ['questionnaire', skinTypeId, ageRange, productPreference, ids(concernIds), ids(goalIds)].join('|');
 }
 
 export const mockSkinAnalyzerProvider: SkinAnalyzer = {

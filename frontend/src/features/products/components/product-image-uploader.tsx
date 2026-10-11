@@ -6,17 +6,19 @@ import { ArrowDownIcon, ArrowUpIcon, ImageIcon, ImagePlusIcon, StarIcon, Trash2I
 import { BrandButton } from "@/design-system/components/buttons";
 import { CardHeading, SurfaceCard } from "@/design-system/components/cards";
 import { StatusBadge } from "@/design-system/components/badges";
+import { ImageDropZone, UploadProgress, useImageUploader } from "@/components/shared/image-upload-field";
+import { IMAGE_UPLOAD_HINT, imageFileError, uploadErrorMessage } from "@/lib/image-upload";
 import { cn } from "@/lib/utils";
-import { MAX_IMAGES, imageUrlSchema } from "../schemas/product.schema";
+import { MAX_IMAGES } from "../schemas/product.schema";
 import type { ProductFormValues } from "../types/product.types";
 import { describedBy, fieldClass } from "@/components/shared/form-fields";
 import { ProductThumbnail } from "./product-thumbnail";
 
 /**
- * The backend stores image URLs and has no upload endpoint, so images are added by link.
+ * Images upload one at a time in the order they were picked and are appended as they finish.
  * Array order is the display order; the backend uses the first primary (or the first image) as the cover.
  */
-export function ProductImageUploader() {
+export function ProductImageUploader({ onBusyChange }: { onBusyChange?: (busy: boolean) => void }) {
   const {
     control,
     register,
@@ -27,25 +29,46 @@ export function ProductImageUploader() {
   const { fields, append, remove, move } = useFieldArray({ control, name: "images" });
   const images = useWatch({ control, name: "images" });
 
-  const [draftUrl, setDraftUrl] = React.useState("");
-  const [draftError, setDraftError] = React.useState<string | null>(null);
+  const { upload, progress } = useImageUploader();
+  const [queue, setQueue] = React.useState<{ current: number; total: number } | null>(null);
+  const [uploadErrors, setUploadErrors] = React.useState<string[]>([]);
 
   const isFull = fields.length >= MAX_IMAGES;
+  const isUploading = queue !== null;
   const listError = errors.images?.root?.message ?? errors.images?.message;
 
-  function handleAdd() {
-    const parsed = imageUrlSchema.safeParse(draftUrl);
-    if (!parsed.success) {
-      setDraftError(parsed.error.issues[0]?.message ?? "Invalid image URL");
-      return;
+  async function handleFiles(files: File[]) {
+    if (files.length === 0 || isUploading) return;
+    const problems: string[] = [];
+    const valid = files.filter((file) => {
+      const problem = imageFileError(file);
+      if (problem) problems.push(problem);
+      return !problem;
+    });
+    const slots = MAX_IMAGES - getValues("images").length;
+    if (valid.length > slots) {
+      problems.push(`Only ${slots} more ${slots === 1 ? "image fits" : "images fit"} (limit ${MAX_IMAGES}); the rest were skipped.`);
     }
-    if (getValues("images").some((image) => image.url === parsed.data)) {
-      setDraftError("This image is already added");
-      return;
+    const accepted = valid.slice(0, Math.max(slots, 0));
+    setUploadErrors(problems);
+    if (accepted.length === 0) return;
+
+    onBusyChange?.(true);
+    try {
+      for (const [index, file] of accepted.entries()) {
+        setQueue({ current: index + 1, total: accepted.length });
+        try {
+          const url = await upload(file);
+          append({ url, altText: "", isPrimary: getValues("images").length === 0 });
+        } catch (failure) {
+          problems.push(`${file.name}: ${uploadErrorMessage(failure)}`);
+          setUploadErrors([...problems]);
+        }
+      }
+    } finally {
+      setQueue(null);
+      onBusyChange?.(false);
     }
-    append({ url: parsed.data, altText: "", isPrimary: fields.length === 0 });
-    setDraftUrl("");
-    setDraftError(null);
   }
 
   function makePrimary(index: number) {
@@ -67,50 +90,55 @@ export function ProductImageUploader() {
       <CardHeading
         icon={ImageIcon}
         title="Images"
-        description={`Add up to ${MAX_IMAGES} image links. Use the arrows to set the display order.`}
+        description={`Upload up to ${MAX_IMAGES} images. Use the arrows to set the display order.`}
         tone="violet"
       />
 
-      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-start">
-        <div className="min-w-0 flex-1">
-          <label htmlFor="product-image-url" className="sr-only">
-            Image URL
-          </label>
-          <input
-            {...describedBy("product-image-url", draftError ?? undefined)}
-            type="url"
-            inputMode="url"
-            value={draftUrl}
-            disabled={isFull}
-            onChange={(e) => {
-              setDraftUrl(e.target.value);
-              if (draftError) setDraftError(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                handleAdd();
-              }
-            }}
-            placeholder={isFull ? "Image limit reached" : "https://cdn.example.com/product.jpg"}
-            className={fieldClass}
-          />
-          {draftError ? (
-            <p id="product-image-url-error" role="alert" className="mt-1 text-[11px] font-medium text-destructive">
-              {draftError}
-            </p>
-          ) : null}
-        </div>
-        <BrandButton
-          variant="violetOutline"
-          size="sm"
-          onClick={handleAdd}
-          disabled={isFull || draftUrl.trim() === ""}
-          leftIcon={<ImagePlusIcon className="size-3.5" />}
-        >
-          Add image
-        </BrandButton>
-      </div>
+      <label htmlFor="product-image-files" className="sr-only">
+        Product images
+      </label>
+      <ImageDropZone
+        inputId="product-image-files"
+        multiple
+        disabled={isFull || isUploading}
+        onFiles={handleFiles}
+        describedById={uploadErrors.length > 0 ? "product-image-files-error" : undefined}
+        className="mt-4"
+      >
+        {(openPicker) =>
+          queue ? (
+            <UploadProgress
+              progress={progress ?? 0}
+              label={queue.total > 1 ? `Uploading ${queue.current} of ${queue.total}` : "Uploading"}
+            />
+          ) : (
+            <>
+              <BrandButton
+                variant="violetOutline"
+                size="sm"
+                onClick={openPicker}
+                disabled={isFull}
+                leftIcon={<ImagePlusIcon className="size-3.5" />}
+              >
+                {isFull ? "Image limit reached" : "Upload images"}
+              </BrandButton>
+              <p className="text-[11px] text-muted-foreground">
+                {isFull
+                  ? `Remove an image to add another (limit ${MAX_IMAGES}).`
+                  : `or drag them here. ${IMAGE_UPLOAD_HINT} ${MAX_IMAGES - fields.length} left.`}
+              </p>
+            </>
+          )
+        }
+      </ImageDropZone>
+
+      {uploadErrors.length > 0 ? (
+        <ul id="product-image-files-error" role="alert" className="mt-2 flex flex-col gap-0.5 text-[11px] font-medium text-destructive">
+          {uploadErrors.map((message) => (
+            <li key={message}>{message}</li>
+          ))}
+        </ul>
+      ) : null}
 
       {listError ? (
         <p role="alert" className="mt-2 text-[11px] font-medium text-destructive">

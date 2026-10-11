@@ -39,4 +39,5 @@ export const createNotificationSchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(150, 'Title cannot exceed 150 characters'),
   message: z.string().trim().min(1, 'Message is required').max(500, 'Message cannot exceed 500 characters'),
   data: z.json().optional(),
+  eventKey: z.string().trim().min(1).max(200).optional(),
 });

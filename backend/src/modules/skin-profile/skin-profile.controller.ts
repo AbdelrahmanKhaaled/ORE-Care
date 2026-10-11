@@ -71,6 +71,16 @@ export class SkinProfileController {
     sendSuccess(res, result, 'Skin profile updated successfully', 200);
   };
 
+  /**
+   * Deletes the current user's skin profile.
+   * DELETE /api/skin-profile
+   */
+  deleteProfile = async (req: Request, res: Response): Promise<void> => {
+    const userId = this.requireUserId(req);
+    const result = await this.skinProfileService.deleteProfile(userId);
+    sendSuccess(res, result, result.message, 200);
+  };
+
   private requireUserId(req: Request): string {
     if (!req.user) {
       throw AppError.unauthorized('Authentication required');

@@ -56,13 +56,14 @@ export function ProductForm({ mode, product }: ProductFormProps) {
   const updateMutation = useUpdateProduct();
   const isSubmitting = createMutation.isPending || updateMutation.isPending;
 
-  const [slugEdited, setSlugEdited] = React.useState(isEdit);
+  const [slugEdited, setSlugEdited] = React.useState(false);
+  const [uploading, setUploading] = React.useState(false);
   const slugHint = isEdit
-    ? "Changing the slug changes the product URL."
+    ? "Follows the name as you type. Changing the slug changes the product URL."
     : "Generated from the name. Leave empty to let the server create it.";
   const nameField = register("name", {
     onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
-      if (!slugEdited) setValue("slug", slugify(event.target.value), { shouldValidate: true });
+      if (!slugEdited) setValue("slug", slugify(event.target.value), { shouldDirty: true, shouldValidate: true });
     },
   });
 
@@ -168,7 +169,7 @@ export function ProductForm({ mode, product }: ProductFormProps) {
             </SurfaceCard>
 
             <ProductVariantEditor />
-            <ProductImageUploader />
+            <ProductImageUploader onBusyChange={setUploading} />
 
             <SurfaceCard>
               <CardHeading icon={FileTextIcon} title="Product details" description="Optional usage and formulation information." />
@@ -212,7 +213,9 @@ export function ProductForm({ mode, product }: ProductFormProps) {
 
         <div className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-lg backdrop-blur-md">
           <p className="text-[11px] text-muted-foreground">
-            {Object.keys(errors).length > 0
+            {uploading
+              ? "Wait for the images to finish uploading."
+              : Object.keys(errors).length > 0
               ? "Fix the highlighted fields to continue."
               : isEdit && !isDirty
                 ? "No unsaved changes."
@@ -228,7 +231,7 @@ export function ProductForm({ mode, product }: ProductFormProps) {
               variant="primary"
               size="sm"
               isLoading={isSubmitting}
-              disabled={isEdit && !isDirty}
+              disabled={uploading || (isEdit && !isDirty)}
             >
               {isEdit ? "Save changes" : "Create product"}
             </BrandButton>

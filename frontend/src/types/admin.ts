@@ -45,14 +45,30 @@ export interface DashboardStats {
 // Analytics
 // -----------------------------------------------------------------------------
 
+export type AnalyticsGranularity = "day" | "week" | "month";
+
+export interface AnalyticsTrendPoint {
+  /** UTC start date (YYYY-MM-DD) of the day, week (Monday) or month. */
+  period: string;
+  orders: number;
+  completedOrders: number;
+  revenue: number;
+  newCustomers: number;
+}
+
 export interface AnalyticsData {
   range: { from: string | null; to: string | null };
   salesSummary: {
+    totalOrders: number;
     completedOrders: number;
     revenue: number;
     averageOrderValue: number;
     itemsSold: number;
     ordersByStatus: Record<string, number>;
+  };
+  salesTrend: {
+    granularity: AnalyticsGranularity;
+    points: AnalyticsTrendPoint[];
   };
   topProducts: Array<{
     productId: string;
@@ -78,7 +94,44 @@ export interface AnalyticsData {
     profiles: number;
     concerns: Array<{ id: string; code: string; name: string; count: number }>;
     skinTypes: Array<{ id: string; code: string; name: string; count: number }>;
+    beautyGoals: Array<{ id: string; code: string; name: string; count: number }>;
   };
+}
+
+// -----------------------------------------------------------------------------
+// Admin permissions
+// -----------------------------------------------------------------------------
+
+export interface PermissionSummary {
+  code: string;
+  name: string;
+  description: string | null;
+}
+
+export interface PermissionModuleGroup {
+  module: string;
+  code: string;
+  description: string | null;
+  permissions: PermissionSummary[];
+}
+
+export interface AdminPermissionView {
+  userId: string;
+  role: UserRole;
+  /** SUPER_ADMIN always has every permission and has no editable set. */
+  fullAccess: boolean;
+  /** Token of the assigned set; sent back as `expectedVersion` when saving. */
+  version: string;
+  permissions: Array<PermissionSummary & { module: string }>;
+}
+
+export interface MyPermissions {
+  userId: string;
+  role: UserRole;
+  fullAccess: boolean;
+  version: string;
+  /** Backend permission codes, e.g. PRODUCTS_VIEW. Empty for SUPER_ADMIN. */
+  permissions: string[];
 }
 
 // -----------------------------------------------------------------------------
@@ -131,8 +184,15 @@ export interface OrderDetail
   extends Omit<OrderSummary, 'itemCount' | 'customerName' | 'customerPhone' | 'paymentMethod' | 'paymentStatus'> {
   fulfillmentType: 'DELIVERY' | 'PICKUP';
   subtotalAmount: number;
+  /** Coupon discount on the products. */
   discountAmount: number;
   deliveryFee: number;
+  /** The coupon as charged at checkout; unaffected by later coupon edits. */
+  coupon: { code: string; discountAmount: number } | null;
+  loyaltyPointsRedeemed: number;
+  loyaltyDiscountAmount: number;
+  /** Points credited when the order was delivered; 0 before delivery or after a reversal. */
+  loyaltyPointsEarned: number;
   customer: {
     name: string;
     phone: string;
@@ -187,6 +247,10 @@ export interface ProductVariant {
   sizeUnit: SizeUnit | null;
   price: number;
   compareAtPrice: number | null;
+  discountType?: 'PERCENTAGE' | 'FIXED_AMOUNT' | null;
+  discountValue?: number | null;
+  discountStartDate?: string | null;
+  discountEndDate?: string | null;
   isActive: boolean;
   quantityOnHand: number;
 }
@@ -280,6 +344,8 @@ export interface BrandItem {
 // Inventory
 // -----------------------------------------------------------------------------
 
+export type StockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
+
 export interface InventoryItem {
   variantId: string;
   sku: string;
@@ -287,10 +353,11 @@ export interface InventoryItem {
   sizeUnit: string | null;
   price: number;
   isActive: boolean;
-  product: { id: string; name: string; status: ProductStatus };
+  product: { id: string; name: string; status: ProductStatus; imageUrl: string | null };
   quantityOnHand: number;
   lowStockThreshold: number;
   isLowStock: boolean;
+  stockStatus: StockStatus;
   updatedAt: string | null;
 }
 
@@ -307,6 +374,14 @@ export interface StockMovement {
   performedBy: string | null;
   note: string | null;
   createdAt: string;
+}
+
+export interface AdminStockMovement extends StockMovement {
+  performer: { id: string; fullName: string } | null;
+}
+
+export interface VariantMovementsResponse extends PaginatedResult<AdminStockMovement> {
+  variant: InventoryItem;
 }
 
 export interface StockAdjustmentResult {
@@ -347,10 +422,31 @@ export interface UserDetail extends UserSummary {
   } | null;
   addressCount: number;
   hasSkinProfile: boolean;
+  skinProfile: UserSkinProfile | null;
   orderStats: {
     completedOrders: number;
     totalSpent: number;
   };
+  reviewStats: {
+    productReviews: number;
+    hiddenProductReviews: number;
+    averageProductRating: number | null;
+    orderReviews: number;
+    averageOrderRating: number | null;
+  };
+}
+
+export type AiSessionStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+
+export interface UserSkinProfile {
+  skinType: string;
+  ageRange: 'AGE_18_25' | 'AGE_25_35' | 'AGE_35_PLUS';
+  productPreference: 'NATURAL' | 'PREMIUM' | 'SIMPLE_ROUTINE';
+  concerns: string[];
+  goals: string[];
+  submittedAt: string;
+  updatedAt: string;
+  latestAnalysis: { status: AiSessionStatus; headlineGoal: string | null; completedAt: string | null } | null;
 }
 
 // -----------------------------------------------------------------------------
@@ -365,8 +461,151 @@ export interface ReviewItem {
   comment: string | null;
   status: ReviewStatus;
   isVerifiedPurchase: boolean;
-  product: { id: string; name: string; slug: string };
+  product: { id: string; name: string; slug: string; imageUrl: string | null };
   reviewer: { id: string; fullName: string };
   createdAt: string;
   updatedAt: string;
+}
+
+// -----------------------------------------------------------------------------
+// Audit logs
+// -----------------------------------------------------------------------------
+
+export type AuditJson = string | number | boolean | null | AuditJson[] | { [key: string]: AuditJson };
+
+export interface AuditActor {
+  id: string;
+  fullName: string;
+  email: string | null;
+  role: string;
+}
+
+export interface AuditLogItem {
+  id: string;
+  action: string;
+  module: string;
+  entityType: string | null;
+  entityId: string | null;
+  /** Null when the acting account was deleted. */
+  actor: AuditActor | null;
+  oldValue: AuditJson;
+  newValue: AuditJson;
+  /** Legacy payload (admin sign-in). */
+  changes: AuditJson;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+}
+
+// -----------------------------------------------------------------------------
+// Loyalty points
+// -----------------------------------------------------------------------------
+
+export type LoyaltyTransactionType = 'EARN' | 'REDEEM' | 'REVERSAL';
+
+export interface LoyaltyCustomerRef {
+  id: string;
+  fullName: string;
+  phoneE164: string;
+  email: string | null;
+}
+
+export interface LoyaltyTransactionItem {
+  id: string;
+  type: LoyaltyTransactionType;
+  /** Signed: positive credits the balance, negative debits it. */
+  pointsDelta: number;
+  balanceAfter: number;
+  /** EARN: eligible amount; REDEEM: discount granted; REVERSAL: amount of the reversed entry. */
+  monetaryAmount: number | null;
+  description: string;
+  order: { id: string; orderNumber: string } | null;
+  /** For a REVERSAL, the type of the entry it cancelled. */
+  reversedType: LoyaltyTransactionType | null;
+  customer: LoyaltyCustomerRef;
+  createdAt: string;
+}
+
+export interface LoyaltyCustomerSummary {
+  customer: LoyaltyCustomerRef;
+  balance: number;
+  balanceValue: number;
+}
+
+export interface LoyaltyCustomerDetail extends LoyaltyCustomerSummary {
+  currency: string;
+  totals: { earned: number; redeemed: number; reversed: number };
+}
+
+export interface LoyaltyCustomersResponse extends PaginatedResult<LoyaltyCustomerSummary> {
+  currency: string;
+}
+
+export interface LoyaltyTransactionsResponse extends PaginatedResult<LoyaltyTransactionItem> {
+  currency: string;
+}
+
+// -----------------------------------------------------------------------------
+// Coupons
+// -----------------------------------------------------------------------------
+
+export type CouponDiscountType = 'PERCENTAGE' | 'FIXED_AMOUNT' | 'FREE_DELIVERY';
+
+/** Derived by the backend from the active flag, the dates and the usage. */
+export type CouponStatus = 'ACTIVE' | 'SCHEDULED' | 'EXPIRED' | 'EXHAUSTED' | 'INACTIVE';
+
+export interface CouponItem {
+  id: string;
+  code: string;
+  description: string | null;
+  discountType: CouponDiscountType;
+  /** Percent for PERCENTAGE, amount for FIXED_AMOUNT, 0 for FREE_DELIVERY. */
+  discountValue: number;
+  maxDiscountAmount: number | null;
+  minOrderAmount: number | null;
+  usageLimitTotal: number | null;
+  usageLimitPerUser: number | null;
+  timesUsed: number;
+  startsAt: string | null;
+  endsAt: string | null;
+  isActive: boolean;
+  status: CouponStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CouponDetail extends CouponItem {
+  usage: {
+    /** Redemptions on orders that were not cancelled (what the limits count). */
+    redemptions: number;
+    cancelledRedemptions: number;
+    uniqueCustomers: number;
+    totalDiscount: number;
+    remainingUses: number | null;
+  };
+}
+
+export interface CouponRedemptionItem {
+  id: string;
+  couponId: string;
+  /** The code as charged on the order. */
+  couponCode: string;
+  discountAmount: number;
+  createdAt: string;
+  customer: { id: string; fullName: string; phone: string };
+  order: { id: string; orderNumber: string; status: OrderStatus; totalAmount: number };
+}
+
+export interface CouponPayload {
+  code?: string;
+  description?: string | null;
+  discountType?: CouponDiscountType;
+  discountValue?: number;
+  maxDiscountAmount?: number | null;
+  minOrderAmount?: number | null;
+  usageLimitTotal?: number | null;
+  usageLimitPerUser?: number | null;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  isActive?: boolean;
 }

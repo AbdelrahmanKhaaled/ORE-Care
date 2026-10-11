@@ -130,6 +130,11 @@ export class ReviewsRepository {
     await db.productReview.delete({ where: { id }, select: { id: true } });
   }
 
+  /** Removes the user's review of a product, if any (one review per user and product). */
+  async deleteUserProductReview(userId: string, productId: string, db: ReviewsDbClient = this.prisma): Promise<void> {
+    await db.productReview.deleteMany({ where: { userId, productId } });
+  }
+
   // ---------------------------------------------------------------------------
   // Validation queries
   // ---------------------------------------------------------------------------

@@ -4,12 +4,15 @@ import {
   BarChart3Icon,
   BoxesIcon,
   FolderTreeIcon,
+  GiftIcon,
   LayoutDashboardIcon,
   LogOutIcon,
   PackageIcon,
+  ScrollTextIcon,
   ShoppingBagIcon,
   StarIcon,
   TagsIcon,
+  TicketPercentIcon,
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -31,11 +34,13 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSkeleton,
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar";
 import { useLogout } from "@/features/auth/hooks/use-logout";
-import { APP_DIRECTION, MAIN_NAV, NAV_GROUPS, type NavItem } from "@/lib/constants";
+import { usePermissionChecker, usePermissionState } from "@/features/permissions/hooks/use-my-permissions";
+import { APP_DIRECTION, NAV_GROUPS, visibleNav, type NavItem } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth.store";
 
@@ -48,7 +53,10 @@ const ICONS: Record<string, LucideIcon> = {
   Inventory: BoxesIcon,
   Users: UsersIcon,
   Reviews: StarIcon,
+  "Loyalty Points": GiftIcon,
+  Coupons: TicketPercentIcon,
   Analytics: BarChart3Icon,
+  "Audit Logs": ScrollTextIcon,
 };
 
 export function AppSidebar() {
@@ -56,6 +64,9 @@ export function AppSidebar() {
   const user = useAuthStore((state) => state.user);
   const { logout, pending } = useLogout();
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const { status: permissionStatus } = usePermissionState();
+  const can = usePermissionChecker();
+  const navItems = visibleNav(can);
 
   return (
     <Sidebar collapsible="icon" variant="sidebar" dir={APP_DIRECTION} aria-label="Main navigation">
@@ -79,24 +90,40 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent className="py-2">
-        {NAV_GROUPS.map((group) => (
-          <SidebarGroup key={group}>
-            <SidebarGroupLabel className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/80">
-              {group}
-            </SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {MAIN_NAV.filter((item) => item.group === group).map((item) => (
-                  <NavRow
-                    key={item.href}
-                    item={item}
-                    active={item.href === "/" ? pathname === "/" : pathname.startsWith(item.href)}
-                  />
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
+        {permissionStatus === "loading" ? (
+          <SidebarGroup aria-busy="true" aria-label="Loading navigation">
+            <SidebarMenu>
+              {Array.from({ length: 6 }, (_, index) => (
+                <SidebarMenuItem key={index}>
+                  <SidebarMenuSkeleton showIcon />
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
           </SidebarGroup>
-        ))}
+        ) : (
+          NAV_GROUPS.map((group) => {
+            const items = navItems.filter((item) => item.group === group);
+            if (items.length === 0) return null;
+            return (
+              <SidebarGroup key={group}>
+                <SidebarGroupLabel className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/80">
+                  {group}
+                </SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {items.map((item) => (
+                      <NavRow
+                        key={item.href}
+                        item={item}
+                        active={item.href === "/" ? pathname === "/" : pathname.startsWith(item.href)}
+                      />
+                    ))}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            );
+          })
+        )}
       </SidebarContent>
 
       <SidebarFooter className="border-t border-sidebar-border/70">

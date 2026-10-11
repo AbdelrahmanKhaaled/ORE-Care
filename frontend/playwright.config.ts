@@ -15,7 +15,10 @@ export default defineConfig({
     baseURL,
     trace: "on-first-retry",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // PLAYWRIGHT_CHANNEL=chrome|msedge runs against an installed browser when the bundled one can't be downloaded.
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"], channel: process.env.PLAYWRIGHT_CHANNEL || undefined } },
+  ],
   // Starts the Next.js dev server unless one is already running on the same port.
   webServer: process.env.PLAYWRIGHT_BASE_URL
     ? undefined

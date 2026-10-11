@@ -2,6 +2,8 @@ import type { RequestHandler, Router } from 'express';
 
 import { createAuthMiddleware } from '../../common/middlewares/auth.middleware.js';
 import type { PrismaClient } from '../../database/prisma.js';
+import { CouponsRepository } from '../coupons/coupons.repository.js';
+import { CouponsService } from '../coupons/coupons.service.js';
 import { InventoryRepository } from '../inventory/inventory.repository.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { CartController } from './cart.controller.js';
@@ -12,6 +14,7 @@ import { CartService } from './cart.service.js';
 export interface CartModuleDependencies {
   database: PrismaClient;
   inventoryService?: InventoryService;
+  couponsService?: CouponsService;
   authMiddleware?: RequestHandler;
 }
 
@@ -28,11 +31,13 @@ export interface CartModule {
 export function createCartModule({
   database,
   inventoryService,
+  couponsService,
   authMiddleware,
 }: CartModuleDependencies): CartModule {
   const repository = new CartRepository(database);
   const inventory = inventoryService ?? new InventoryService(new InventoryRepository(database));
-  const service = new CartService(repository, inventory);
+  const coupons = couponsService ?? new CouponsService(new CouponsRepository(database));
+  const service = new CartService(repository, inventory, coupons);
   const controller = new CartController(service);
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });

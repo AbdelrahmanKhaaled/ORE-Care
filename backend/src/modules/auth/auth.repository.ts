@@ -1,16 +1,19 @@
-import type {
-  AdminAuditLog,
-  OtpVerification,
+import {
   Prisma,
-  RefreshToken,
-  User,
-  UserProfile,
+  type OtpVerification,
+  type RefreshToken,
+  type User,
+  type UserProfile,
 } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../database/prisma.js';
+import type { OtpPurpose } from '../../generated/prisma/enums.js';
 
 export interface UserWithProfile extends User {
   profile?: UserProfile | null;
 }
+
+/** A retired code no longer needs the sign-up details (including the password hash) parked on it. */
+const retireOtp = () => ({ consumedAt: new Date(), registrationData: Prisma.DbNull });
 
 export class AuthRepository {
   constructor(private readonly prisma: PrismaClient) {}
@@ -70,12 +73,59 @@ export class AuthRepository {
   }
 
   /**
-   * Retrieves the latest active (unconsumed) OTP verification for a given phone number.
+   * Issues a new OTP and, in the same transaction, retires every unconsumed code for that phone.
    */
-  async findLatestActiveOtp(phoneE164: string): Promise<OtpVerification | null> {
+  async replaceActiveOtp(data: Prisma.OtpVerificationCreateInput): Promise<OtpVerification> {
+    const [, created] = await this.prisma.$transaction([
+      this.prisma.otpVerification.updateMany({
+        where: { phoneE164: data.phoneE164, consumedAt: null },
+        data: retireOtp(),
+      }),
+      this.prisma.otpVerification.create({ data }),
+    ]);
+    return created;
+  }
+
+  /**
+   * Atomically spends one verification attempt; false once the code is used up or consumed.
+   */
+  async reserveOtpAttempt(id: string, maxAttempts: number): Promise<boolean> {
+    const result = await this.prisma.otpVerification.updateMany({
+      where: { id, consumedAt: null, attempts: { lt: maxAttempts } },
+      data: { attempts: { increment: 1 } },
+    });
+    return result.count === 1;
+  }
+
+  /**
+   * Atomically marks a code as consumed; false if another request consumed it first.
+   */
+  async consumeOtp(id: string): Promise<boolean> {
+    const result = await this.prisma.otpVerification.updateMany({
+      where: { id, consumedAt: null },
+      data: retireOtp(),
+    });
+    return result.count === 1;
+  }
+
+  /**
+   * Retires every remaining unconsumed code for a phone number.
+   */
+  async invalidateActiveOtps(phoneE164: string): Promise<void> {
+    await this.prisma.otpVerification.updateMany({
+      where: { phoneE164, consumedAt: null },
+      data: retireOtp(),
+    });
+  }
+
+  /**
+   * Retrieves the latest active (unconsumed) OTP verification issued for a phone and purpose.
+   */
+  async findLatestActiveOtp(phoneE164: string, purpose: OtpPurpose): Promise<OtpVerification | null> {
     return this.prisma.otpVerification.findFirst({
       where: {
         phoneE164,
+        purpose,
         consumedAt: null,
       },
       orderBy: { createdAt: 'desc' },
@@ -140,12 +190,5 @@ export class AuthRepository {
         revokedAt: new Date(),
       },
     });
-  }
-
-  /**
-   * Creates an immutable audit log entry for administrative authentication activities.
-   */
-  async createAdminAuditLog(data: Prisma.AdminAuditLogCreateInput): Promise<AdminAuditLog> {
-    return this.prisma.adminAuditLog.create({ data });
   }
 }

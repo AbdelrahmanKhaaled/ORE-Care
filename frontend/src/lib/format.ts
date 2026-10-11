@@ -1,5 +1,5 @@
-/** Money is shown as "1,250 EGP" everywhere in the admin, with at most two decimals. */
-export function formatMoney(amount: number | null | undefined, currency = "EGP"): string {
+/** Money is shown as "1,250 SAR" everywhere in the admin, with at most two decimals. */
+export function formatMoney(amount: number | null | undefined, currency = "SAR"): string {
   if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return "—";
   return `${Number(amount).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${currency}`;
 }

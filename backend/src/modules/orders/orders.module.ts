@@ -1,18 +1,38 @@
 import type { RequestHandler, Router } from 'express';
 
 import { createAuthMiddleware } from '../../common/middlewares/auth.middleware.js';
+import { createPermissionGuard } from '../../common/middlewares/permission.middleware.js';
 import type { PrismaClient } from '../../database/prisma.js';
+import { createAuditModule } from '../audit/audit.module.js';
+import type { AuditService } from '../audit/audit.service.js';
+import { CartRepository } from '../cart/cart.repository.js';
+import { CartService } from '../cart/cart.service.js';
+import { CouponsRepository } from '../coupons/coupons.repository.js';
+import { CouponsService } from '../coupons/coupons.service.js';
+import { PermissionsRepository } from '../permissions/permissions.repository.js';
 import { InventoryRepository } from '../inventory/inventory.repository.js';
 import { InventoryService } from '../inventory/inventory.service.js';
+import { LoyaltyRepository } from '../loyalty/loyalty.repository.js';
+import { LoyaltyService } from '../loyalty/loyalty.service.js';
+import type { NotificationPublisher } from '../notifications/notification-events.js';
 import { OrdersController } from './orders.controller.js';
 import { OrdersRepository } from './orders.repository.js';
 import { createOrdersRoutes } from './orders.routes.js';
-import { OrdersService } from './orders.service.js';
+import { type OrderReviewWriter, OrdersService, type ReorderCart } from './orders.service.js';
 
 export interface OrdersModuleDependencies {
   database: PrismaClient;
   inventoryService?: InventoryService;
+  loyaltyService?: LoyaltyService;
+  couponsService?: CouponsService;
   authMiddleware?: RequestHandler;
+  /** Customer notifications for order lifecycle events; omitted means no notifications. */
+  notifications?: NotificationPublisher;
+  /** Saves order ratings as product reviews; omitted means ratings stay on the order only. */
+  reviews?: OrderReviewWriter;
+  /** The customer's cart, filled by reorders. */
+  cartService?: ReorderCart;
+  auditService?: AuditService;
 }
 
 export interface OrdersModule {
@@ -28,15 +48,25 @@ export interface OrdersModule {
 export function createOrdersModule({
   database,
   inventoryService,
+  loyaltyService,
+  couponsService,
   authMiddleware,
+  notifications,
+  reviews,
+  cartService,
+  auditService,
 }: OrdersModuleDependencies): OrdersModule {
   const repository = new OrdersRepository(database);
   const inventory = inventoryService ?? new InventoryService(new InventoryRepository(database));
-  const service = new OrdersService(repository, inventory);
-  const controller = new OrdersController(service);
+  const loyalty = loyaltyService ?? new LoyaltyService(new LoyaltyRepository(database));
+  const coupons = couponsService ?? new CouponsService(new CouponsRepository(database));
+  const cart = cartService ?? new CartService(new CartRepository(database), inventory, coupons);
+  const service = new OrdersService(repository, inventory, loyalty, coupons, notifications, reviews, cart);
+  const controller = new OrdersController(service, auditService ?? createAuditModule(database).service);
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });
-  const router = createOrdersRoutes(controller, auth);
+  const permit = createPermissionGuard(new PermissionsRepository(database));
+  const router = createOrdersRoutes(controller, auth, permit);
 
   return {
     router,

@@ -21,7 +21,8 @@ export function createSkinAnalysisRoutes(
    * @openapi
    * /skin-analysis:
    *   post:
-   *     summary: Start a skin analysis from an image URL (requires a skin profile)
+   *     summary: Start a skin analysis (requires a skin profile)
+   *     description: Analyses the user's skin questionnaire, together with the image when an image URL is given.
    *     tags: [Skin Analysis]
    *     security:
    *       - BearerAuth: []
@@ -31,7 +32,6 @@ export function createSkinAnalysisRoutes(
    *         application/json:
    *           schema:
    *             type: object
-   *             required: [imageUrl]
    *             properties:
    *               imageUrl: { type: string, format: uri, maxLength: 2048 }
    *     responses:
@@ -95,6 +95,31 @@ export function createSkinAnalysisRoutes(
    *         description: Invalid UUID
    */
   router.get('/:id', validate({ params: analysisIdParamSchema }), controller.getAnalysisDetails);
+
+  /**
+   * @openapi
+   * /skin-analysis/{id}:
+   *   delete:
+   *     summary: Delete one of the current user's skin analyses
+   *     tags: [Skin Analysis]
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - in: path
+   *         name: id
+   *         required: true
+   *         schema: { type: string, format: uuid }
+   *     responses:
+   *       200:
+   *         description: Analysis and its scores deleted
+   *       401:
+   *         description: Unauthorized
+   *       404:
+   *         description: Not found (or owned by another user)
+   *       422:
+   *         description: Invalid UUID
+   */
+  router.delete('/:id', validate({ params: analysisIdParamSchema }), controller.deleteAnalysis);
 
   return router;
 }

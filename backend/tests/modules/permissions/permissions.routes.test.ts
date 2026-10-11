@@ -3,6 +3,7 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { generateUuidV7 } from '@/common/utils/uuid.js';
+import { permissionsVersion } from '@/modules/permissions/permissions.service.js';
 
 import {
   bearer,
@@ -90,6 +91,40 @@ describe('Admin permissions and audit', () => {
       expect(db.product!.create).not.toHaveBeenCalled();
     });
 
+    it('lets product editors read the brand and category lookups, but nothing else of those modules', async () => {
+      db.brand!.findMany!.mockResolvedValue([]);
+      db.brand!.count!.mockResolvedValue(0);
+      db.category!.findMany!.mockResolvedValue([]);
+      db.category!.count!.mockResolvedValue(0);
+      grantCodes(db, admin.user.id, ['PRODUCTS_VIEW']);
+      const brandId = '01900000-0000-7000-8000-000000000001';
+
+      const brands = await request(app).get('/api/admin/brands?limit=100').set(bearer(admin.token));
+      const categories = await request(app).get('/api/admin/categories?limit=100').set(bearer(admin.token));
+      const brandDetail = await request(app).get(`/api/admin/brands/${brandId}`).set(bearer(admin.token));
+      const createBrand = await request(app).post('/api/admin/brands').set(bearer(admin.token)).send({ name: 'X' });
+      const deleteCategory = await request(app).delete(`/api/admin/categories/${brandId}`).set(bearer(admin.token));
+
+      expect(brands.status).toBe(200);
+      expect(categories.status).toBe(200);
+      expect(brandDetail.status).toBe(403);
+      expect(createBrand.status).toBe(403);
+      expect(deleteCategory.status).toBe(403);
+      expect(db.brand!.create).not.toHaveBeenCalled();
+    });
+
+    it('keeps the brand and category lookups closed to admins without catalog permissions', async () => {
+      grantCodes(db, admin.user.id, ['ORDERS_VIEW', 'BRANDS_CREATE']);
+
+      const brands = await request(app).get('/api/admin/brands').set(bearer(admin.token));
+      const categories = await request(app).get('/api/admin/categories').set(bearer(admin.token));
+
+      expect(brands.status).toBe(403);
+      expect(categories.status).toBe(403);
+      expect(db.brand!.findMany).not.toHaveBeenCalled();
+      expect(db.category!.findMany).not.toHaveBeenCalled();
+    });
+
     it('rejects ADMIN when the permission is missing, before validation', async () => {
       const res = await request(app).get(`/api/admin/products/not-a-uuid`).set(bearer(admin.token));
       expect(res.status).toBe(403);
@@ -136,7 +171,7 @@ describe('Admin permissions and audit', () => {
         catalog.filter((permission) => where.code.in.includes(permission.code)),
       );
       db.permissionModule!.findMany!.mockResolvedValue([
-        { name: 'Products', code: 'PRODUCTS', permissions: catalog },
+        { name: 'Products', code: 'PRODUCTS', description: 'Catalog products', permissions: catalog },
       ]);
       db.adminPermission!.findMany!.mockImplementation(async () =>
         assignedIds.map((id) => {
@@ -200,6 +235,47 @@ describe('Admin permissions and audit', () => {
       });
       expect(JSON.stringify(createdLog)).not.toContain(PASSWORD);
       expect(JSON.stringify(createdLog)).not.toContain('passwordHash');
+    });
+
+    it('lets SUPER_ADMIN create another super admin with full access and no permission rows', async () => {
+      const res = await request(app)
+        .post('/api/admin/users/admins')
+        .set(bearer(superAdmin.token))
+        .send({ ...createBody, role: 'SUPER_ADMIN' });
+
+      expect(res.status).toBe(201);
+      expect(res.body.data).toMatchObject({ role: 'SUPER_ADMIN', permissions: [] });
+      expect(db.user!.create!.mock.calls[0]![0].data.role).toBe('SUPER_ADMIN');
+      expect(db.adminPermission!.createMany).not.toHaveBeenCalled();
+      expect(db.permission!.findMany).not.toHaveBeenCalled();
+      expect(auditLogs.find((entry) => entry.action === 'ADMIN_CREATED')).toMatchObject({
+        newValue: expect.objectContaining({ role: 'SUPER_ADMIN', permissions: [] }),
+      });
+    });
+
+    it('creates an ADMIN when no role is sent, and rejects other roles', async () => {
+      const { role: _ignored, ...withoutRole } = { ...createBody, role: undefined };
+      const created = await request(app).post('/api/admin/users/admins').set(bearer(superAdmin.token)).send(withoutRole);
+      expect(created.status).toBe(201);
+      expect(created.body.data.role).toBe('ADMIN');
+
+      const customerRole = await request(app)
+        .post('/api/admin/users/admins')
+        .set(bearer(superAdmin.token))
+        .send({ ...createBody, role: 'CUSTOMER' });
+      expect(customerRole.status).toBe(422);
+      expect(customerRole.body.errors[0]).toMatchObject({ path: 'role', message: 'Role must be ADMIN or SUPER_ADMIN' });
+    });
+
+    it('reports an unsupported phone number on the phone field', async () => {
+      const res = await request(app)
+        .post('/api/admin/users/admins')
+        .set(bearer(superAdmin.token))
+        .send({ ...createBody, phone: '+12025550123' });
+
+      expect(res.status).toBe(422);
+      expect(res.body.errors).toEqual([{ location: 'body', path: 'phone', message: expect.stringContaining('valid mobile number') }]);
+      expect(db.user!.create).not.toHaveBeenCalled();
     });
 
     it('rejects unknown permission codes and does not create the user', async () => {
@@ -267,9 +343,174 @@ describe('Admin permissions and audit', () => {
         {
           module: 'Products',
           code: 'PRODUCTS',
+          description: 'Catalog products',
           permissions: catalog.map(({ code, name, description }) => ({ code, name, description })),
         },
       ]);
+    });
+
+    it('returns the assigned permissions with a version token', async () => {
+      const res = await request(app)
+        .get(`/api/admin/users/${otherAdmin.user.id}/permissions`)
+        .set(bearer(superAdmin.token));
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        userId: otherAdmin.user.id,
+        role: 'ADMIN',
+        fullAccess: false,
+        version: permissionsVersion(['PRODUCTS_VIEW']),
+        permissions: [expect.objectContaining({ code: 'PRODUCTS_VIEW', module: 'Products' })],
+      });
+    });
+
+    it('reports SUPER_ADMIN as full access without reading permission rows', async () => {
+      const res = await request(app)
+        .get(`/api/admin/users/${superAdmin.user.id}/permissions`)
+        .set(bearer(superAdmin.token));
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ role: 'SUPER_ADMIN', fullAccess: true, permissions: [] });
+      expect(db.adminPermission!.findMany).not.toHaveBeenCalled();
+    });
+
+    it('saves when expectedVersion matches and locks the user row first', async () => {
+      const res = await request(app)
+        .patch(`/api/admin/users/${otherAdmin.user.id}/permissions`)
+        .set(bearer(superAdmin.token))
+        .send({ permissions: ['PRODUCTS_VIEW', 'PRODUCTS_CREATE'], expectedVersion: permissionsVersion(['PRODUCTS_VIEW']) });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.version).toBe(permissionsVersion(['PRODUCTS_CREATE', 'PRODUCTS_VIEW']));
+      expect(db.$queryRaw).toHaveBeenCalled();
+    });
+
+    it('rejects a stale expectedVersion with 409 and keeps the current permissions', async () => {
+      const res = await request(app)
+        .patch(`/api/admin/users/${otherAdmin.user.id}/permissions`)
+        .set(bearer(superAdmin.token))
+        .send({ permissions: [], expectedVersion: permissionsVersion([]) });
+
+      expect(res.status).toBe(409);
+      expect(db.adminPermission!.deleteMany).not.toHaveBeenCalled();
+      expect(assignedIds).toEqual(['perm-view']);
+      expect(auditLogs.filter((entry) => entry.action === 'ADMIN_PERMISSION_UPDATED')).toHaveLength(0);
+    });
+
+    it.each([
+      ['a SUPER_ADMIN', () => superAdmin.user.id],
+      ['a CUSTOMER', () => customer.user.id],
+    ])('refuses to assign permissions to %s (403)', async (_label, target) => {
+      const otherSuper = makeUser('SUPER_ADMIN');
+      registerUsers(db, [customer.user, admin.user, otherAdmin.user, superAdmin.user, otherSuper.user]);
+
+      const res = await request(app)
+        .patch(`/api/admin/users/${target()}/permissions`)
+        .set(bearer(otherSuper.token))
+        .send({ permissions: ['PRODUCTS_VIEW'] });
+
+      expect(res.status).toBe(403);
+      expect(db.adminPermission!.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 for an unknown user', async () => {
+      const res = await request(app)
+        .patch(`/api/admin/users/${generateUuidV7()}/permissions`)
+        .set(bearer(superAdmin.token))
+        .send({ permissions: [] });
+
+      expect(res.status).toBe(404);
+    });
+
+    it.each([
+      [{ permissions: ['PRODUCTS_VIEW', 'PRODUCTS_VIEW'] }],
+      [{ permissions: ['products.view'] }],
+      [{ permissions: ['NOT_A_PERMISSION'] }],
+      [{ permissions: 'PRODUCTS_VIEW' }],
+      [{ permissions: [], expectedVersion: '' }],
+    ])('rejects an invalid body %j with 422', async (body) => {
+      const res = await request(app)
+        .patch(`/api/admin/users/${otherAdmin.user.id}/permissions`)
+        .set(bearer(superAdmin.token))
+        .send(body);
+
+      expect(res.status).toBe(422);
+      expect(db.adminPermission!.deleteMany).not.toHaveBeenCalled();
+    });
+
+    describe('GET /admin/me/permissions', () => {
+      it('returns full access for SUPER_ADMIN without reading permission rows', async () => {
+        const res = await request(app).get('/api/admin/me/permissions').set(bearer(superAdmin.token));
+
+        expect(res.status).toBe(200);
+        expect(res.body.data).toEqual({
+          userId: superAdmin.user.id,
+          role: 'SUPER_ADMIN',
+          fullAccess: true,
+          version: 'full-access',
+          permissions: [],
+        });
+        expect(db.adminPermission!.findMany).not.toHaveBeenCalled();
+      });
+
+      it('returns only the codes assigned to an ADMIN, without needing USERS_VIEW', async () => {
+        const res = await request(app).get('/api/admin/me/permissions').set(bearer(otherAdmin.token));
+
+        expect(res.status).toBe(200);
+        expect(res.body.data).toEqual({
+          userId: otherAdmin.user.id,
+          role: 'ADMIN',
+          fullAccess: false,
+          version: permissionsVersion(['PRODUCTS_VIEW']),
+          permissions: ['PRODUCTS_VIEW'],
+        });
+        expect(db.adminPermission!.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: otherAdmin.user.id } }));
+      });
+
+      it('returns an empty set for an ADMIN with no permissions', async () => {
+        assignedIds = [];
+        const res = await request(app).get('/api/admin/me/permissions').set(bearer(admin.token));
+
+        expect(res.status).toBe(200);
+        expect(res.body.data).toMatchObject({ fullAccess: false, permissions: [] });
+      });
+
+      it('reflects a permission change on the next read', async () => {
+        await request(app)
+          .patch(`/api/admin/users/${otherAdmin.user.id}/permissions`)
+          .set(bearer(superAdmin.token))
+          .send({ permissions: ['PRODUCTS_CREATE'] });
+
+        const res = await request(app).get('/api/admin/me/permissions').set(bearer(otherAdmin.token));
+
+        expect(res.body.data.permissions).toEqual(['PRODUCTS_CREATE']);
+        expect(res.body.data.version).toBe(permissionsVersion(['PRODUCTS_CREATE']));
+      });
+
+      it('denies CUSTOMER (403) and anonymous requests (401)', async () => {
+        const asCustomer = await request(app).get('/api/admin/me/permissions').set(bearer(customer.token));
+        const anonymous = await request(app).get('/api/admin/me/permissions');
+
+        expect(asCustomer.status).toBe(403);
+        expect(anonymous.status).toBe(401);
+      });
+    });
+
+    it('still returns 403 when an ADMIN calls an endpoint outside their assigned permissions', async () => {
+      grantCodes(db, admin.user.id, ['PRODUCTS_VIEW']);
+
+      const res = await request(app).post('/api/admin/categories').set(bearer(admin.token)).send({ name: 'Serums' });
+
+      expect(res.status).toBe(403);
+      expect(db.category!.create).not.toHaveBeenCalled();
+    });
+
+    it('keeps CUSTOMER out of permission management entirely', async () => {
+      const read = await request(app).get(`/api/admin/users/${admin.user.id}/permissions`).set(bearer(customer.token));
+      const catalogRes = await request(app).get('/api/admin/permissions').set(bearer(customer.token));
+
+      expect(read.status).toBe(403);
+      expect(catalogRes.status).toBe(403);
     });
   });
 
@@ -360,7 +601,7 @@ describe('Admin permissions and audit', () => {
           module: 'ORDERS',
           entityId: orderId,
           oldValue: { status: 'CONFIRMED' },
-          newValue: { status: 'PREPARING' },
+          newValue: { status: 'PREPARING', orderNumber: 'ORE-1' },
         }),
       );
     });

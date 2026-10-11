@@ -43,6 +43,20 @@ export interface ProductVariantSummary {
   isActive: boolean;
 }
 
+export type VariantStockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
+
+export interface ProductDetailVariant extends ProductVariantSummary {
+  stockStatus: VariantStockStatus;
+  /** Units a customer can add right now: on-hand stock capped at the per-line cart limit. */
+  availableQuantity: number;
+}
+
+export interface ProductTargetLabel {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export interface ProductImageSummary {
   id: string;
   url: string;
@@ -101,7 +115,10 @@ export interface ProductDetail {
     slug: string;
   }>;
   images: ProductImageSummary[];
-  variants: ProductVariantSummary[];
+  variants: ProductDetailVariant[];
+  skinTypes: ProductTargetLabel[];
+  skinConcerns: ProductTargetLabel[];
+  beautyGoals: ProductTargetLabel[];
   createdAt: Date | string;
 }
 

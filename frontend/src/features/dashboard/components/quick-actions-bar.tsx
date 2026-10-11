@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { BarChart3Icon, BoxesIcon, PackagePlusIcon, ShoppingBagIcon, StarIcon, type LucideIcon } from "lucide-react";
 import { buttonVariants } from "@/design-system/components/buttons";
+import { usePermissionChecker } from "@/features/permissions/hooks/use-my-permissions";
+import type { Permission } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 
 const ACTIONS: Array<{
@@ -10,15 +12,20 @@ const ACTIONS: Array<{
   label: string;
   icon: LucideIcon;
   variant: "primary" | "outline" | "violetOutline";
+  permission: Permission;
 }> = [
-  { href: "/products", label: "Add product", icon: PackagePlusIcon, variant: "primary" },
-  { href: "/inventory", label: "Adjust stock", icon: BoxesIcon, variant: "outline" },
-  { href: "/orders", label: "Manage orders", icon: ShoppingBagIcon, variant: "outline" },
-  { href: "/reviews", label: "Moderate reviews", icon: StarIcon, variant: "outline" },
-  { href: "/analytics", label: "View analytics", icon: BarChart3Icon, variant: "violetOutline" },
+  { href: "/products", label: "Add product", icon: PackagePlusIcon, variant: "primary", permission: "products.create" },
+  { href: "/inventory", label: "Adjust stock", icon: BoxesIcon, variant: "outline", permission: "inventory.update" },
+  { href: "/orders", label: "Manage orders", icon: ShoppingBagIcon, variant: "outline", permission: "orders.view" },
+  { href: "/reviews", label: "Moderate reviews", icon: StarIcon, variant: "outline", permission: "reviews.moderate" },
+  { href: "/analytics", label: "View analytics", icon: BarChart3Icon, variant: "violetOutline", permission: "analytics.view" },
 ];
 
 export function QuickActionsBar() {
+  const can = usePermissionChecker();
+  const actions = ACTIONS.filter((action) => can(action.permission));
+  if (actions.length === 0) return null;
+
   return (
     <nav
       aria-label="Quick actions"
@@ -27,7 +34,7 @@ export function QuickActionsBar() {
       <span className="mr-1 hidden text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground md:inline">
         Quick actions
       </span>
-      {ACTIONS.map(({ href, label, icon: Icon, variant }) => (
+      {actions.map(({ href, label, icon: Icon, variant }) => (
         <Link key={href} href={href} className={cn(buttonVariants({ variant, size: "xs" }))}>
           <Icon className="size-3.5" aria-hidden="true" />
           {label}

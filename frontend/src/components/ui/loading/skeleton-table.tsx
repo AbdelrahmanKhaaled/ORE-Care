@@ -13,7 +13,7 @@ export interface SkeletonTableRowsProps {
 /** `<tbody>` placeholder that drops into any existing `<table>` without shifting column widths. */
 export function SkeletonTableRows({ cols = 5, rows = 5, leading = "text" }: SkeletonTableRowsProps) {
   return (
-    <tbody aria-hidden="true">
+    <tbody aria-busy="true" aria-label="Loading rows">
       {Array.from({ length: rows }, (_, rowIndex) => (
         <tr key={rowIndex} className="border-b border-border/50 last:border-0">
           {Array.from({ length: cols }, (_, colIndex) => (

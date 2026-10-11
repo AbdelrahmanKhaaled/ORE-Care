@@ -153,9 +153,10 @@ describe('Admin Module – access control & dashboard', () => {
           orderNumber: 'ORE-20260928-AAAA1111',
           status: 'PENDING',
           totalAmount: '250.00',
-          currency: 'EGP',
+          currency: 'SAR',
           placedAt: new Date('2026-09-28T10:00:00Z'),
           _count: { items: 2 },
+          items: [],
           payments: [{ status: 'PENDING' }],
         },
       ]);
@@ -172,7 +173,7 @@ describe('Admin Module – access control & dashboard', () => {
         deliveredOrders: 5,
         lowStockVariants: 2,
       });
-      expect(res.body.data.currency).toBe('EGP');
+      expect(res.body.data.currency).toBe('SAR');
       expect(res.body.data.lowStock).toEqual([
         {
           variantId: serumVariant,

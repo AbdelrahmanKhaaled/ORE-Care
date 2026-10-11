@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { AppError } from '../../common/errors/AppError.js';
 import { getValidated } from '../../common/middlewares/validation.middleware.js';
 import { sendSuccess } from '../../common/utils/response.js';
+import type { ApplyCouponBodyInput } from '../coupons/coupons.validation.js';
 import type { CartService } from './cart.service.js';
 import type {
   AddCartItemBodyInput,
@@ -65,6 +66,27 @@ export class CartController {
     const userId = this.requireUserId(req);
     const result = await this.cartService.clearCart(userId);
     sendSuccess(res, result, 'Cart cleared successfully', 200);
+  };
+
+  /**
+   * Applies a coupon code to the current user's cart.
+   * POST /api/cart/coupon
+   */
+  applyCoupon = async (req: Request, res: Response): Promise<void> => {
+    const userId = this.requireUserId(req);
+    const body = getValidated<ApplyCouponBodyInput>(req, 'body');
+    const result = await this.cartService.applyCoupon(userId, body);
+    sendSuccess(res, result, 'Coupon applied successfully', 200);
+  };
+
+  /**
+   * Removes the coupon from the current user's cart.
+   * DELETE /api/cart/coupon
+   */
+  removeCoupon = async (req: Request, res: Response): Promise<void> => {
+    const userId = this.requireUserId(req);
+    const result = await this.cartService.removeCoupon(userId);
+    sendSuccess(res, result, 'Coupon removed successfully', 200);
   };
 
   private requireUserId(req: Request): string {

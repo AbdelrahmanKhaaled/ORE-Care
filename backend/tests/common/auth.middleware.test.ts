@@ -11,20 +11,34 @@ import { generateUuidV7 } from '@/common/utils/uuid.js';
 import { env } from '@/config/env.js';
 import type { PrismaClient } from '@/database/prisma.js';
 
+interface UserFixture {
+  id: string;
+  fullName?: string;
+  email?: string;
+  phoneE164?: string;
+  role: 'CUSTOMER' | 'ADMIN' | 'SUPER_ADMIN';
+  status: 'ACTIVE' | 'SUSPENDED';
+  deletedAt: Date | null;
+}
+
+function createMockPrisma(users: UserFixture[]) {
+  return {
+    user: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+        return users.find((u) => u.id === where.id) ?? null;
+      }),
+    },
+  };
+}
+
 describe('Authentication & Authorization Middlewares', () => {
-  let mockUsers: any[];
-  let mockPrisma: any;
+  let mockUsers: UserFixture[];
+  let mockPrisma: ReturnType<typeof createMockPrisma>;
   let app: express.Express;
 
   beforeEach(() => {
     mockUsers = [];
-    mockPrisma = {
-      user: {
-        findUnique: vi.fn(async ({ where }) => {
-          return mockUsers.find((u) => u.id === where.id) ?? null;
-        }),
-      },
-    };
+    mockPrisma = createMockPrisma(mockUsers);
 
     const authenticate = createAuthMiddleware({ prisma: mockPrisma as unknown as PrismaClient });
 

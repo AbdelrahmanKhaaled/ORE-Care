@@ -1,7 +1,10 @@
 import { AppError } from '../../common/errors/AppError.js';
+import { logger } from '../../common/utils/logger.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { ProductStatus, type ReviewStatus } from '../../generated/prisma/enums.js';
+import type { NotificationPublisher } from '../notifications/notification-events.js';
+import { buildReviewModerationNotification } from './reviews.notifications.js';
 import type { OwnReviewRecord, PublicReviewRecord, ReviewRecord, ReviewsRepository } from './reviews.repository.js';
 import type {
   OwnReviewResponse,
@@ -22,7 +25,10 @@ import type {
 const FALLBACK_REVIEWER_NAME = 'ORÈ Customer';
 
 export class ReviewsService {
-  constructor(private readonly reviewsRepository: ReviewsRepository) {}
+  constructor(
+    private readonly reviewsRepository: ReviewsRepository,
+    private readonly notifications?: NotificationPublisher,
+  ) {}
 
   // ---------------------------------------------------------------------------
   // Customer
@@ -69,6 +75,70 @@ export class ReviewsService {
     }
 
     return this.getOwnReview(reviewId);
+  }
+
+  /**
+   * Saves the customer's rating of each product from an order as a verified, published review.
+   * A product keeps one review per customer, so an earlier review (from an older order of the
+   * same product) is deleted and replaced by the new one. Runs inside the caller's transaction.
+   */
+  async replaceOrderItemReviews(
+    userId: string,
+    reviews: ReadonlyArray<{ orderItemId: string; productId: string; rating: number; comment: string | null }>,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    for (const review of reviews) {
+      await this.reviewsRepository.deleteUserProductReview(userId, review.productId, tx);
+      await this.reviewsRepository.createReview(
+        {
+          id: generateUuidV7(),
+          productId: review.productId,
+          userId,
+          orderItemId: review.orderItemId,
+          rating: review.rating,
+          comment: review.comment,
+        },
+        tx,
+      );
+      await this.refreshProductRating(review.productId, tx);
+    }
+  }
+
+  /**
+   * Backfill only (`npm run reviews:backfill`): publishes an older order-wide rating as a review of
+   * each product the customer has not reviewed yet. Never throws.
+   */
+  async publishOrderRating(
+    userId: string,
+    items: ReadonlyArray<{ id: string; productId: string }>,
+    input: { rating: number; comment?: string | null },
+  ): Promise<void> {
+    const seen = new Set<string>();
+    for (const item of items) {
+      if (seen.has(item.productId)) continue;
+      seen.add(item.productId);
+
+      try {
+        if (await this.reviewsRepository.getExistingUserReview(userId, item.productId)) continue;
+        await this.reviewsRepository.runInTransaction(async (tx) => {
+          await this.reviewsRepository.createReview(
+            {
+              id: generateUuidV7(),
+              productId: item.productId,
+              userId,
+              orderItemId: item.id,
+              rating: input.rating,
+              comment: input.comment ?? null,
+            },
+            tx,
+          );
+          await this.refreshProductRating(item.productId, tx);
+        });
+      } catch (error) {
+        if (isUniqueConstraintError(error)) continue;
+        logger.error(`Failed to publish order rating as a review of product ${item.productId}`, error);
+      }
+    }
   }
 
   async updateReview(userId: string, reviewId: string, input: UpdateReviewBodyInput): Promise<OwnReviewResponse> {
@@ -129,6 +199,14 @@ export class ReviewsService {
       await this.reviewsRepository.updateReviewStatus(review.id, status, tx);
       await this.refreshProductRating(review.productId, tx);
     });
+
+    if (this.notifications) {
+      try {
+        await this.notifications.notifySafely(buildReviewModerationNotification(review, status));
+      } catch (error) {
+        logger.error(`Failed to notify review ${review.id} moderation`, error);
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------

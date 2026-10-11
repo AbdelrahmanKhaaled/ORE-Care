@@ -1,0 +1,52 @@
+import type { ProductQuery } from "@/types/catalog";
+import type { NotificationFilter } from "@/types/notification";
+import type { OrderScope } from "@/types/order";
+
+/** Every customer-specific key starts with `customer`, so a sign-out can drop them all. */
+export const queryKeys = {
+  customer: {
+    all: ["customer"] as const,
+    profile: () => ["customer", "profile"] as const,
+    wishlist: () => ["customer", "wishlist"] as const,
+    cart: () => ["customer", "cart"] as const,
+    addresses: () => ["customer", "addresses"] as const,
+    deliveryAreas: () => ["customer", "delivery-areas"] as const,
+    /** Keyed by the cart's lines and the points applied, so either change prices the order again. */
+    checkoutPreview: (addressId: string, cartSignature: string, loyaltyPoints: number) =>
+      ["customer", "checkout-preview", addressId, cartSignature, loyaltyPoints] as const,
+    /** Prefix of every checkout quote. */
+    checkoutPreviewAll: () => ["customer", "checkout-preview"] as const,
+    /** Prefix of the balance and every history page. */
+    loyalty: () => ["customer", "loyalty"] as const,
+    loyaltySummary: () => ["customer", "loyalty", "summary"] as const,
+    loyaltyHistory: (page: number) => ["customer", "loyalty", "history", page] as const,
+    /** Prefix of every order list and detail key. */
+    orders: () => ["customer", "orders"] as const,
+    orderList: (scope: OrderScope, page: number) => ["customer", "orders", "list", scope, page] as const,
+    order: (id: string) => ["customer", "orders", "detail", id] as const,
+    skinProfile: () => ["customer", "skin-profile"] as const,
+    /** Prefix of every analysis list and detail key. */
+    skinAnalyses: () => ["customer", "skin-analysis"] as const,
+    skinAnalysisList: () => ["customer", "skin-analysis", "list"] as const,
+    skinAnalysis: (id: string) => ["customer", "skin-analysis", "detail", id] as const,
+    recommendations: () => ["customer", "recommendations"] as const,
+    /** Prefix of every notification list and the unread count. */
+    notifications: () => ["customer", "notifications"] as const,
+    notificationLists: () => ["customer", "notifications", "list"] as const,
+    notificationList: (filter: NotificationFilter, page: number) => ["customer", "notifications", "list", filter, page] as const,
+    unreadNotifications: () => ["customer", "notifications", "unread-count"] as const,
+  },
+  /** Skin types, concerns and goals customers choose from. */
+  skinProfileOptions: () => ["skin-profile", "options"] as const,
+  /** Public catalog data, shared by guests and customers. */
+  catalog: {
+    all: ["catalog"] as const,
+    categories: () => ["catalog", "categories"] as const,
+    category: (slug: string) => ["catalog", "categories", slug] as const,
+    brands: () => ["catalog", "brands"] as const,
+    brand: (slug: string) => ["catalog", "brands", slug] as const,
+    products: (query: ProductQuery) => ["catalog", "products", query] as const,
+    product: (slug: string) => ["catalog", "product", slug] as const,
+    productReviews: (productId: string) => ["catalog", "product-reviews", productId] as const,
+  },
+} as const;

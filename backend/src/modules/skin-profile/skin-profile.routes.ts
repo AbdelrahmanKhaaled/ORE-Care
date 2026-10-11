@@ -136,5 +136,24 @@ export function createSkinProfileRoutes(
    */
   router.patch('/', authMiddleware, validate({ body: updateSkinProfileSchema }), controller.updateProfile);
 
+  /**
+   * @openapi
+   * /skin-profile:
+   *   delete:
+   *     summary: Delete the current user's skin profile and its questionnaire history
+   *     description: Answers an AI analysis was run on are kept with that analysis.
+   *     tags: [Skin Profile]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: Skin profile deleted; GET now returns the empty state
+   *       401:
+   *         description: Unauthorized
+   *       404:
+   *         description: Profile not created yet
+   */
+  router.delete('/', authMiddleware, controller.deleteProfile);
+
   return router;
 }

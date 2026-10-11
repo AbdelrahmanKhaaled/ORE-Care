@@ -1,7 +1,5 @@
 import { z } from 'zod';
 
-import { Gender } from '../../generated/prisma/enums.js';
-
 export const updateProfileSchema = z
   .object({
     fullName: z

@@ -6,6 +6,7 @@ import { ChevronRightIcon, PencilIcon } from "lucide-react";
 import { SlideOver } from "@/design-system/components/modals";
 import { buttonVariants } from "@/design-system/components/buttons";
 import { Can } from "@/components/shared/can";
+import { PermissionLink } from "@/components/shared/permission-link";
 import { ImagePreview } from "@/components/shared/image-url-field";
 import { formatDate } from "@/lib/format";
 import type { CategoryItem } from "@/types/admin";
@@ -81,12 +82,14 @@ export function CategoryDetailSheet({ category, onClose }: { category: CategoryI
               <ul className="flex flex-wrap gap-1.5">
                 {children.map((child) => (
                   <li key={child.id}>
-                    <Link
+                    <PermissionLink
+                      permission="categories.update"
                       href={`/categories/${child.id}`}
                       className="inline-flex rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary/40 hover:text-primary"
+                      fallbackClassName="inline-flex rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-foreground"
                     >
                       {child.name}
-                    </Link>
+                    </PermissionLink>
                   </li>
                 ))}
               </ul>

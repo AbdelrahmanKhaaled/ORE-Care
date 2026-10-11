@@ -2,7 +2,9 @@ import { AppError } from '../../common/errors/AppError.js';
 import { logger } from '../../common/utils/logger.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type { Prisma } from '../../generated/prisma/client.js';
+import { type NotificationPublisher, notificationIdFromEventKey } from './notification-events.js';
 import type { NotificationProvider } from './notification.provider.js';
+import type { NotificationRealtimeChannel } from './notification-realtime.js';
 import type { NotificationRecord, NotificationsRepository } from './notifications.repository.js';
 import type {
   CreateNotificationInput,
@@ -13,10 +15,11 @@ import type {
 } from './notifications.types.js';
 import { createNotificationSchema, type NotificationListQueryInput } from './notifications.validation.js';
 
-export class NotificationsService {
+export class NotificationsService implements NotificationPublisher {
   constructor(
     private readonly notificationsRepository: NotificationsRepository,
     private readonly providers: NotificationProvider[],
+    private readonly realtime?: NotificationRealtimeChannel,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -33,19 +36,42 @@ export class NotificationsService {
     if (!parsed.success) {
       throw AppError.internal('Invalid notification payload', parsed.error.issues);
     }
-    const { userId, type, title, message, data } = parsed.data;
+    const { userId, type, title, message, data, eventKey } = parsed.data;
 
-    const record = await this.notificationsRepository.createNotification({
-      id: generateUuidV7(),
-      userId,
-      type,
-      title,
-      body: message,
-      ...(data !== undefined && data !== null && { data: data as Prisma.InputJsonValue }),
-    });
+    let record: NotificationRecord;
+    try {
+      record = await this.notificationsRepository.createNotification({
+        id: eventKey === undefined ? generateUuidV7() : notificationIdFromEventKey(eventKey),
+        userId,
+        type,
+        title,
+        body: message,
+        ...(data !== undefined && data !== null && { data: data as Prisma.InputJsonValue }),
+      });
+    } catch (error) {
+      if (eventKey === undefined || !isUniqueConstraintError(error)) throw error;
 
+      const existing = await this.notificationsRepository.getNotificationById(notificationIdFromEventKey(eventKey));
+      if (!existing || existing.userId !== userId) throw error;
+      return toNotificationResponse(existing);
+    }
+
+    const response = toNotificationResponse(record);
     await this.dispatch(record);
-    return toNotificationResponse(record);
+    await this.publishLive(record.userId, (unreadCount) => this.realtime?.publishNotification(record.userId, response, unreadCount));
+    return response;
+  }
+
+  /**
+   * `notify()` for business events: never throws, so a notification problem can never
+   * fail or roll back the operation that triggered it.
+   */
+  async notifySafely(input: CreateNotificationInput): Promise<void> {
+    try {
+      await this.notify(input);
+    } catch (error) {
+      logger.error(`Failed to create notification${input.eventKey ? ` for event ${input.eventKey}` : ''}`, error);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -84,6 +110,7 @@ export class NotificationsService {
 
     if (notification.readAt === null) {
       await this.notificationsRepository.markAsRead(notification.id, userId, new Date());
+      await this.publishUnreadCount(userId);
       return toNotificationResponse(await this.getOwnedNotification(userId, notificationId));
     }
 
@@ -91,7 +118,9 @@ export class NotificationsService {
   }
 
   async markAllAsRead(userId: string): Promise<MarkAllReadResponse> {
-    return { updatedCount: await this.notificationsRepository.markAllAsRead(userId, new Date()) };
+    const updatedCount = await this.notificationsRepository.markAllAsRead(userId, new Date());
+    if (updatedCount > 0) await this.publishUnreadCount(userId);
+    return { updatedCount };
   }
 
   // ---------------------------------------------------------------------------
@@ -106,6 +135,20 @@ export class NotificationsService {
     return notification;
   }
 
+  private async publishUnreadCount(userId: string): Promise<void> {
+    await this.publishLive(userId, (unreadCount) => this.realtime?.publishUnreadCount(userId, unreadCount));
+  }
+
+  /** Live delivery is best effort: the stored notification stays the source of truth. */
+  private async publishLive(userId: string, publish: (unreadCount: number) => void): Promise<void> {
+    if (!this.realtime) return;
+    try {
+      publish(await this.notificationsRepository.getUnreadCount(userId));
+    } catch (error) {
+      logger.warn(`Realtime notification update for user ${userId} failed`, error);
+    }
+  }
+
   private async dispatch(record: NotificationRecord): Promise<void> {
     const outgoing = {
       id: record.id,
@@ -116,7 +159,9 @@ export class NotificationsService {
       data: record.data,
     };
 
-    const results = await Promise.allSettled(this.providers.map((provider) => provider.send(outgoing)));
+    const results = await Promise.allSettled(
+      this.providers.map(async (provider) => provider.send(outgoing)),
+    );
     results.forEach((result, index) => {
       const providerName = this.providers[index]?.name ?? 'unknown';
       if (result.status === 'rejected') {
@@ -126,6 +171,15 @@ export class NotificationsService {
       }
     });
   }
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code: unknown }).code === 'P2002'
+  );
 }
 
 function toNotificationResponse(record: NotificationRecord): NotificationResponse {

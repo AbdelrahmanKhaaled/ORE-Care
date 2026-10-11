@@ -15,6 +15,9 @@ export function createPermissionsRoutes(
 
   router.get('/permissions', permit(PermissionCode.USERS_VIEW), controller.listCatalog);
 
+  // Any ADMIN or SUPER_ADMIN (enforced by the admin router) may read their own effective permissions.
+  router.get('/me/permissions', controller.getMyPermissions);
+
   router.post(
     '/users/admins',
     requireRole('SUPER_ADMIN'),

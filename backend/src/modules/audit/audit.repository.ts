@@ -1,7 +1,9 @@
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../database/prisma.js';
-import type { AuditLogInput, AuditLogListItem } from './audit.types.js';
+import type { AuditLogInput } from './audit.types.js';
+
+export type AuditDbClient = PrismaClient | Prisma.TransactionClient;
 
 const auditSelect = {
   id: true,
@@ -19,18 +21,24 @@ const auditSelect = {
   admin: { select: { id: true, fullName: true, email: true, role: true } },
 } satisfies Prisma.AdminAuditLogSelect;
 
+export type AuditLogRecord = Prisma.AdminAuditLogGetPayload<{ select: typeof auditSelect }>;
+
 export interface AuditListFilters {
   skip: number;
   take: number;
+  search?: string;
   module?: string;
   action?: string;
+  actorId?: string;
+  from?: Date;
+  to?: Date;
 }
 
 export class AuditRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async create(input: AuditLogInput): Promise<void> {
-    await this.prisma.adminAuditLog.create({
+  async create(input: AuditLogInput, db: AuditDbClient = this.prisma): Promise<void> {
+    await db.adminAuditLog.create({
       data: {
         id: generateUuidV7(),
         admin: { connect: { id: input.adminId } },
@@ -38,25 +46,22 @@ export class AuditRepository {
         module: input.module,
         entityType: input.entityType ?? null,
         entityId: input.entityId ?? null,
-        ...(input.oldValue != null && { oldValue: input.oldValue }),
-        ...(input.newValue != null && { newValue: input.newValue }),
-        ipAddress: input.ipAddress ?? null,
+        ...(input.oldValue !== undefined && input.oldValue !== null && { oldValue: input.oldValue }),
+        ...(input.newValue !== undefined && input.newValue !== null && { newValue: input.newValue }),
+        ipAddress: input.ipAddress ? input.ipAddress.slice(0, 45) : null,
         userAgent: input.userAgent ? input.userAgent.slice(0, 500) : null,
       },
       select: { id: true },
     });
   }
 
-  async list(filters: AuditListFilters): Promise<{ items: AuditLogListItem[]; total: number }> {
-    const where: Prisma.AdminAuditLogWhereInput = {
-      ...(filters.module && { module: filters.module }),
-      ...(filters.action && { action: filters.action }),
-    };
+  async list(filters: AuditListFilters): Promise<{ items: AuditLogRecord[]; total: number }> {
+    const where = buildWhere(filters);
 
     const [items, total] = await Promise.all([
       this.prisma.adminAuditLog.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: filters.skip,
         take: filters.take,
         select: auditSelect,
@@ -66,4 +71,33 @@ export class AuditRepository {
 
     return { items, total };
   }
+
+  async findById(id: string): Promise<AuditLogRecord | null> {
+    return this.prisma.adminAuditLog.findUnique({ where: { id }, select: auditSelect });
+  }
+}
+
+function buildWhere(filters: AuditListFilters): Prisma.AdminAuditLogWhereInput {
+  const createdAt: Prisma.DateTimeFilter = {
+    ...(filters.from && { gte: filters.from }),
+    ...(filters.to && { lte: filters.to }),
+  };
+  const search = filters.search;
+
+  return {
+    ...(filters.module && { module: filters.module }),
+    ...(filters.action && { action: filters.action }),
+    ...(filters.actorId && { adminId: filters.actorId }),
+    ...((filters.from || filters.to) && { createdAt }),
+    ...(search && {
+      OR: [
+        { action: { contains: search } },
+        { module: { contains: search } },
+        { entityType: { contains: search } },
+        { entityId: { startsWith: search } },
+        { admin: { is: { fullName: { contains: search } } } },
+        { admin: { is: { email: { contains: search } } } },
+      ],
+    }),
+  };
 }

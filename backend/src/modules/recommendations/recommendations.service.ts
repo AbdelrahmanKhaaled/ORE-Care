@@ -147,6 +147,7 @@ function toEngineCandidate(product: CandidateProductRecord): RecommendationCandi
 
 function toRecommendedProduct(product: CandidateProductRecord): RecommendedProduct {
   const prices = product.variants.map((v) => Number(v.price));
+  const cheapest = [...product.variants].sort((a, b) => Number(a.price) - Number(b.price))[0];
   return {
     id: product.id,
     name: product.name,
@@ -157,6 +158,8 @@ function toRecommendedProduct(product: CandidateProductRecord): RecommendedProdu
     categories: product.categories.map((c) => c.category),
     primaryImage: product.images[0]?.url ?? null,
     minPrice: Math.min(...prices),
+    compareAtPrice: cheapest && cheapest.compareAtPrice !== null ? Number(cheapest.compareAtPrice) : null,
+    hasMultipleVariants: product.variants.length > 1,
     inStock: product.variants.some((v) => (v.inventory?.quantityOnHand ?? 0) > 0),
     ratingAvg: Number(product.ratingAvg),
     ratingCount: product.ratingCount,

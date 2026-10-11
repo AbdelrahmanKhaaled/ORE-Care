@@ -1,5 +1,5 @@
 import type { Prisma } from '../../../generated/prisma/client.js';
-import type { UserRole, UserStatus } from '../../../generated/prisma/enums.js';
+import { ReviewStatus, type UserRole, type UserStatus } from '../../../generated/prisma/enums.js';
 import type { PrismaClient } from '../../../database/prisma.js';
 import { COMPLETED_ORDER_STATUSES } from '../dashboard/dashboard.repository.js';
 
@@ -25,15 +25,40 @@ const userDetailSelect = {
   _count: { select: { orders: true, addresses: true } },
 } satisfies Prisma.UserSelect;
 
+const skinProfileSummarySelect = {
+  updatedAt: true,
+  currentResponse: {
+    select: {
+      ageRange: true,
+      productPreference: true,
+      submittedAt: true,
+      skinType: { select: { name: true } },
+      concerns: { select: { skinConcern: { select: { name: true } } } },
+      goals: { select: { beautyGoal: { select: { name: true } } } },
+    },
+  },
+  latestSession: { select: { status: true, headlineGoal: true, completedAt: true } },
+} satisfies Prisma.SkinProfileSelect;
+
 export type AdminUserSummaryRecord = Prisma.UserGetPayload<{ select: typeof userSummarySelect }>;
 export type AdminUserDetailRecord = Prisma.UserGetPayload<{ select: typeof userDetailSelect }>;
+export type AdminSkinProfileRecord = Prisma.SkinProfileGetPayload<{ select: typeof skinProfileSummarySelect }>;
+
+export interface UserReviewStats {
+  productReviews: number;
+  hiddenProductReviews: number;
+  averageProductRating: number | null;
+  orderReviews: number;
+  averageOrderRating: number | null;
+}
 
 export interface UserListFilters {
   skip: number;
   take: number;
   search?: string;
   status?: UserStatus;
-  role: UserRole;
+  /** `STAFF` matches ADMIN and SUPER_ADMIN. */
+  role: UserRole | 'STAFF';
 }
 
 export class AdminUsersRepository {
@@ -42,7 +67,7 @@ export class AdminUsersRepository {
   async listUsers(filters: UserListFilters): Promise<{ items: AdminUserSummaryRecord[]; total: number }> {
     const where: Prisma.UserWhereInput = {
       deletedAt: null,
-      role: filters.role,
+      role: filters.role === 'STAFF' ? { in: ['ADMIN', 'SUPER_ADMIN'] } : filters.role,
       ...(filters.status !== undefined && { status: filters.status }),
       ...(filters.search !== undefined && {
         OR: [
@@ -78,6 +103,25 @@ export class AdminUsersRepository {
       _sum: { totalAmount: true },
     });
     return { count: result._count._all, totalSpent: Number(result._sum.totalAmount ?? 0) };
+  }
+
+  async findSkinProfileSummary(userId: string): Promise<AdminSkinProfileRecord | null> {
+    return this.prisma.skinProfile.findUnique({ where: { userId }, select: skinProfileSummarySelect });
+  }
+
+  async getReviewStats(userId: string): Promise<UserReviewStats> {
+    const [productReviews, hiddenProductReviews, orderReviews] = await Promise.all([
+      this.prisma.productReview.aggregate({ where: { userId }, _count: { _all: true }, _avg: { rating: true } }),
+      this.prisma.productReview.count({ where: { userId, status: ReviewStatus.HIDDEN } }),
+      this.prisma.orderReview.aggregate({ where: { userId }, _count: { _all: true }, _avg: { rating: true } }),
+    ]);
+    return {
+      productReviews: productReviews._count._all,
+      hiddenProductReviews,
+      averageProductRating: productReviews._avg.rating,
+      orderReviews: orderReviews._count._all,
+      averageOrderRating: orderReviews._avg.rating,
+    };
   }
 
   /** Updates the status; suspending also revokes every active refresh token. */

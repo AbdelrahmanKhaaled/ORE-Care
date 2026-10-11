@@ -3,11 +3,13 @@ import { logger } from '@/common/utils/logger.js';
 import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
 import { disconnectPrisma, prisma } from '@/database/prisma.js';
+import { RealtimeGateway } from '@/modules/realtime/realtime.gateway.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 function bootstrap(): void {
-  const app = createApp({ config: env, appInfo, prisma });
+  const realtime = new RealtimeGateway({ prisma, corsOrigins: env.CORS_ORIGINS });
+  const app = createApp({ config: env, appInfo, prisma, realtime });
 
   // Express 5 invokes the listen callback for bind failures too (e.g. EADDRINUSE).
   const server = app.listen(env.PORT, (error?: Error) => {
@@ -18,6 +20,7 @@ function bootstrap(): void {
     logger.info(`${appInfo.name} v${appInfo.version} listening on http://localhost:${env.PORT}${env.API_PREFIX}`);
     if (env.SWAGGER_ENABLED) logger.info(`Swagger UI: http://localhost:${env.PORT}/api/docs`);
   });
+  realtime.attach(server);
 
   let shuttingDown = false;
   const shutdown = (signal: NodeJS.Signals): void => {
@@ -31,11 +34,13 @@ function bootstrap(): void {
     }, SHUTDOWN_TIMEOUT_MS);
     forceExit.unref();
 
-    server.close(() => {
-      disconnectPrisma()
-        .catch((error: unknown) => logger.error('Failed to disconnect Prisma', error))
-        .finally(() => process.exit(0));
-    });
+    // Closing Socket.IO disconnects its clients and also closes the HTTP server.
+    realtime
+      .close()
+      .catch((error: unknown) => logger.error('Failed to close the HTTP server', error))
+      .then(() => disconnectPrisma())
+      .catch((error: unknown) => logger.error('Failed to disconnect Prisma', error))
+      .finally(() => process.exit(0));
   };
 
   process.on('SIGINT', shutdown);

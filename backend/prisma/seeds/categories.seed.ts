@@ -23,7 +23,7 @@ export const DEMO_CATEGORIES: CategorySeedItem[] = [
     name: 'Moisturizers',
     slug: 'moisturizers',
     description: 'Barrier-repair creams, lightweight lotions, and ceramide-infused hydration balms.',
-    imageUrl: 'https://images.unsplash.com/photo-1608248597359-009f45694c92?w=600&h=600&fit=crop&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1612817288484-6f916006741a?w=600&h=600&fit=crop&q=80',
     sortOrder: 2,
     isActive: true,
   },

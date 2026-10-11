@@ -42,6 +42,15 @@ export class UsersController {
   };
 
   /**
+   * Lists the cities and deliverable areas an address can be created in.
+   * GET /api/users/delivery-areas
+   */
+  getDeliveryAreas = async (_req: Request, res: Response): Promise<void> => {
+    const result = await this.usersService.getDeliveryAreas();
+    sendSuccess(res, result, 'Delivery areas retrieved successfully', 200);
+  };
+
+  /**
    * Retrieves all saved addresses for current authenticated user.
    * GET /api/users/addresses
    */
