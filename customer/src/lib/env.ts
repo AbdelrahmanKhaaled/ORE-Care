@@ -6,7 +6,7 @@ import { parseApiUrl } from "@/lib/api-url";
 z.config({ jitless: true });
 
 const publicEnvSchema = z.object({
-  NEXT_PUBLIC_API_URL: z.string(),
+  NEXT_PUBLIC_API_URL: z.string().default("https://ore-care.nodeteam.site/api/v1"),
   NEXT_PUBLIC_APP_NAME: z.string().min(1).default("ORÈ CARE"),
 });
 
