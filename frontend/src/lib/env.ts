@@ -3,7 +3,7 @@ import { z } from "zod";
 const publicEnvSchema = z.object({
   NEXT_PUBLIC_API_URL: z
     .url({ message: "NEXT_PUBLIC_API_URL must be a valid URL" })
-    .default("http://localhost:4000/api/v1")
+    .default("https://ore-care.nodeteam.site/api/v1")
     .transform((value) => value.replace(/\/+$/, "")),
   NEXT_PUBLIC_APP_NAME: z.string().min(1).default("ORÈ CARE"),
 });
