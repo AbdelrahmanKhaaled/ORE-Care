@@ -1,8 +1,10 @@
-import { get, patch, put } from "./client";
+import { get, patch, post, put } from "./client";
 import type {
   AdminOrdersResponse,
   OrderDetail,
   OrderStatus,
+  ShipmentQuoteRequest,
+  ShippingOption,
 } from "@/types/admin";
 
 export interface OrderListQuery {
@@ -42,4 +44,30 @@ export function getPickupBranches() {
 }
 export function savePickup(id: string, branchId: string, estimatedReadyAt?: string) {
   return put<OrderDetail>(`/orders/${id}/pickup`, { branchId, estimatedReadyAt });
+}
+
+/* ---- Logestechs shipping (staff only; the provider key never leaves the backend) ---- */
+
+export function getShippingRegions() {
+  return get<ShippingOption[]>("/orders/admin/shipping/regions");
+}
+export function getShippingCities(regionId: number) {
+  return get<ShippingOption[]>(`/orders/admin/shipping/regions/${regionId}/cities`);
+}
+export function getShippingVillages(cityId: number) {
+  return get<ShippingOption[]>(`/orders/admin/shipping/cities/${cityId}/villages`);
+}
+export function getShippingParcelTypes() {
+  return get<Array<ShippingOption & { weight: number | null; length: number | null; width: number | null; height: number | null }>>(
+    "/orders/admin/shipping/parcel-types");
+}
+export function getShippingServiceTypes() {
+  return get<ShippingOption[]>("/orders/admin/shipping/service-types");
+}
+export function getShippingVehicleTypes() {
+  return get<ShippingOption[]>("/orders/admin/shipping/vehicle-types");
+}
+/** Server validates every provider ID and calls Logestechs; returns the refreshed order. */
+export function calculateShippingCost(orderId: string, input: ShipmentQuoteRequest) {
+  return post<OrderDetail>(`/orders/${orderId}/shipment-cost`, input);
 }

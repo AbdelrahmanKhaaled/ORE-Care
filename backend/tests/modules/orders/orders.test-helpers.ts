@@ -565,6 +565,11 @@ export function createInMemoryOrdersPrisma() {
         const order = byId(state.orders, where.id);
         return order ? toOrderDetail(order) : null;
       }),
+      findUniqueOrThrow: vi.fn(async ({ where }) => {
+        const order = byId(state.orders, where.id);
+        if (!order) throw new Error("Not found");
+        return { ...order };
+      }),
       findMany: vi.fn(async ({ where, skip, take }) =>
         filterOrders(where)
           .sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime())

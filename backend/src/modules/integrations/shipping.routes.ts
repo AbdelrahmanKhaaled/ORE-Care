@@ -1,40 +1,93 @@
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
+import { AppError } from '../../common/errors/AppError.js';
 import { requireRole } from '../../common/middlewares/role.middleware.js';
 import { getValidated, validate } from '../../common/middlewares/validation.middleware.js';
 import { sendSuccess } from '../../common/utils/response.js';
-import { AppError } from '../../common/errors/AppError.js';
+import { auditContextFromRequest } from '../audit/audit.context.js';
+import type { AuditService } from '../audit/audit.service.js';
 import { PermissionCode } from '../permissions/permissions.catalog.js';
+import type { OrdersService } from '../orders/orders.service.js';
 import { orderIdParamSchema } from '../orders/orders.validation.js';
-import type { OrdersRepository } from '../orders/orders.repository.js';
-import { LOGESTECHS_LOOKUPS, type LogestechsClient } from './logestechs.client.js';
+import type { LogestechsClient } from './logestechs.client.js';
+import type { ShipmentQuoteInput, ShippingQuoteService } from './shipping-quote.service.js';
 
-/** Staff-only outbound reads. Provider response envelopes stay unmodified until documented. */
-export function createShippingRoutes(client: LogestechsClient, orders: OrdersRepository,
-  auth: RequestHandler, permit: (code: string) => RequestHandler) {
+const providerId = (name: string) => z.coerce.number({ error: `${name} is required` }).int().positive().max(2_147_483_647);
+const searchQuery = z.object({ search: z.string().trim().max(100).optional() });
+const regionParams = z.object({ regionId: providerId('Region ID') });
+const cityParams = z.object({ cityId: providerId('City ID') });
+const villagesQuery = searchQuery.extend({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  cityId: providerId('City ID').optional(),
+  regionId: providerId('Region ID').optional(),
+});
+const measure = z.number().positive().max(100_000).optional();
+export const shipmentQuoteSchema = z.object({
+  originBranchId: z.uuid().optional(),
+  originRegionId: providerId('Origin region'),
+  destinationRegionId: providerId('Destination region'),
+  destinationCityId: providerId('Destination city'),
+  destinationVillageId: providerId('Destination village'),
+  parcelTypeId: providerId('Parcel type').optional(),
+  serviceTypeId: providerId('Service type').optional(),
+  vehicleTypeId: providerId('Vehicle type').optional(),
+  weight: measure, length: measure, width: measure, depth: measure,
+}).strict();
+
+/**
+ * Staff-only Logestechs reads and quotes. The API key stays on the backend; responses are normalized
+ * to `{ id, name, arabicName }` items and provider IDs submitted for a quote are re-validated server side.
+ */
+export function createShippingRoutes(client: LogestechsClient, quotes: ShippingQuoteService, orders: OrdersService,
+  audit: AuditService, auth: RequestHandler, permit: (code: string) => RequestHandler) {
   const router = Router();
   router.use('/admin/shipping', auth, requireRole('ADMIN', 'SUPER_ADMIN'), permit(PermissionCode.ORDERS_VIEW));
-  const lookupParams = z.object({ kind: z.enum(Object.keys(LOGESTECHS_LOOKUPS) as [keyof typeof LOGESTECHS_LOOKUPS, ...Array<keyof typeof LOGESTECHS_LOOKUPS>]) });
-  router.get('/admin/shipping/lookups/:kind', validate({ params: lookupParams }), async (req, res) => {
-    const { kind } = getValidated<z.infer<typeof lookupParams>>(req, 'params');
-    sendSuccess(res, await client.lookup(kind), 'Shipping lookup retrieved');
+
+  router.get('/admin/shipping/regions', validate({ query: searchQuery }), async (req, res) => {
+    const { search } = getValidated<z.infer<typeof searchQuery>>(req, 'query');
+    sendSuccess(res, await client.regions(search), 'Shipping regions retrieved');
   });
-  const locationParams = z.object({ locationId: z.string().trim().min(1).max(191) });
-  router.get('/admin/shipping/regions/:locationId/cities', validate({ params: locationParams }), async (req, res) => {
-    const { locationId } = getValidated<z.infer<typeof locationParams>>(req, 'params');
-    sendSuccess(res, await client.cities(locationId), 'Shipping cities retrieved');
+  router.get('/admin/shipping/regions/:regionId/cities', validate({ params: regionParams, query: searchQuery }), async (req, res) => {
+    const { regionId } = getValidated<z.infer<typeof regionParams>>(req, 'params');
+    const { search } = getValidated<z.infer<typeof searchQuery>>(req, 'query');
+    sendSuccess(res, await client.citiesOfRegion(regionId, search), 'Shipping cities retrieved');
   });
-  router.get('/admin/shipping/cities/:locationId/villages', validate({ params: locationParams }), async (req, res) => {
-    const { locationId } = getValidated<z.infer<typeof locationParams>>(req, 'params');
-    sendSuccess(res, await client.villages(locationId), 'Shipping villages retrieved');
+  router.get('/admin/shipping/cities', validate({ query: searchQuery }), async (req, res) => {
+    const { search } = getValidated<z.infer<typeof searchQuery>>(req, 'query');
+    sendSuccess(res, await client.cities(search), 'Shipping cities retrieved');
   });
+  router.get('/admin/shipping/cities/:cityId/villages', validate({ params: cityParams, query: searchQuery }), async (req, res) => {
+    const { cityId } = getValidated<z.infer<typeof cityParams>>(req, 'params');
+    const { search } = getValidated<z.infer<typeof searchQuery>>(req, 'query');
+    sendSuccess(res, await client.villagesOfCity(cityId, search), 'Shipping villages retrieved');
+  });
+  router.get('/admin/shipping/villages', validate({ query: villagesQuery }), async (req, res) => {
+    sendSuccess(res, await client.villages(getValidated<z.infer<typeof villagesQuery>>(req, 'query')), 'Shipping villages retrieved');
+  });
+  router.get('/admin/shipping/service-types', async (_req, res) => {
+    sendSuccess(res, await client.serviceTypes(), 'Shipping service types retrieved');
+  });
+  router.get('/admin/shipping/vehicle-types', async (_req, res) => {
+    sendSuccess(res, await client.vehicleTypes(), 'Shipping vehicle types retrieved');
+  });
+  router.get('/admin/shipping/parcel-types', async (_req, res) => {
+    sendSuccess(res, await client.parcelTypes(), 'Shipping parcel types retrieved');
+  });
+
   router.post('/:id/shipment-cost', auth, requireRole('ADMIN', 'SUPER_ADMIN'), permit(PermissionCode.ORDERS_UPDATE_STATUS),
-    validate({ params: orderIdParamSchema }), async (req, res) => {
+    validate({ params: orderIdParamSchema, body: shipmentQuoteSchema }), async (req, res) => {
       const { id } = getValidated<{ id: string }>(req, 'params');
-      const order = await orders.getOrderById(id);
-      if (!order) throw AppError.notFound('Order not found');
-      if (order.fulfillmentType !== 'DELIVERY') throw AppError.badRequest('Pickup orders do not require shipping quotes');
-      sendSuccess(res, await client.calculateCost(), 'Shipping quote calculated');
+      const body = getValidated<ShipmentQuoteInput>(req, 'body');
+      if (!req.user) throw AppError.unauthorized();
+      try {
+        await quotes.calculate(id, body, req.user.id);
+      } finally {
+        // Success and failure both change the stored quote state.
+        await audit.log({ ...auditContextFromRequest(req), action: 'ORDER_SHIPPING_QUOTED', module: 'ORDERS',
+          entityType: 'Order', entityId: id, newValue: { ...body } }).catch(() => undefined);
+      }
+      sendSuccess(res, await orders.getOrderDetails(req.user, id), 'Shipping quote calculated');
     });
   return router;
 }

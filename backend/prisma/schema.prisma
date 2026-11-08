@@ -1115,6 +1115,12 @@ enum IntegrationOperationStatus {
   UNKNOWN
 }
 
+/// VALID quotes may back a delivery confirmation; FAILED attempts never carry a cost.
+enum ShippingQuoteStatus {
+  VALID
+  FAILED
+}
+
 enum ReturnRequestStatus {
   PENDING
   APPROVED
@@ -1152,6 +1158,13 @@ model Shipment {
   cost Decimal? @db.Decimal(12, 2)
   cod Decimal? @db.Decimal(12, 2)
   quotedAt DateTime? @map("quoted_at")
+  quoteStatus ShippingQuoteStatus? @map("quote_status")
+  /// SHA-256 of the exact cost request body; changed inputs produce a different fingerprint.
+  quoteFingerprint String? @map("quote_fingerprint") @db.Char(64)
+  /// Unmodified provider cost response body.
+  quoteResponse Json? @map("quote_response")
+  /// Set only when the provider returns a currency (the observed response is { cost }).
+  quoteCurrency String? @map("quote_currency") @db.Char(3)
   lastError String? @map("last_error") @db.VarChar(500)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

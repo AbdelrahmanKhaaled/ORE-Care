@@ -250,7 +250,7 @@ export interface OrderDetail
   extends Omit<OrderSummary, 'itemCount' | 'customerName' | 'customerPhone' | 'paymentMethod' | 'paymentStatus'> {
   pickup?: { branchId: string; branchName: string; branchAddress: string; pickupCode: string; estimatedReadyAt: string | null; readyAt: string | null; pickedUpAt: string | null } | null;
   erpStatus?: { status: string; attempts: number; lastError: string | null } | null;
-  shipment?: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null; trackingUrl: string | null } | null;
+  shipment?: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null; trackingUrl: string | null; quote?: ShipmentQuote | null } | null;
   returnRequest?: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: string } | null;
   canRequestReturn?: boolean;
 
@@ -680,4 +680,50 @@ export interface CouponPayload {
   startsAt?: string | null;
   endsAt?: string | null;
   isActive?: boolean;
+}
+
+/** Normalized Logestechs reference item (provider IDs, not ORE Care address IDs). */
+export interface ShippingOption {
+  id: number;
+  name: string;
+  arabicName: string | null;
+  regionId?: number | null;
+  cityId?: number | null;
+}
+
+export interface ShipmentQuoteRequest {
+  originBranchId?: string;
+  originRegionId: number;
+  destinationRegionId: number;
+  destinationCityId: number;
+  destinationVillageId: number;
+  parcelTypeId?: number;
+  serviceTypeId?: number;
+  vehicleTypeId?: number;
+  weight?: number;
+  length?: number;
+  width?: number;
+  depth?: number;
+}
+
+type QuoteLabel = { id: number; name: string; arabicName: string | null };
+
+export interface ShipmentQuoteConfiguration {
+  request: Omit<ShipmentQuoteRequest, "originBranchId" | "destinationCityId">;
+  origin: { region: QuoteLabel; branch: { id: string; name: string; addressLine: string } | null };
+  destination: { region: QuoteLabel; city: QuoteLabel; village: QuoteLabel };
+  parcelType: QuoteLabel | null;
+  serviceType: QuoteLabel | null;
+  vehicleType: QuoteLabel | null;
+}
+
+export interface ShipmentQuote {
+  status: "VALID" | "FAILED";
+  /** Valid for this order, matching its stored inputs and not expired: confirmation may proceed. */
+  usable: boolean;
+  quotedAt: string | null;
+  expiresAt: string | null;
+  currency: string | null;
+  lastError: string | null;
+  configuration: ShipmentQuoteConfiguration | null;
 }

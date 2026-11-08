@@ -23,6 +23,7 @@ import type { InventoryService } from '../inventory/inventory.service.js';
 import type { LoyaltyService } from '../loyalty/loyalty.service.js';
 import type { NotificationPublisher } from '../notifications/notification-events.js';
 import { buildOrderStatusNotification } from './orders.notifications.js';
+import { isQuoteUsable, quoteExpiresAt } from '../integrations/shipping-quote.service.js';
 import type {
   CheckoutAddress,
   CheckoutCartItem,
@@ -1000,7 +1001,10 @@ export class OrdersService {
         externalId: order.shipment.externalId, barcode: order.shipment.barcode, invoice: order.shipment.invoice,
         trackingUrl: order.shipment.trackingUrl, providerStatus: order.shipment.providerStatus,
         operationStatus: order.shipment.operationStatus, cost: order.shipment.cost === null ? null : Number(order.shipment.cost),
-        cod: order.shipment.cod === null ? null : Number(order.shipment.cod) } : null,
+        cod: order.shipment.cod === null ? null : Number(order.shipment.cod),
+        quote: order.shipment.quoteStatus ? { status: order.shipment.quoteStatus, usable: isQuoteUsable(order.shipment, order.id),
+          quotedAt: order.shipment.quotedAt, expiresAt: quoteExpiresAt(order.shipment.quotedAt), currency: order.shipment.quoteCurrency,
+          lastError: order.shipment.lastError, configuration: order.shipment.configuration } : null } : null,
       returnRequest: order.returnRequest ? { id: order.returnRequest.id, status: order.returnRequest.status,
         reason: order.returnRequest.reason, reviewNote: order.returnRequest.reviewNote, createdAt: order.returnRequest.createdAt } : null,
       canRequestReturn: order.status === OrderStatus.DELIVERED && !order.returnRequest && order.shipment?.operationStatus === 'SUCCEEDED' &&

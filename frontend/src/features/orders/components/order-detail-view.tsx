@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { ArrowLeftIcon, CalendarClockIcon, RotateCwIcon } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import { ApiErrorState } from "@/components/ui/errors";
@@ -11,6 +12,7 @@ import { BrandButton, buttonVariants } from "@/design-system/components/buttons"
 import { formatDate, formatMoney, formatTime } from "@/lib/format";
 import { useOrderDetail } from "../hooks/use-orders";
 import { isFinalOrderStatus } from "../utils/order-status";
+import { confirmBlockedReason } from "../utils/shipment-quote";
 import { OrderStatusActions } from "./order-status-actions";
 import { FulfillmentConfiguration } from "./fulfillment-configuration";
 import { OrderProgress } from "./order-progress";
@@ -29,6 +31,7 @@ function BackLink() {
 
 export function OrderDetailView({ id }: { id: string }) {
   const { data: order, isPending, error, refetch, isFetching } = useOrderDetail(id);
+  const [shipmentDirty, setShipmentDirty] = useState(false);
 
   return (
     <div className="flex flex-col gap-6">
@@ -99,14 +102,14 @@ export function OrderDetailView({ id }: { id: string }) {
                     : "Move the order to its next step once it is ready."}
                 </p>
               </div>
-              <OrderStatusActions order={order} />
+              <OrderStatusActions order={order} confirmBlockedReason={confirmBlockedReason(order, shipmentDirty)} />
             </div>
             <OrderProgress order={order} />
           </SurfaceCard>
 
           <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
             <div className="flex min-w-0 flex-col gap-6">
-              <FulfillmentConfiguration key={order.id} order={order} />
+              <FulfillmentConfiguration key={order.id} order={order} onShipmentDirtyChange={setShipmentDirty} />
               <OrderItemsCard order={order} />
               <OrderTimeline history={order.statusHistory} />
             </div>

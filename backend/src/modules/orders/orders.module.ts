@@ -23,7 +23,8 @@ import { ReturnsRepository } from '../returns/returns.repository.js';
 import { ReturnsService } from '../returns/returns.service.js';
 import { createReturnsRoutes } from '../returns/returns.routes.js';
 import { AppError } from '../../common/errors/AppError.js';
-import { LogestechsClient } from '../integrations/logestechs.client.js';
+import { describeLogestechsError, LogestechsClient } from '../integrations/logestechs.client.js';
+import { ShippingQuoteService } from '../integrations/shipping-quote.service.js';
 import { createShippingRoutes } from '../integrations/shipping.routes.js';
 import { OrdersRepository } from './orders.repository.js';
 import { createOrdersRoutes } from './orders.routes.js';
@@ -43,6 +44,8 @@ export interface OrdersModuleDependencies {
   /** The customer's cart, filled by reorders. */
   cartService?: ReorderCart;
   auditService?: AuditService;
+  /** Logestechs client override (tests); defaults to the env-configured client. */
+  shippingClient?: LogestechsClient;
 }
 
 export interface OrdersModule {
@@ -66,6 +69,7 @@ export function createOrdersModule({
   cartService,
   auditService,
   integration,
+  shippingClient,
 }: OrdersModuleDependencies): OrdersModule {
   const repository = new OrdersRepository(database);
   const inventory = inventoryService ?? new InventoryService(new InventoryRepository(database));
@@ -91,9 +95,9 @@ export function createOrdersModule({
   });
   // These routes have their own auth and permission guards.
   router.use(createReturnsRoutes(returns, auth, permit, audit));
-  const shipping = new LogestechsClient(new ProviderHttp('Logestechs', process.env.LOGESTECHS_BASE_URL,
-    { 'X-API-Key': process.env.LOGESTECHS_API_KEY }));
-  router.use(createShippingRoutes(shipping, repository, auth, permit));
+  const shipping = shippingClient ?? new LogestechsClient(new ProviderHttp('Logestechs', process.env.LOGESTECHS_BASE_URL,
+    { 'X-API-Key': process.env.LOGESTECHS_API_KEY }, fetch, { describeError: describeLogestechsError }));
+  router.use(createShippingRoutes(shipping, new ShippingQuoteService(database, shipping), service, audit, auth, permit));
 
   return {
     router,

@@ -152,9 +152,10 @@ describe('Fulfillment and ERP boundary', () => {
   it('protects return management and shipping actions with staff authorization', async () => {
     const { body } = await place({ fulfillmentType: 'PICKUP' });
     expect((await request(app).get('/api/orders/admin/return-requests').set(auth(customer.token))).status).toBe(403);
-    expect((await request(app).get('/api/orders/admin/shipping/lookups/regions').set(auth(customer.token))).status).toBe(403);
+    expect((await request(app).get('/api/orders/admin/shipping/regions').set(auth(customer.token))).status).toBe(403);
     expect((await request(app).post(`/api/orders/${body.data.id}/shipment-cost`).set(auth(customer.token))).status).toBe(403);
-    expect((await request(app).post(`/api/orders/${body.data.id}/shipment-cost`).set(auth(admin.token))).status).toBe(400);
+    expect((await request(app).post(`/api/orders/${body.data.id}/shipment-cost`).set(auth(admin.token))
+      .send({ originRegionId: 1, destinationRegionId: 1, destinationCityId: 1, destinationVillageId: 1 })).status).toBe(400);
     expect((await request(app).post(`/api/orders/${body.data.id}/returns`).set(auth(admin.token)).send({ reason: 'Reason' })).status).toBe(403);
     expect((await request(app).post(`/api/orders/${body.data.id}/returns`).set(auth(customer.token)).send({ reason: 'x' })).status).toBe(422);
   });

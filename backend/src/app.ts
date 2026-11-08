@@ -29,6 +29,7 @@ import { createLoyaltyModule } from '@/modules/loyalty/loyalty.module.js';
 import { createNotificationsModule } from '@/modules/notifications/notifications.module.js';
 import { createOrdersModule } from '@/modules/orders/orders.module.js';
 import type { OrderIntegration } from '@/modules/integrations/order-integration.service.js';
+import type { LogestechsClient } from '@/modules/integrations/logestechs.client.js';
 import { SocketNotificationChannel } from '@/modules/realtime/notification-realtime.channel.js';
 import type { RealtimeGateway } from '@/modules/realtime/realtime.gateway.js';
 import { createRecommendationsModule } from '@/modules/recommendations/recommendations.module.js';
@@ -41,6 +42,7 @@ import { createWishlistModule } from '@/modules/wishlist/wishlist.module.js';
 
 export interface AppDependencies {
   orderIntegration?: OrderIntegration;
+  shippingClient?: LogestechsClient;
   config: Env;
   appInfo: AppInfo;
   prisma: PrismaClient;
@@ -48,7 +50,7 @@ export interface AppDependencies {
   realtime?: RealtimeGateway;
 }
 
-export function createApp({ config, appInfo, prisma, realtime, orderIntegration }: AppDependencies): Express {
+export function createApp({ config, appInfo, prisma, realtime, orderIntegration, shippingClient }: AppDependencies): Express {
   const app = express();
 
   // Basic security and proxy configuration
@@ -159,6 +161,7 @@ export function createApp({ config, appInfo, prisma, realtime, orderIntegration 
 
   const ordersModule = createOrdersModule({
     integration: orderIntegration,
+    shippingClient,
     database: prisma,
     inventoryService: inventoryModule.service,
     loyaltyService: loyaltyModule.service,

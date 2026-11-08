@@ -21,17 +21,24 @@ Paths below are relative to the configured API prefix. Authentication uses the e
 - `POST /orders/admin/return-requests/:id/shipment`: ORDERS_UPDATE_STATUS; requires approval and a verified delivered-return provider contract. Currently returns 503 because that contract is missing. A future adapter must validate provider acceptance. Persistent operation state prevents duplicate initiation; uncertain results require reconciliation.
 - `PATCH /orders/admin/return-requests/:id/status`: ORDERS_UPDATE_STATUS; `{ "status": "RETURNED" | "COMPLETED" }`. Only RETURN_IN_PROGRESS → RETURNED → COMPLETED is allowed. These are return workflow states; this endpoint does not create a refund or ERP stock movement without a documented contract. Staff actions are audited.
 
-## Outbound shipping lookups
+## Logestechs shipping lookups and quotes
 
-Staff-only backend endpoints (ORDERS_VIEW):
+Staff-only (ADMIN/SUPER_ADMIN + ORDERS_VIEW). The `X-API-Key` is a backend env var and never reaches the browser. Items are normalized to `{ id, name, arabicName, regionId?, cityId? }` (provider IDs). Reference lists are cached in-process for 10 minutes; failures are not cached.
 
-- `GET /orders/admin/shipping/lookups/:kind`, where kind is `regions`, `cities`, `villages`, `serviceTypes`, `vehicleTypes` or `parcelTypes`.
-- `GET /orders/admin/shipping/regions/:locationId/cities`.
-- `GET /orders/admin/shipping/cities/:locationId/villages`.
+| Backend | Logestechs |
+|---|---|
+| `GET /orders/admin/shipping/regions?search=` | `GET /secure/integration/address/regions` (provider ignores search; filtered locally) |
+| `GET /orders/admin/shipping/regions/:regionId/cities?search=` | `GET /secure/integration/address/regions/:regionId/cities` |
+| `GET /orders/admin/shipping/cities/:cityId/villages?search=` | `GET /secure/integration/address/cities/:cityId/villages` |
+| `GET /orders/admin/shipping/cities?search=` | `GET /secure/integration/address/cities` |
+| `GET /orders/admin/shipping/villages?search&page&pageSize&cityId&regionId` → `{ items, page, pageSize, hasMore }` | `GET /secure/integration/address/villages` (its `totalRecordsNo` is 0 in practice, so `hasMore` = full page) |
+| `GET /orders/admin/shipping/service-types` / `vehicle-types` / `parcel-types` | `/packages/service-type`, `/vehicle-types`, `/parcel-types` |
 
-They call the exact documented Logestechs paths and return the provider data unmodified. No lookup IDs, labels or response envelopes are fabricated. Mapping those responses into dashboard selects awaits the actual response contract.
+`POST /orders/:id/shipment-cost` (ORDERS_UPDATE_STATUS, PENDING delivery orders only), body:
+`{ originRegionId, destinationRegionId, destinationCityId, destinationVillageId, originBranchId?, parcelTypeId?, serviceTypeId?, vehicleTypeId?, weight?, length?, width?, depth? }`.
+Every ID is re-validated against the provider lists and hierarchy (city ∈ region, village ∈ city), because Logestechs itself accepts mismatched combinations. The backend then calls `POST /secure/integration/packages/cost` with only `originRegionId, destinationRegionId, destinationVillageId` plus the optional fields supplied. The response `{ "cost": number }` is stored on the order's `shipments` row (`quote_status=VALID`, cost, `quoted_at`, SHA-256 fingerprint of the request, raw response, inputs and labels in `configuration`). Any failed attempt sets `quote_status=FAILED` and clears the cost, so an older quote can never back changed inputs. Concurrent calculations for one order return 409. Returns the refreshed order detail; `shipment.quote` exposes status, `usable`, expiry, error and configuration (not the raw response). Provider rejections surface as 503 with the provider's `error` text, with credentials redacted. Quotes are frozen once ERP submission starts or a shipment exists. No package is created.
 
-`POST /orders/:id/shipment-cost` requires staff ORDERS_UPDATE_STATUS and a delivery order. It currently returns 503 explaining that cost request requirements and the response contract are missing. It does not accept a browser-supplied price as a shipping quote.
+Confirmation of a DELIVERY order requires a usable quote: VALID, owned by the order, with a fingerprint that matches its stored inputs, and younger than `LOGESTECHS_QUOTE_TTL_MINUTES` (default 1440). Inside the locked confirmation transaction, before the ERP submission, the quote cost becomes the order `delivery_fee` (0 with a FREE_DELIVERY coupon); `total_amount` and the pending COD payment amount are recomputed. Pickup orders are unaffected.
 
 ## ERP failure and reconciliation
 
@@ -41,7 +48,7 @@ Concurrent attempts are serialized with the order row and a persistent PROCESSIN
 
 ## Current provider blockers
 
-All new confirmation flows currently fail closed: delivery needs a verified shipping quote and Inbuco COD confirmation mapping is undocumented. The supplied Inbuco example uses `paid`; unpaid cash-on-delivery orders are never sent as paid. The existing paid-order serializer and acceptance parser are implemented but not a substitute for the missing COD/VAT/discount contract.
+Delivery confirmation needs a current Logestechs quote (implemented above). Confirmation still fails closed on the ERP side because the Inbuco COD confirmation mapping is undocumented. The supplied Inbuco example uses `paid`; unpaid cash-on-delivery orders are never sent as paid. The existing paid-order serializer and acceptance parser are implemented but not a substitute for the missing COD/VAT/discount contract.
 
 Inbuco product reads validate the supplied product/page schema. Category and stock methods are raw reads only: their response schemas are absent. No production catalog/stock synchronization writer, checkpoint job or scheduler is activated.
 

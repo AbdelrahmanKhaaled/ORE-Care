@@ -89,7 +89,8 @@ export interface OrderDetailResponse {
     estimatedReadyAt: Date | string | null; readyAt: Date | string | null; pickedUpAt: Date | string | null } | null;
   erpStatus: { status: string; attempts: number; lastError: string | null; acceptedAt: Date | string | null } | null;
   shipment: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null;
-    trackingUrl: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null } | null;
+    trackingUrl: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null;
+    quote: ShipmentQuoteSummary | null } | null;
   returnRequest: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: Date | string } | null;
   canRequestReturn: boolean;
   id: string;
@@ -222,4 +223,16 @@ export interface CreateOrderInput {
 export interface UpdateOrderStatusInput {
   status: OrderStatus;
   note?: string;
+}
+
+/** Staff view of the stored Logestechs quote; the raw provider response is not exposed to the browser. */
+export interface ShipmentQuoteSummary {
+  status: 'VALID' | 'FAILED';
+  /** VALID, owned by this order, matching its stored inputs and not expired. */
+  usable: boolean;
+  quotedAt: Date | string | null;
+  expiresAt: Date | string | null;
+  currency: string | null;
+  lastError: string | null;
+  configuration: unknown;
 }

@@ -7,8 +7,9 @@ import { BrandButton } from "@/design-system/components/buttons";
 import { useCan } from "@/components/shared/can";
 import { getPickupBranches, savePickup } from "@/services/api/orders.api";
 import type { OrderDetail } from "@/types/admin";
+import { ShipmentConfiguration } from "./shipment-configuration";
 
-export function FulfillmentConfiguration({ order }: { order: OrderDetail }) {
+export function FulfillmentConfiguration({ order, onShipmentDirtyChange }: { order: OrderDetail; onShipmentDirtyChange?: (dirty: boolean) => void }) {
   const canUpdate = useCan("orders.update");
   const [branchId, setBranchId] = useState(order.pickup?.branchId ?? "");
   const [readyAt, setReadyAt] = useState("");
@@ -41,9 +42,8 @@ export function FulfillmentConfiguration({ order }: { order: OrderDetail }) {
         {mutation.isSuccess ? <p role="status" className="text-sm">Pickup information saved.</p> : null}
       </form> : null}
     </> : <>
-      <p className="text-sm text-muted-foreground">A validated shipping quote is required before confirmation.</p>
-      {order.shipment ? <p className="text-sm">Provider: {order.shipment.provider}<br />Status: {order.shipment.providerStatus ?? order.shipment.operationStatus}<br />Cost: {order.shipment.cost ?? "Awaiting quote"}<br />Reference: {order.shipment.barcode ?? order.shipment.externalId ?? order.shipment.invoice ?? "Pending"}</p>
-        : <p role="status" className="text-sm">Shipping configuration is awaiting the provider&apos;s cost requirements and response contract. Order confirmation is unavailable until these are configured.</p>}
+      <ShipmentConfiguration order={order} onDirtyChange={onShipmentDirtyChange} />
+      {order.shipment && (order.shipment.barcode || order.shipment.externalId || order.shipment.invoice) ? <p className="text-sm">Provider: {order.shipment.provider}<br />Status: {order.shipment.providerStatus ?? order.shipment.operationStatus}<br />Reference: {order.shipment.barcode ?? order.shipment.externalId ?? order.shipment.invoice}</p> : null}
     </>}
     {order.erpStatus ? <p className="text-sm">ERP: {order.erpStatus.status} · Attempts: {order.erpStatus.attempts}{order.erpStatus.lastError ? <span role="alert" className="block text-destructive">{order.erpStatus.lastError}</span> : null}</p> : null}
     {order.returnRequest ? <p className="text-sm">Return: {order.returnRequest.status}<br />{order.returnRequest.reason}</p> : null}
