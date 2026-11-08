@@ -4,8 +4,8 @@ import type { PrismaClient } from '../../../database/prisma.js';
 export class AdminOrdersRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async countByStatus(): Promise<Array<{ status: OrderStatus; count: number }>> {
-    const groups = await this.prisma.order.groupBy({ by: ['status'], _count: { _all: true } });
+  async countByStatus(fulfillmentType?: 'DELIVERY' | 'PICKUP'): Promise<Array<{ status: OrderStatus; count: number }>> {
+    const groups = await this.prisma.order.groupBy({ by: ['status'], where: { fulfillmentType }, _count: { _all: true } });
     return groups.map((g) => ({ status: g.status, count: g._count._all }));
   }
 

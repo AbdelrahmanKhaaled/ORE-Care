@@ -61,9 +61,11 @@ export const AI_BEAUTY_LINKS: NavLink[] = [
   { label: "How It Works", href: "/#how-it-works", description: "Three simple steps", ready: true },
 ];
 
+export const DEALS_LINK: NavLink = { label: "Deals", href: "/#offers", ready: true };
+
 export const PRIMARY_LINKS: NavLink[] = [
   { label: "Brands", href: "/brands", ready: true },
-  { label: "Deals", href: "/#offers", ready: true },
+  DEALS_LINK,
   { label: "About", href: "/#about", ready: true },
 ];
 

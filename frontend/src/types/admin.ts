@@ -96,6 +96,71 @@ export interface AnalyticsData {
     skinTypes: Array<{ id: string; code: string; name: string; count: number }>;
     beautyGoals: Array<{ id: string; code: string; name: string; count: number }>;
   };
+  /** Delivery orders (not cancelled) by address city and area; revenue counts completed orders only. */
+  locationStatistics: {
+    totalOrders: number;
+    cityCount: number;
+    areaCount: number;
+    cities: Array<AnalyticsLocation & { areas: AnalyticsLocation[] }>;
+  };
+}
+
+export interface AnalyticsLocation {
+  name: string;
+  orders: number;
+  completedOrders: number;
+  revenue: number;
+}
+
+// -----------------------------------------------------------------------------
+// Banners
+// -----------------------------------------------------------------------------
+
+/** Icon keys the storefront can draw beside a highlight (backend `BANNER_HIGHLIGHT_ICONS`). */
+export type BannerHighlightIcon =
+  | "sparkles"
+  | "scan-face"
+  | "leaf"
+  | "heart"
+  | "truck"
+  | "shield-check"
+  | "star"
+  | "gift"
+  | "droplets"
+  | "sun"
+  | "gem"
+  | "badge-percent"
+  | "flask"
+  | "clock";
+
+export interface BannerHighlight {
+  title: string;
+  text: string | null;
+  icon: BannerHighlightIcon | null;
+}
+
+/** LIVE: on the home page now. SCHEDULED: starts later. EXPIRED: its end has passed. */
+export type BannerStatus = "LIVE" | "SCHEDULED" | "EXPIRED" | "INACTIVE";
+
+export interface BannerItem {
+  id: string;
+  subheading: string | null;
+  heading: string | null;
+  description: string | null;
+  imageUrl: string | null;
+  highlights: BannerHighlight[];
+  ctaLabel: string | null;
+  ctaUrl: string | null;
+  secondaryCtaLabel: string | null;
+  secondaryCtaUrl: string | null;
+  placement: string;
+  sortOrder: number;
+  startsAt: string | null;
+  endsAt: string | null;
+  isActive: boolean;
+  status: BannerStatus;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // -----------------------------------------------------------------------------
@@ -153,6 +218,7 @@ export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED' | 'CANCEL
 export type PaymentMethod = 'CASH_ON_DELIVERY';
 
 export interface OrderSummary {
+  fulfillmentType?: "DELIVERY" | "PICKUP";
   id: string;
   orderNumber: string;
   status: OrderStatus;
@@ -182,6 +248,12 @@ export interface OrderItem {
 
 export interface OrderDetail
   extends Omit<OrderSummary, 'itemCount' | 'customerName' | 'customerPhone' | 'paymentMethod' | 'paymentStatus'> {
+  pickup?: { branchId: string; branchName: string; branchAddress: string; pickupCode: string; estimatedReadyAt: string | null; readyAt: string | null; pickedUpAt: string | null } | null;
+  erpStatus?: { status: string; attempts: number; lastError: string | null } | null;
+  shipment?: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null; trackingUrl: string | null } | null;
+  returnRequest?: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: string } | null;
+  canRequestReturn?: boolean;
+
   fulfillmentType: 'DELIVERY' | 'PICKUP';
   subtotalAmount: number;
   /** Coupon discount on the products. */

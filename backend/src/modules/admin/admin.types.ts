@@ -10,6 +10,8 @@ import type {
   UserRole,
   UserStatus,
 } from '../../generated/prisma/enums.js';
+import type { CartItemUnavailableReason } from '../cart/cart.types.js';
+import type { CartCouponResponse } from '../coupons/coupons.types.js';
 import type { InventoryMovementResponse } from '../inventory/inventory.types.js';
 import type { PaginatedOrdersResponse } from '../orders/orders.types.js';
 
@@ -260,6 +262,75 @@ export interface AdminReviewResponse {
 }
 
 // -----------------------------------------------------------------------------
+// Abandoned carts
+// -----------------------------------------------------------------------------
+
+export interface AbandonedCartCustomer {
+  id: string;
+  fullName: string;
+  phone: string;
+  email: string | null;
+}
+
+export interface AbandonedCartSummary {
+  cartId: string;
+  customer: AbandonedCartCustomer;
+  /** Distinct cart lines. */
+  itemCount: number;
+  /** Sum of line quantities. */
+  totalUnits: number;
+  /** Lines at today's prices after product discounts, as the customer's cart shows them. */
+  currentSubtotal: number;
+  /** Lines that cannot be checked out as they are (product/variant off sale or not enough stock). */
+  unavailableItemCount: number;
+  currency: string;
+  /** Last product addition (UTC). */
+  lastActivityAt: Date;
+  /** `lastActivityAt` + 1 hour. */
+  abandonedSince: Date;
+}
+
+export interface AbandonedCartItem {
+  productId: string;
+  productName: string;
+  brand: { id: string; name: string };
+  variantId: string;
+  sku: string;
+  sizeValue: number | null;
+  sizeUnit: SizeUnit | null;
+  image: string | null;
+  quantity: number;
+  unitPrice: number;
+  compareAtPrice: number | null;
+  lineSubtotal: number;
+  /** On-hand stock capped at the per-line limit. */
+  availableQuantity: number;
+  isAvailable: boolean;
+  unavailableReason: CartItemUnavailableReason | null;
+}
+
+export interface AbandonedCartDetail {
+  cartId: string;
+  customer: AbandonedCartCustomer;
+  lastActivityAt: Date;
+  abandonedSince: Date;
+  currency: string;
+  items: AbandonedCartItem[];
+  totals: {
+    itemCount: number;
+    totalUnits: number;
+    currentSubtotal: number;
+    /** Product discount of the attached coupon if it still applies; 0 otherwise. */
+    couponDiscount: number;
+    /** Subtotal minus the coupon discount; delivery and loyalty points are priced at checkout. */
+    total: number;
+    unavailableItemCount: number;
+  };
+  /** The attached coupon evaluated against this cart now, as the customer sees it; null when none. */
+  coupon: CartCouponResponse | null;
+}
+
+// -----------------------------------------------------------------------------
 // Analytics
 // -----------------------------------------------------------------------------
 
@@ -296,4 +367,18 @@ export interface AnalyticsResponse {
     skinTypes: Array<{ id: string; code: string; name: string; count: number }>;
     beautyGoals: Array<{ id: string; code: string; name: string; count: number }>;
   };
+  /** Delivery orders (not cancelled) by the city and area of their address; `revenue` counts completed orders. */
+  locationStatistics: {
+    totalOrders: number;
+    cityCount: number;
+    areaCount: number;
+    cities: Array<LocationStat & { areas: LocationStat[] }>;
+  };
+}
+
+export interface LocationStat {
+  name: string;
+  orders: number;
+  completedOrders: number;
+  revenue: number;
 }

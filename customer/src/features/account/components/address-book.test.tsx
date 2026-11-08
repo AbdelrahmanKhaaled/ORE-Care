@@ -97,14 +97,16 @@ describe("AddressBook add and edit", () => {
     expect(await form.findByText("Enter the street (at least 2 characters)")).toBeTruthy();
     expect(addressService.createAddress).not.toHaveBeenCalled();
 
-    fireEvent.change(form.getByLabelText("City"), { target: { value: "city-cairo" } });
-    fireEvent.change(form.getByLabelText("Area"), { target: { value: "area-nasr" } });
+    fireEvent.change(form.getByLabelText("City"), { target: { value: "Cairo" } });
+    fireEvent.change(form.getByLabelText("Area"), { target: { value: "Nasr City" } });
     fireEvent.change(form.getByLabelText("Street address"), { target: { value: "Abbas El Akkad" } });
     fireEvent.change(form.getByLabelText("Building"), { target: { value: "15" } });
     fireEvent.click(form.getByRole("button", { name: "Save address" }));
 
     await waitFor(() =>
-      expect(addressService.createAddress).toHaveBeenCalledWith(expect.objectContaining({ areaId: "area-nasr", street: "Abbas El Akkad" })),
+      expect(addressService.createAddress).toHaveBeenCalledWith(
+        expect.objectContaining({ cityName: "Cairo", areaName: "Nasr City", street: "Abbas El Akkad" }),
+      ),
     );
     expect(await screen.findByRole("article", { name: "Home" })).toBeTruthy();
     expect(screen.queryByRole("form")).toBeNull();

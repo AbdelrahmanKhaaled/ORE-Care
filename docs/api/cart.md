@@ -192,6 +192,7 @@ Insufficient stock example:
 6. **Quantity limits** — 1–99 on add, 0–99 on update; `0` deletes the line.
 7. **Stock is not reserved** — the cart validates stock at add/update time only. Stock is decremented later by the Orders module (`SALE` movement). `isAvailable` shows items whose stock dropped after they were added.
 8. **Totals are computed, not stored** — `subtotal = price × quantity`, summed in integer cents to avoid floating point errors.
+9. **Last product addition** — adding an item (new or more of an existing line, including reorders) sets `Cart.lastActivityAt` in the same write as the line. Quantity edits, removals, clearing and coupons leave it unchanged. It drives the admin abandoned-carts view; see [abandoned-carts.md](./abandoned-carts.md).
 
 ---
 

@@ -10,6 +10,7 @@ import {
   createOrderSchema,
   orderIdParamSchema,
   orderListQuerySchema,
+  pickupConfigurationSchema,
   updateOrderStatusSchema,
 } from './orders.validation.js';
 
@@ -28,6 +29,10 @@ export function createOrdersRoutes(
 
   // Enforce authentication on all order routes
   router.use(authMiddleware);
+
+  router.get('/admin/pickup-branches', requireAdmin, permit(PermissionCode.ORDERS_VIEW), controller.listPickupBranches);
+  router.put('/:id/pickup', requireAdmin, permit(PermissionCode.ORDERS_UPDATE_STATUS),
+    validate({ params: orderIdParamSchema, body: pickupConfigurationSchema }), controller.configurePickup);
 
   // ---- Admin (registered before /:id so "admin" is never parsed as an order ID) ----
 
@@ -233,6 +238,7 @@ export function createOrdersRoutes(
    *         description: Validation error
    */
   router.post('/preview', validate({ body: createOrderSchema }), controller.previewOrder);
+  router.post('/:id/received', requireRole('CUSTOMER'), validate({ params: orderIdParamSchema }), controller.confirmReceipt);
 
   /**
    * @openapi

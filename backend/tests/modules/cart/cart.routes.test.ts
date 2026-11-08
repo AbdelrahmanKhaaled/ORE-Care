@@ -1,6 +1,6 @@
 import type { Express } from 'express';
 import request from 'supertest';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '@/app.js';
 import { generateAccessToken } from '@/common/utils/jwt.js';
@@ -48,7 +48,10 @@ interface InventoryFixture {
 interface CartFixture {
   id: string;
   userId: string;
+  lastActivityAt?: Date | null;
 }
+
+const prismaError = (code: string, message: string) => Object.assign(new Error(message), { code });
 
 interface CartItemFixture {
   id: string;
@@ -140,9 +143,28 @@ function createInMemoryCartPrisma() {
       upsert: vi.fn(async ({ where, create }) => {
         const existing = carts.find((c) => c.userId === where.userId);
         if (existing) return { ...existing };
-        const cart = { id: create.id, userId: create.userId };
+        const cart = { id: create.id, userId: create.userId, lastActivityAt: null };
         carts.push(cart);
         return { ...cart };
+      }),
+      /** One statement with an optional nested line write: checked first, then applied as a whole. */
+      update: vi.fn(async ({ where, data }) => {
+        const cart = carts.find((c) => c.id === where.id);
+        if (!cart) throw prismaError('P2025', 'Record to update not found');
+        const { items, ...fields } = data;
+        const target = items?.update
+          ? cartItems.find((i) => i.id === items.update.where.id && i.cartId === cart.id)
+          : undefined;
+        if (items?.update && !target) throw prismaError('P2025', 'Record to update not found');
+        if (items?.create && cartItems.some((i) => i.cartId === cart.id && i.variantId === items.create.variantId)) {
+          throw prismaError('P2002', 'Unique constraint failed on uq_cart_items_cart_variant');
+        }
+        if (items?.create) {
+          cartItems.push({ ...items.create, cartId: cart.id, createdAt: new Date(Date.now() + cartItems.length) });
+        }
+        if (target) Object.assign(target, items.update.data);
+        Object.assign(cart, fields);
+        return { id: cart.id };
       }),
     },
     cartItem: {
@@ -612,7 +634,126 @@ describe('Cart Module Integration Tests', () => {
   });
 
   // ===========================================================================
-  // 5. SECURITY
+  // 5. PRODUCT-ADDITION TIMESTAMP (abandoned-cart timer)
+  // ===========================================================================
+  describe('lastActivityAt (last product addition)', () => {
+    let t0: Date;
+    const at = (offsetMs: number) => new Date(t0.getTime() + offsetMs);
+    const moveClockTo = (offsetMs: number) => vi.setSystemTime(at(offsetMs));
+    const cartOf = (userId: string) => mockPrisma.fixtures.carts.find((c) => c.userId === userId);
+    const MINUTE = 60_000;
+
+    beforeEach(() => {
+      // Only Date is faked; tokens stay valid because every step is a few minutes.
+      t0 = new Date(Math.floor(Date.now() / 1000) * 1000);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(t0);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('is set when a new product is added', async () => {
+      await request(app).get('/api/cart').set('Authorization', `Bearer ${userA.token}`);
+      expect(cartOf(userA.id)?.lastActivityAt).toBeNull();
+
+      moveClockTo(MINUTE);
+      const res = await addItem(userA.token, { variantId, quantity: 1 });
+
+      expect(res.status).toBe(200);
+      expect(cartOf(userA.id)?.lastActivityAt).toEqual(at(MINUTE));
+    });
+
+    it('moves forward when more of an existing line is added through add-item', async () => {
+      await addItem(userA.token, { variantId, quantity: 2 });
+      moveClockTo(5 * MINUTE);
+      await addItem(userA.token, { variantId, quantity: 3 });
+
+      expect(mockPrisma.fixtures.cartItems[0]?.quantity).toBe(5);
+      expect(cartOf(userA.id)?.lastActivityAt).toEqual(at(5 * MINUTE));
+    });
+
+    it('is not moved by quantity edits (including no-op edits), removals, clearing or reading the cart', async () => {
+      const second = seedVariant(mockPrisma, { price: 10 });
+      await addItem(userA.token, { variantId, quantity: 2 });
+      const added = await addItem(userA.token, { variantId: second, quantity: 1 });
+      const [first, other] = added.body.data.items as Array<{ id: string }>;
+
+      moveClockTo(MINUTE);
+      await request(app).patch(`/api/cart/items/${first?.id}`).set('Authorization', `Bearer ${userA.token}`).send({ quantity: 6 });
+      await request(app).patch(`/api/cart/items/${first?.id}`).set('Authorization', `Bearer ${userA.token}`).send({ quantity: 6 });
+      await request(app).patch(`/api/cart/items/${first?.id}`).set('Authorization', `Bearer ${userA.token}`).send({ quantity: 1 });
+      await request(app).get('/api/cart').set('Authorization', `Bearer ${userA.token}`);
+      expect(cartOf(userA.id)?.lastActivityAt).toEqual(t0);
+
+      moveClockTo(2 * MINUTE);
+      await request(app).delete(`/api/cart/items/${other?.id}`).set('Authorization', `Bearer ${userA.token}`);
+      await request(app).patch(`/api/cart/items/${first?.id}`).set('Authorization', `Bearer ${userA.token}`).send({ quantity: 0 });
+      expect(mockPrisma.fixtures.cartItems).toHaveLength(0);
+      expect(cartOf(userA.id)?.lastActivityAt).toEqual(t0);
+
+      await addItem(userA.token, { variantId, quantity: 1 });
+      moveClockTo(3 * MINUTE);
+      await request(app).delete('/api/cart/clear').set('Authorization', `Bearer ${userA.token}`);
+      expect(mockPrisma.fixtures.cartItems).toHaveLength(0);
+      expect(cartOf(userA.id)?.lastActivityAt).toEqual(at(2 * MINUTE));
+    });
+
+    it('is not moved by failed additions', async () => {
+      const bigStock = seedVariant(mockPrisma, { stock: 1000 });
+      const inactive = seedVariant(mockPrisma, { variantActive: false });
+      await addItem(userA.token, { variantId, quantity: 8 });
+      await addItem(userA.token, { variantId: bigStock, quantity: 90 });
+
+      moveClockTo(MINUTE);
+      const failures = [
+        await addItem(userA.token, { variantId, quantity: 3 }),
+        await addItem(userA.token, { variantId: bigStock, quantity: 10 }),
+        await addItem(userA.token, { variantId: inactive, quantity: 1 }),
+        await addItem(userA.token, { variantId: generateUuidV7(), quantity: 1 }),
+        await addItem(userA.token, { variantId, quantity: 0 }),
+      ];
+
+      expect(failures.map((res) => res.status)).toEqual([409, 400, 404, 404, 422]);
+      expect(cartOf(userA.id)?.lastActivityAt).toEqual(t0);
+    });
+
+    it('is written in the same statement as the cart line', async () => {
+      await addItem(userA.token, { variantId, quantity: 1 });
+      moveClockTo(MINUTE);
+      await addItem(userA.token, { variantId, quantity: 1 });
+
+      expect(mockPrisma.cartItem.create).not.toHaveBeenCalled();
+      expect(mockPrisma.cartItem.update).not.toHaveBeenCalled();
+      const writes = mockPrisma.cart.update.mock.calls.map(([args]) => args.data);
+      expect(writes).toEqual([
+        { lastActivityAt: t0, items: { create: { id: expect.any(String), variantId, quantity: 1 } } },
+        { lastActivityAt: at(MINUTE), items: { update: { where: { id: expect.any(String) }, data: { quantity: 2 } } } },
+      ]);
+    });
+
+    it('leaves the line and the timestamp untouched when the combined write fails', async () => {
+      mockPrisma.cart.update.mockRejectedValueOnce(new Error('connection lost'));
+      const failedCreate = await addItem(userA.token, { variantId, quantity: 1 });
+
+      expect(failedCreate.status).toBe(500);
+      expect(mockPrisma.fixtures.cartItems).toHaveLength(0);
+      expect(cartOf(userA.id)?.lastActivityAt).toBeNull();
+
+      await addItem(userA.token, { variantId, quantity: 2 });
+      moveClockTo(MINUTE);
+      mockPrisma.cart.update.mockRejectedValueOnce(new Error('connection lost'));
+      const failedIncrease = await addItem(userA.token, { variantId, quantity: 1 });
+
+      expect(failedIncrease.status).toBe(500);
+      expect(mockPrisma.fixtures.cartItems[0]?.quantity).toBe(2);
+      expect(cartOf(userA.id)?.lastActivityAt).toEqual(t0);
+    });
+  });
+
+  // ===========================================================================
+  // 6. SECURITY
   // ===========================================================================
   describe('Security', () => {
     it('rejects every cart route without authentication with 401', async () => {

@@ -3,19 +3,21 @@ import { orderStatusLabel } from "@/design-system/components/badges";
 import { formatDate, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { OrderDetail } from "@/types/admin";
-import { ORDER_FLOW, orderFlowIndex } from "../utils/order-status";
+import { ORDER_FLOW } from "../utils/order-status";
 
 /** Horizontal tracker of the delivery flow, with the time each step was reached. */
-export function OrderProgress({ order }: { order: Pick<OrderDetail, "status" | "statusHistory" | "cancelledAt"> }) {
+export function OrderProgress({ order }: { order: Pick<OrderDetail, "status" | "statusHistory" | "cancelledAt" | "fulfillmentType"> }) {
+  const flow = order.fulfillmentType === "PICKUP" ? ["PENDING", "CONFIRMED", "PREPARING", "READY_FOR_PICKUP", "PICKED_UP"] as const : ORDER_FLOW;
+  const flowIndex = (status: OrderDetail["status"]) => (flow as readonly string[]).indexOf(status);
   const reachedAt = new Map(order.statusHistory.map((entry) => [entry.toStatus, entry.createdAt]));
   const isCancelled = order.status === "CANCELLED";
   const lastReached = isCancelled
-    ? Math.max(0, ...order.statusHistory.map((entry) => orderFlowIndex(entry.toStatus)))
-    : orderFlowIndex(order.status);
+    ? Math.max(0, ...order.statusHistory.map((entry) => flowIndex(entry.toStatus)))
+    : flowIndex(order.status);
 
   return (
     <ol className="grid grid-cols-5 gap-1" aria-label="Order progress">
-      {ORDER_FLOW.map((step, index) => {
+      {flow.map((step, index) => {
         const done = index <= lastReached;
         const current = !isCancelled && index === lastReached;
         const at = reachedAt.get(step);

@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, describedBy } from "@/components/ui/field";
 import { Input, fieldSurface } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { fieldErrorsOf } from "@/features/auth/schemas/auth.schema";
 import { useDeliveryAreas, useSaveAddress } from "@/features/checkout/hooks/use-checkout";
 import {
@@ -25,6 +24,9 @@ import { errorMessage, isApiError } from "@/types/api-error";
 import type { Address } from "@/types/address";
 
 type Errors = Partial<Record<AddressField, string>>;
+
+const CITY_OPTIONS_ID = "address-city-options";
+const AREA_OPTIONS_ID = "address-area-options";
 
 interface AddressFormProps {
   /** Edits this address; creates a new one when null. */
@@ -87,10 +89,12 @@ export function AddressForm({ address, onSaved, onCancel, headingLevel: Heading 
   const editing = address !== null;
   // Unticking would leave no default at all; another address becomes default by being chosen instead.
   const lockedDefault = address?.isDefault === true;
-  const city = areas.data?.find((option) => option.id === values.cityId);
+  // Known places are only suggestions: customers can type any city and area.
+  const typedCity = values.cityName.trim().toLocaleLowerCase();
+  const city = areas.data?.find((option) => option.name.toLocaleLowerCase() === typedCity);
 
   const set = <K extends AddressField>(field: K, value: AddressFormValues[K]) => {
-    setValues((current) => ({ ...current, [field]: value, ...(field === "cityId" ? { areaId: "" } : {}) }));
+    setValues((current) => ({ ...current, [field]: value }));
     if (errors[field]) setErrors((current) => ({ ...current, [field]: undefined }));
   };
 
@@ -120,15 +124,20 @@ export function AddressForm({ address, onSaved, onCancel, headingLevel: Heading 
     }
   }
 
-  const text = (field: Exclude<AddressField, "isDefault" | "cityId" | "areaId">, label: string, props: Record<string, unknown> = {}) => (
-    <Field id={`address-${field}`} label={label} error={errors[field]}>
+  const text = (
+    field: Exclude<AddressField, "isDefault">,
+    label: string,
+    props: Record<string, unknown> = {},
+    hint?: string,
+  ) => (
+    <Field id={`address-${field}`} label={label} error={errors[field]} hint={hint}>
       <Input
         id={`address-${field}`}
         name={field}
         value={values[field] ?? ""}
         onChange={(event) => set(field, event.target.value)}
         aria-invalid={errors[field] ? true : undefined}
-        aria-describedby={describedBy(`address-${field}`, { error: errors[field] })}
+        aria-describedby={describedBy(`address-${field}`, { error: errors[field], hint })}
         {...props}
       />
     </Field>
@@ -151,55 +160,24 @@ export function AddressForm({ address, onSaved, onCancel, headingLevel: Heading 
         {text("recipientName", "Recipient name", { autoComplete: "name", maxLength: 120 })}
         {text("recipientPhone", "Phone", { autoComplete: "tel", inputMode: "tel", placeholder: "010 1234 5678", maxLength: 20 })}
 
-        {areas.isError ? (
-          <Alert tone="danger" className="sm:col-span-2">
-            <span>We couldn&apos;t load delivery areas. </span>
-            <Button variant="link" onClick={() => void areas.refetch()} className="text-sm">
-              Try again
-            </Button>
-          </Alert>
-        ) : !areas.data ? (
-          <>
-            <Skeleton className="h-21 rounded-field" />
-            <Skeleton className="h-21 rounded-field" />
-          </>
-        ) : (
-          <>
-            <Field id="address-cityId" label="City" error={errors.cityId}>
-              <SelectBox
-                id="address-cityId"
-                value={values.cityId}
-                onChange={(value) => set("cityId", value)}
-                invalid={Boolean(errors.cityId)}
-                describedById={describedBy("address-cityId", { error: errors.cityId })}
-              >
-                <option value="">Choose a city</option>
-                {areas.data.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.name}
-                  </option>
-                ))}
-              </SelectBox>
-            </Field>
-            <Field id="address-areaId" label="Area" error={errors.areaId}>
-              <SelectBox
-                id="address-areaId"
-                value={values.areaId}
-                onChange={(value) => set("areaId", value)}
-                invalid={Boolean(errors.areaId)}
-                describedById={describedBy("address-areaId", { error: errors.areaId })}
-                disabled={!city}
-              >
-                <option value="">{city ? "Choose an area" : "Choose a city first"}</option>
-                {city?.areas.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.name}
-                  </option>
-                ))}
-              </SelectBox>
-            </Field>
-          </>
+        {text(
+          "cityName",
+          "City",
+          { list: CITY_OPTIONS_ID, autoComplete: "address-level2", maxLength: 100, placeholder: "e.g. Riyadh, Cairo" },
+          "Type your city or pick a suggestion.",
         )}
+        {text(
+          "areaName",
+          "Area",
+          { list: AREA_OPTIONS_ID, autoComplete: "address-level3", maxLength: 100, placeholder: "e.g. Al Olaya, Maadi" },
+          "Your district or neighborhood.",
+        )}
+        <datalist id={CITY_OPTIONS_ID}>
+          {areas.data?.map((option) => <option key={option.id} value={option.name} />)}
+        </datalist>
+        <datalist id={AREA_OPTIONS_ID}>
+          {city?.areas.map((option) => <option key={option.id} value={option.name} />)}
+        </datalist>
 
         {text("street", "Street address", { autoComplete: "address-line1", maxLength: 150, placeholder: "Street 9" })}
         {text("building", "Building", { maxLength: 50, placeholder: "15" })}
@@ -219,7 +197,7 @@ export function AddressForm({ address, onSaved, onCancel, headingLevel: Heading 
       />
 
       <div className="flex flex-wrap gap-3">
-        <Button type="submit" loading={save.isPending} disabled={!areas.data}>
+        <Button type="submit" loading={save.isPending}>
           {save.isPending ? "Saving…" : editing ? "Save changes" : "Save address"}
         </Button>
         {onCancel ? (

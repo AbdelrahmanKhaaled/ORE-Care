@@ -14,6 +14,8 @@ import { CatalogImage } from "@/features/catalog/components/catalog-image";
 import { useOrder } from "@/features/checkout/hooks/use-checkout";
 import { PAYMENT_METHOD_LABELS, addressLine, orderAddressRegion } from "@/features/checkout/lib/checkout";
 import { formatPoints, formatPointsDelta } from "@/features/loyalty/lib/loyalty";
+import { RequestReturn } from "./request-return";
+import { ConfirmReceipt } from "./confirm-receipt";
 import { CancelOrder } from "@/features/orders/components/cancel-order";
 import { OrderHistory, OrderTracker } from "@/features/orders/components/order-tracker";
 import { OrderItemReview, OrderReviewCard, RateOrder } from "@/features/orders/components/rate-order";
@@ -177,6 +179,14 @@ function OrderDetailContent({ order }: { order: OrderDetail }) {
             <OrderTracker tracker={tracker} />
           </Panel>
 
+          {order.fulfillmentType === "PICKUP" ? <Panel title="Pickup information" id="pickup-information-heading">
+            {order.pickup ? <><p className="font-bold">{order.pickup.branchName}</p><p>{order.pickup.branchAddress}</p>
+              <p>Collection code: {order.pickup.pickupCode}</p>
+              {order.pickup.estimatedReadyAt ? <p>Expected ready: {formatOrderDateTime(order.pickup.estimatedReadyAt)}</p> : null}</>
+              : <p>Our team will confirm your collection branch shortly.</p>}
+          </Panel> : null}
+          <RequestReturn order={order} />
+          <ConfirmReceipt order={order} />
           <Panel title="Items ordered" id="order-items-heading">
             <ul className="flex flex-col">
               {order.items.map((item, index) => (

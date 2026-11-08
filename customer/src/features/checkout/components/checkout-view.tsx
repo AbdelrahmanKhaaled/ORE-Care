@@ -82,6 +82,8 @@ function CheckoutFlow({ cart, placeOrder }: CheckoutFlowProps) {
   const router = useRouter();
   const client = useQueryClient();
   const addresses = useAddresses();
+  const [fulfillmentType, setFulfillmentType] = useState<"DELIVERY" | "PICKUP">("DELIVERY");
+  const pickup = fulfillmentType === "PICKUP";
   const [step, setStep] = useState<Step>("address");
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [addressNotice, setAddressNotice] = useState<string | null>(null);
@@ -101,7 +103,7 @@ function CheckoutFlow({ cart, placeOrder }: CheckoutFlowProps) {
   const signature = cartSignature(cart);
   const selectedId = chosenId ?? initialAddressId(addresses.data ?? []);
   const selected = addressById(addresses.data, selectedId);
-  const preview = useOrderPreview(step === "review" && ready ? selectedId : null, signature, loyaltyPoints);
+  const preview = useOrderPreview(step === "review" && ready ? selectedId : null, signature, loyaltyPoints, fulfillmentType);
   const previewData = preview.data ?? null;
   const previewProblem = preview.isError && !preview.isFetching ? checkoutProblem(preview.error) : null;
   const recalculating = preview.isPlaceholderData;
@@ -145,6 +147,7 @@ function CheckoutFlow({ cart, placeOrder }: CheckoutFlowProps) {
   };
 
   const continueToReview = () => {
+    if (pickup) { goTo("review"); return; }
     if (!selected) {
       setAddressNotice("Choose a delivery address or add a new one to continue.");
       return;
@@ -190,7 +193,7 @@ function CheckoutFlow({ cart, placeOrder }: CheckoutFlowProps) {
     setProblem(null);
     setPaymentError(null);
 
-    if (!selected || !isDeliverable(selected)) {
+    if (!pickup && (!selected || !isDeliverable(selected))) {
       backToAddresses("Choose a delivery address to place your order.");
       return;
     }
@@ -228,7 +231,8 @@ function CheckoutFlow({ cart, placeOrder }: CheckoutFlowProps) {
 
       const pointsApplied = previewData.loyalty.pointsApplied;
       const order = await placeOrder.mutateAsync({
-        addressId: selected.id,
+        ...(pickup && { fulfillmentType }),
+        ...(pickup ? {} : { addressId: selected!.id }),
         notes: notes.trim() || undefined,
         ...(pointsApplied > 0 && { loyaltyPoints: pointsApplied }),
         couponCode: previewData.coupon?.code ?? null,
@@ -255,16 +259,16 @@ function CheckoutFlow({ cart, placeOrder }: CheckoutFlowProps) {
     main = (
       <section aria-labelledby="address-step-heading" className="flex flex-col gap-4">
         <h2 id="address-step-heading" className="text-lg font-bold tracking-tight text-ink">
-          Where should we deliver?
+          {pickup ? "Collect your order" : "Where should we deliver?"}
         </h2>
-        <AddressStep
+        {pickup ? <p className="rounded-panel border border-line bg-surface p-5 text-muted">Our team will select your collection branch and notify you after confirmation.</p> : <AddressStep
           selectedId={selectedId}
           onSelect={(id) => {
             setChosenId(id);
             setAddressNotice(null);
           }}
           notice={addressNotice}
-        />
+        />}
       </section>
     );
   } else if (previewData) {
@@ -308,7 +312,7 @@ function CheckoutFlow({ cart, placeOrder }: CheckoutFlowProps) {
         label="Continue to review"
         compactLabel="Continue"
         busy={false}
-        disabled={!ready || !addresses.data}
+        disabled={!ready || (!pickup && !addresses.data)}
         onClick={continueToReview}
         className="w-full"
       />
@@ -345,9 +349,12 @@ function CheckoutFlow({ cart, placeOrder }: CheckoutFlowProps) {
           </Link>
         )}
         <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold tracking-tight text-ink outline-none sm:text-3xl">
-          {step === "address" ? "Delivery address" : "Review your order"}
+          {step === "address" ? pickup ? "Branch pickup" : "Delivery address" : "Review your order"}
         </h1>
         <CheckoutSteps step={step} />
+        <fieldset disabled={busy} className="flex gap-4"><legend className="mb-2 font-semibold">Fulfillment</legend>
+          {(["DELIVERY", "PICKUP"] as const).map((type) => <label key={type} className="flex items-center gap-2"><input type="radio" name="fulfillment" checked={fulfillmentType === type} onChange={() => { setFulfillmentType(type); setLoyaltyPoints(0); setProblem(null); goTo("address"); }} />{type === "PICKUP" ? "Pickup" : "Delivery"}</label>)}
+        </fieldset>
       </header>
 
       {!ready ? (

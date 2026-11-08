@@ -17,6 +17,10 @@ const ROUTE_RULES: ReadonlyArray<{ pattern: RegExp; permission: Permission }> = 
   { pattern: /^\/brands\/[^/]+\/?$/, permission: "brands.update" },
   { pattern: /^\/brands(\/|$)/, permission: "brands.view" },
 
+  { pattern: /^\/banners\/create\/?$/, permission: "banners.create" },
+  { pattern: /^\/banners\/[^/]+\/?$/, permission: "banners.update" },
+  { pattern: /^\/banners(\/|$)/, permission: "banners.view" },
+
   { pattern: /^\/inventory(\/|$)/, permission: "inventory.view" },
   { pattern: /^\/orders(\/|$)/, permission: "orders.view" },
   { pattern: /^\/users\/admins\/create\/?$/, permission: "users.manage_admins" },

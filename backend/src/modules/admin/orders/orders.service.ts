@@ -22,7 +22,7 @@ export class AdminOrdersService {
   async listOrders(query: AdminOrderListQueryInput): Promise<AdminOrdersResponse> {
     const [orders, counts] = await Promise.all([
       this.ordersService.getAllOrders(query),
-      this.adminOrdersRepository.countByStatus(),
+      this.adminOrdersRepository.countByStatus(query.fulfillmentType),
     ]);
 
     return {

@@ -213,10 +213,38 @@ function createInMemoryUsersPrisma() {
     },
     area: {
       findUnique: vi.fn(async ({ where }) => {
+        if (where.cityId_name) {
+          const { cityId, name } = where.cityId_name;
+          return (
+            (areas as LocationRow[]).find(
+              (a) => a.cityId === cityId && String(a.name).toLowerCase() === String(name).toLowerCase(),
+            ) ?? null
+          );
+        }
         return areas.find((a) => a.id === where.id) ?? null;
+      }),
+      create: vi.fn(async ({ data }) => {
+        const area: LocationRow = {
+          ...data,
+          deliveryFee: null,
+          isDeliverable: true,
+          isActive: true,
+          city: cities.find((c) => c.id === data.cityId),
+        };
+        (areas as LocationRow[]).push(area);
+        return area;
       }),
     },
     city: {
+      findUnique: vi.fn(
+        async ({ where }) =>
+          cities.find((c) => String(c.name).toLowerCase() === String(where.name).toLowerCase()) ?? null,
+      ),
+      create: vi.fn(async ({ data }) => {
+        const city: LocationRow = { ...data, isActive: true };
+        cities.push(city);
+        return city;
+      }),
       findMany: vi.fn(async ({ where, select }) =>
         cities
           .filter((city) => (where?.isActive === undefined ? true : (city.isActive ?? true) === where.isActive))
@@ -471,6 +499,82 @@ describe('Users Module Integration Tests', () => {
       expect(res.body.data.recipientName).toBe('Sarah Nour');
       expect(res.body.data.isDefault).toBe(true);
       expect(res.body.data.userId).toBe(primaryUserId);
+    });
+
+    it('creates an address in a city and area the customer typed, adding both when new', async () => {
+      const res = await request(app)
+        .post('/api/v1/users/addresses')
+        .set('Authorization', `Bearer ${primaryUserToken}`)
+        .send({
+          cityName: '  Riyadh ',
+          areaName: 'Al   Olaya',
+          recipientName: 'Sarah Nour',
+          recipientPhone: '+966501234567',
+          street: 'King Fahd Road',
+          building: '7',
+        });
+
+      expect(res.status).toBe(201);
+      expect(mockPrisma.city.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ name: 'Riyadh', sortOrder: 1000 }),
+      });
+      expect(mockPrisma.area.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ name: 'Al Olaya' }) }),
+      );
+      const created = mockPrisma.fixtures.areas.find((area) => area.name === 'Al Olaya');
+      expect(res.body.data.areaId).toBe(created?.id);
+    });
+
+    it('matches typed names to an existing city and area regardless of letter case', async () => {
+      const res = await request(app)
+        .post('/api/v1/users/addresses')
+        .set('Authorization', `Bearer ${primaryUserToken}`)
+        .send({
+          cityName: 'cairo',
+          areaName: 'new cairo - fifth settlement',
+          recipientName: 'Sarah Nour',
+          recipientPhone: '01011112222',
+          street: '90th North Street',
+          building: '12',
+        });
+
+      expect(res.status).toBe(201);
+      expect(res.body.data.areaId).toBe(validAreaId);
+      expect(mockPrisma.city.create).not.toHaveBeenCalled();
+      expect(mockPrisma.area.create).not.toHaveBeenCalled();
+    });
+
+    it('keeps an area an admin made undeliverable unavailable when typed by name', async () => {
+      const res = await request(app)
+        .post('/api/v1/users/addresses')
+        .set('Authorization', `Bearer ${primaryUserToken}`)
+        .send({
+          cityName: 'Cairo',
+          areaName: 'Remote Undeliverable Area',
+          recipientName: 'Sarah Nour',
+          recipientPhone: '01011112222',
+          street: 'Desert Highway',
+          building: '1',
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('not available for delivery');
+    });
+
+    it('requires both the city and the area when no area ID is sent', async () => {
+      const res = await request(app)
+        .post('/api/v1/users/addresses')
+        .set('Authorization', `Bearer ${primaryUserToken}`)
+        .send({
+          cityName: 'Riyadh',
+          recipientName: 'Sarah Nour',
+          recipientPhone: '01011112222',
+          street: 'King Fahd Road',
+          building: '7',
+        });
+
+      expect(res.status).toBe(422);
+      expect(mockPrisma.city.create).not.toHaveBeenCalled();
     });
 
     it('rejects address creation in undeliverable area with 400 Bad Request', async () => {

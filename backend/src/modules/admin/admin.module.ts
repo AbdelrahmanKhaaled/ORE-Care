@@ -5,6 +5,9 @@ import type { PrismaClient } from '../../database/prisma.js';
 import { AuditController } from '../audit/audit.controller.js';
 import { AuditRepository } from '../audit/audit.repository.js';
 import { AuditService } from '../audit/audit.service.js';
+import { AdminBannersController } from '../banners/banners.controller.js';
+import { BannersRepository } from '../banners/banners.repository.js';
+import { BannersService } from '../banners/banners.service.js';
 import { AdminCouponsController } from '../coupons/coupons.controller.js';
 import { CouponsRepository } from '../coupons/coupons.repository.js';
 import { CouponsService } from '../coupons/coupons.service.js';
@@ -25,6 +28,9 @@ import { AnalyticsService } from './analytics/analytics.service.js';
 import { AdminBrandsController } from './brands/brands.controller.js';
 import { AdminBrandsRepository } from './brands/brands.repository.js';
 import { AdminBrandsService } from './brands/brands.service.js';
+import { AdminCartsController } from './carts/carts.controller.js';
+import { AdminCartsRepository } from './carts/carts.repository.js';
+import { AdminCartsService } from './carts/carts.service.js';
 import { AdminCategoriesController } from './categories/categories.controller.js';
 import { AdminCategoriesRepository } from './categories/categories.repository.js';
 import { AdminCategoriesService } from './categories/categories.service.js';
@@ -57,6 +63,7 @@ export interface AdminModuleDependencies {
   auditService?: AuditService;
   loyaltyService?: LoyaltyService;
   couponsService?: CouponsService;
+  bannersService?: BannersService;
   uploads?: UploadsOptions;
 }
 
@@ -70,6 +77,7 @@ export interface AdminServices {
   inventory: AdminInventoryService;
   reviews: AdminReviewsService;
   analytics: AnalyticsService;
+  carts: AdminCartsService;
 }
 
 export interface AdminModule {
@@ -90,6 +98,7 @@ export function createAdminModule({
   auditService = new AuditService(new AuditRepository(database)),
   loyaltyService = new LoyaltyService(new LoyaltyRepository(database)),
   couponsService = new CouponsService(new CouponsRepository(database), auditService),
+  bannersService = new BannersService(new BannersRepository(database), auditService),
   uploads = { directory: 'uploads' },
 }: AdminModuleDependencies): AdminModule {
   const permissions = createPermissionsModule({ database, auditService });
@@ -104,6 +113,7 @@ export function createAdminModule({
     inventory: new AdminInventoryService(new AdminInventoryRepository(database), inventoryService, auditService),
     reviews: new AdminReviewsService(new AdminReviewsRepository(database), reviewsService, auditService),
     analytics: new AnalyticsService(new AnalyticsRepository(database)),
+    carts: new AdminCartsService(new AdminCartsRepository(database), couponsService),
   };
 
   const controllers: AdminControllers = {
@@ -116,10 +126,12 @@ export function createAdminModule({
     inventory: new AdminInventoryController(services.inventory),
     reviews: new AdminReviewsController(services.reviews),
     analytics: new AnalyticsController(services.analytics),
+    carts: new AdminCartsController(services.carts),
     permissions: permissions.controller,
     audit: new AuditController(auditService),
     loyalty: new AdminLoyaltyController(loyaltyService),
     coupons: new AdminCouponsController(couponsService),
+    banners: new AdminBannersController(bannersService),
     uploads: new UploadsController(new UploadsService(uploads)),
   };
 

@@ -9,6 +9,14 @@ interface OrderNotificationTemplate {
 }
 
 const ORDER_NOTIFICATION_TEMPLATES: Partial<Record<OrderStatus, OrderNotificationTemplate>> = {
+  [OrderStatus.READY_FOR_PICKUP]: {
+    event: 'ORDER_READY_FOR_PICKUP', title: 'Ready for pickup',
+    message: (orderNumber) => `Your order ${orderNumber} is ready for collection at your confirmed branch.`,
+  },
+  [OrderStatus.PICKED_UP]: {
+    event: 'ORDER_PICKED_UP', title: 'Order collected',
+    message: (orderNumber) => `Your order ${orderNumber} has been collected. Enjoy!`,
+  },
   [OrderStatus.PENDING]: {
     event: 'ORDER_CREATED',
     title: 'Order received',
@@ -45,6 +53,10 @@ export interface OrderNotificationSubject {
   id: string;
   orderNumber: string;
   userId: string;
+  pickup?: { branchName: string; branchAddress: string; estimatedReadyAt: Date | null } | null;
+  deliveryFee?: { toString(): string } | number;
+  totalAmount?: { toString(): string } | number;
+  currency?: string;
 }
 
 /** Customer notification for an order reaching `status`, or null when the status is not notified. */
@@ -59,12 +71,20 @@ export function buildOrderStatusNotification(
     userId: order.userId,
     type: NotificationType.ORDER_STATUS,
     title: template.title,
-    message: template.message(order.orderNumber),
+    message: (template.message(order.orderNumber) + (status === OrderStatus.CONFIRMED
+      ? order.pickup
+        ? ` Collect from ${order.pickup.branchName}, ${order.pickup.branchAddress}.${order.pickup.estimatedReadyAt ? ` Expected ready: ${order.pickup.estimatedReadyAt.toISOString()}.` : ''}`
+        : ` Delivery: ${Number(order.deliveryFee ?? 0).toFixed(2)} ${order.currency ?? ''}. Total: ${Number(order.totalAmount ?? 0).toFixed(2)} ${order.currency ?? ''}.`
+      : '')).slice(0, 500),
     data: {
       orderId: order.id,
       orderNumber: order.orderNumber,
       status,
       deepLink: `/orders/${order.id}`,
+      ...(order.pickup && { pickup: {
+        branchName: order.pickup.branchName, branchAddress: order.pickup.branchAddress,
+        estimatedReadyAt: order.pickup.estimatedReadyAt?.toISOString() ?? null,
+      } }),
     },
     eventKey: notificationEventKey(template.event, order.id, order.userId),
   };

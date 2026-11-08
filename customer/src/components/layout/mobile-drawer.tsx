@@ -1,6 +1,6 @@
 "use client";
 
-import { Sparkles, X } from "lucide-react";
+import { BadgePercent, ChevronRight, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 
@@ -8,7 +8,14 @@ import { Logo } from "@/components/brand/logo";
 import { CategoryNavLinks } from "@/components/layout/category-nav-links";
 import { NavItem } from "@/components/layout/nav-item";
 import { Button, ButtonLink } from "@/components/ui/button";
-import { AI_ANALYSIS_HREF, CATEGORY_COLUMN_TITLE, CONCERN_LINKS, PRIMARY_LINKS, SHOP_COLUMNS } from "@/config/navigation";
+import {
+  AI_ANALYSIS_HREF,
+  CATEGORY_COLUMN_TITLE,
+  CONCERN_LINKS,
+  DEALS_LINK,
+  PRIMARY_LINKS,
+  SHOP_COLUMNS,
+} from "@/config/navigation";
 import { useLogout } from "@/features/auth/hooks/use-logout";
 import { useAuthStore } from "@/stores/auth.store";
 
@@ -63,6 +70,21 @@ export function MobileDrawer({ open, onClose }: MobileDrawerProps) {
             </span>
           </Link>
 
+          <Link
+            href={DEALS_LINK.href}
+            onClick={onClose}
+            className="-mt-3 flex items-center gap-3 rounded-card border border-brand-200 bg-lavender px-4 py-3 text-ink transition-colors hover:border-brand-300"
+          >
+            <span className="flex size-9 items-center justify-center rounded-full bg-surface text-brand-600 shadow-xs">
+              <BadgePercent aria-hidden="true" className="size-4.5" />
+            </span>
+            <span className="flex flex-1 flex-col">
+              <span className="text-[0.9375rem] font-bold">{DEALS_LINK.label}</span>
+              <span className="text-xs text-muted">Today&apos;s best beauty offers</span>
+            </span>
+            <ChevronRight aria-hidden="true" className="size-4 text-brand-600" />
+          </Link>
+
           <section className="flex flex-col gap-2">
             <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">{CATEGORY_COLUMN_TITLE}</h2>
             <ul className="flex flex-col">
@@ -102,7 +124,7 @@ export function MobileDrawer({ open, onClose }: MobileDrawerProps) {
           </section>
 
           <ul className="flex flex-col border-t border-line pt-4">
-            {PRIMARY_LINKS.filter((link) => link.href !== AI_ANALYSIS_HREF).map((link) => (
+            {PRIMARY_LINKS.filter((link) => link !== DEALS_LINK).map((link) => (
               <li key={link.label}>
                 <NavItem link={link} onNavigate={onClose} className="flex items-center py-2.5 text-[0.9375rem] font-semibold text-ink" />
               </li>

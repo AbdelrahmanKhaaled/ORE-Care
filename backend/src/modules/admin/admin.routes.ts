@@ -6,6 +6,8 @@ import { requireRole } from '../../common/middlewares/role.middleware.js';
 import { validate } from '../../common/middlewares/validation.middleware.js';
 import { createAuditRoutes } from '../audit/audit.routes.js';
 import type { AuditController } from '../audit/audit.controller.js';
+import type { AdminBannersController } from '../banners/banners.controller.js';
+import { createAdminBannersRoutes } from '../banners/banners.routes.js';
 import type { AdminCouponsController } from '../coupons/coupons.controller.js';
 import { createAdminCouponsRoutes } from '../coupons/coupons.routes.js';
 import type { AdminLoyaltyController } from '../loyalty/loyalty.controller.js';
@@ -17,6 +19,7 @@ import type { UploadsController } from '../uploads/uploads.controller.js';
 import { createUploadsRoutes } from '../uploads/uploads.routes.js';
 import type { AnalyticsController } from './analytics/analytics.controller.js';
 import type { AdminBrandsController } from './brands/brands.controller.js';
+import type { AdminCartsController } from './carts/carts.controller.js';
 import type { AdminCategoriesController } from './categories/categories.controller.js';
 import type { DashboardController } from './dashboard/dashboard.controller.js';
 import type { AdminInventoryController } from './inventory/inventory.controller.js';
@@ -25,6 +28,7 @@ import type { AdminProductsController } from './products/products.controller.js'
 import type { AdminReviewsController } from './reviews/reviews.controller.js';
 import type { AdminUsersController } from './users/users.controller.js';
 import {
+  abandonedCartListQuerySchema,
   adminOrderListQuerySchema,
   adminOrderStatusSchema,
   analyticsQuerySchema,
@@ -80,10 +84,12 @@ export interface AdminControllers {
   inventory: AdminInventoryController;
   reviews: AdminReviewsController;
   analytics: AnalyticsController;
+  carts: AdminCartsController;
   permissions: PermissionsController;
   audit: AuditController;
   loyalty: AdminLoyaltyController;
   coupons: AdminCouponsController;
+  banners: AdminBannersController;
   uploads: UploadsController;
 }
 
@@ -112,10 +118,12 @@ export function createAdminRoutes(
     inventory,
     reviews,
     analytics,
+    carts,
     permissions,
     audit,
     loyalty,
     coupons,
+    banners,
     uploads,
   } = controllers;
 
@@ -126,6 +134,7 @@ export function createAdminRoutes(
   router.use(createAuditRoutes(audit, permit));
   router.use(createAdminLoyaltyRoutes(loyalty, permit));
   router.use(createAdminCouponsRoutes(coupons, permit));
+  router.use(createAdminBannersRoutes(banners, permit));
   router.use(createUploadsRoutes(uploads, permit));
 
   // ---------------------------------------------------------------------------
@@ -423,6 +432,60 @@ export function createAdminRoutes(
     brands.update,
   );
   router.delete('/brands/:id', permit(PermissionCode.BRANDS_DELETE), validate({ params: idParamSchema }), brands.remove);
+
+  // ---------------------------------------------------------------------------
+  // Abandoned carts
+  // ---------------------------------------------------------------------------
+
+  /**
+   * @openapi
+   * /admin/carts/abandoned:
+   *   get:
+   *     summary: Abandoned carts, most recently abandoned first
+   *     description: >
+   *       A cart is abandoned 1 hour after its last product addition (adding an item or adding more of it,
+   *       including reorders) while it still has items and belongs to a non-deleted customer. Quantity edits,
+   *       removals and coupons do not restart the timer; checkout empties the cart, so ordered carts drop out.
+   *       Values use today's prices after product discounts.
+   *     tags: [Admin]
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - { in: query, name: page, schema: { type: integer, default: 1 } }
+   *       - { in: query, name: limit, schema: { type: integer, default: 20, maximum: 100 } }
+   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: Customer name, phone or email }
+   *     responses:
+   *       200:
+   *         description: "Paginated { cartId, customer, itemCount, totalUnits, currentSubtotal, unavailableItemCount, currency, lastActivityAt, abandonedSince }"
+   *       401:
+   *         $ref: '#/components/responses/AdminUnauthorized'
+   *       403:
+   *         description: Not an admin, or missing CARTS_VIEW
+   *       422:
+   *         description: Invalid query
+   * /admin/carts/abandoned/{id}:
+   *   get:
+   *     summary: One abandoned cart with its customer, items at today's prices, totals and coupon
+   *     tags: [Admin]
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - { in: path, name: id, required: true, schema: { type: string, format: uuid }, description: Cart ID }
+   *     responses:
+   *       200:
+   *         description: Abandoned cart
+   *       403:
+   *         description: Not an admin, or missing CARTS_VIEW
+   *       404:
+   *         description: No such cart, or the cart is not abandoned right now
+   */
+  router.get(
+    '/carts/abandoned',
+    permit(PermissionCode.CARTS_VIEW),
+    validate({ query: abandonedCartListQuerySchema }),
+    carts.listAbandoned,
+  );
+  router.get('/carts/abandoned/:id', permit(PermissionCode.CARTS_VIEW), validate({ params: idParamSchema }), carts.getAbandoned);
 
   // ---------------------------------------------------------------------------
   // Orders

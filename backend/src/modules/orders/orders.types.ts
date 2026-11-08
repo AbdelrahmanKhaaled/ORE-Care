@@ -15,6 +15,7 @@ export interface OrderPaymentSummary {
 }
 
 export interface OrderSummaryResponse {
+  fulfillmentType: FulfillmentType;
   id: string;
   orderNumber: string;
   status: OrderStatus;
@@ -84,6 +85,13 @@ export interface OrderCouponSnapshot {
 }
 
 export interface OrderDetailResponse {
+  pickup: { branchId: string; branchName: string; branchAddress: string; pickupCode: string;
+    estimatedReadyAt: Date | string | null; readyAt: Date | string | null; pickedUpAt: Date | string | null } | null;
+  erpStatus: { status: string; attempts: number; lastError: string | null; acceptedAt: Date | string | null } | null;
+  shipment: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null;
+    trackingUrl: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null } | null;
+  returnRequest: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: Date | string } | null;
+  canRequestReturn: boolean;
   id: string;
   orderNumber: string;
   status: OrderStatus;
@@ -184,7 +192,7 @@ export interface OrderPreviewResponse {
   loyaltyDiscountAmount: number;
   totalAmount: number;
   loyalty: CheckoutLoyaltyQuote;
-  deliveryAddress: OrderAddressSnapshot;
+  deliveryAddress: OrderAddressSnapshot | null;
   items: OrderPreviewItem[];
 }
 
@@ -199,7 +207,8 @@ export interface PaginatedOrdersResponse {
 }
 
 export interface CreateOrderInput {
-  addressId: string;
+  fulfillmentType?: FulfillmentType;
+  addressId?: string;
   notes?: string;
   /** Points the customer wants to spend; validated against their live balance server-side. */
   loyaltyPoints?: number;

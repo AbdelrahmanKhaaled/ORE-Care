@@ -1,0 +1,25 @@
+{
+  "date": "2026-11-04",
+  "prismaValidation": "passed",
+  "prismaGeneration": "passed",
+  "schemaMigrationDiff": "passed; SQL generated, not executed against a database",
+  "typechecks": "all workspaces passed",
+  "lint": "passed; two existing dashboard warnings",
+  "tests": {
+    "backend": {
+      "passed": 995,
+      "failed": 0
+    },
+    "dashboard": {
+      "passed": 118,
+      "failed": 0
+    },
+    "customer": {
+      "passed": 595,
+      "failed": 0
+    }
+  },
+  "finalFocusedBackendTests": 110,
+  "liveProviderCalls": false,
+  "liveDatabaseMigrationApplied": false
+}

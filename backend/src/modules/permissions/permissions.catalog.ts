@@ -75,6 +75,18 @@ export const PERMISSION_CATALOG: readonly CatalogModule[] = [
     ],
   },
   {
+    code: 'BANNERS',
+    name: 'Banners',
+    description: 'Home page slider banners',
+    sortOrder: 55,
+    permissions: [
+      { code: 'BANNERS_VIEW', name: 'View Banners', description: 'List and read banners' },
+      { code: 'BANNERS_CREATE', name: 'Create Banners', description: 'Create banners' },
+      { code: 'BANNERS_UPDATE', name: 'Update Banners', description: 'Edit, schedule and reorder banners' },
+      { code: 'BANNERS_DELETE', name: 'Delete Banners', description: 'Delete banners' },
+    ],
+  },
+  {
     code: 'ORDERS',
     name: 'Orders',
     description: 'Customer orders',
@@ -82,6 +94,19 @@ export const PERMISSION_CATALOG: readonly CatalogModule[] = [
     permissions: [
       { code: 'ORDERS_VIEW', name: 'View Orders', description: 'List and read orders' },
       { code: 'ORDERS_UPDATE_STATUS', name: 'Update Order Status', description: 'Move an order to the next status' },
+    ],
+  },
+  {
+    code: 'CARTS',
+    name: 'Carts',
+    description: 'Customer carts and abandoned carts',
+    sortOrder: 62,
+    permissions: [
+      {
+        code: 'CARTS_VIEW',
+        name: 'View Carts',
+        description: 'List abandoned carts and read their customer, items and value',
+      },
     ],
   },
   {
@@ -167,8 +192,13 @@ export const PermissionCode = {
   BRANDS_CREATE: 'BRANDS_CREATE',
   BRANDS_UPDATE: 'BRANDS_UPDATE',
   BRANDS_DELETE: 'BRANDS_DELETE',
+  BANNERS_VIEW: 'BANNERS_VIEW',
+  BANNERS_CREATE: 'BANNERS_CREATE',
+  BANNERS_UPDATE: 'BANNERS_UPDATE',
+  BANNERS_DELETE: 'BANNERS_DELETE',
   ORDERS_VIEW: 'ORDERS_VIEW',
   ORDERS_UPDATE_STATUS: 'ORDERS_UPDATE_STATUS',
+  CARTS_VIEW: 'CARTS_VIEW',
   COUPONS_VIEW: 'COUPONS_VIEW',
   COUPONS_CREATE: 'COUPONS_CREATE',
   COUPONS_UPDATE: 'COUPONS_UPDATE',

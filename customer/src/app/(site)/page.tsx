@@ -7,11 +7,14 @@ import { HomeOffer } from "@/features/home/components/home-offer";
 import { HomeRoutine } from "@/features/home/components/home-routine";
 import { HomeSteps } from "@/features/home/components/home-steps";
 
+/** Keeps the hero banners in step with the dashboard (matches `BANNERS_REVALIDATE_SECONDS`). */
+export const revalidate = 60;
+
 export default function HomePage() {
   return (
     <>
       <HomeHero />
-      <div className="flex flex-col gap-14 pt-12 sm:gap-20 sm:pt-16">
+      <div className="flex flex-col gap-14 pt-8 sm:gap-20 sm:pt-10">
         <HomeCategories />
         <HomeOffer />
         <HomeFeatured />

@@ -69,7 +69,7 @@ describe('Loyalty points', () => {
 
   beforeEach(() => {
     db = createInMemoryOrdersPrisma();
-    app = createApp({ config: env, appInfo, prisma: db as unknown as PrismaClient });
+    app = createApp({ config: env, appInfo, prisma: db as unknown as PrismaClient, orderIntegration: { async confirm() {}, async ensureShipment() {} } });
     loyalty = new LoyaltyService(new LoyaltyRepository(db as unknown as PrismaClient));
     customer = seedUser(db, 'CUSTOMER', 'Sarah Nour');
     otherCustomer = seedUser(db, 'CUSTOMER', 'Ahmed Ali');

@@ -102,7 +102,7 @@ function OrderSuccess({ order }: { order: OrderDetail }) {
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Order placed successfully!</h1>
         <p className="text-[0.9375rem] text-muted">
-          Your beauty products are being prepared with care. We&apos;ll confirm your order and deliver it to you soon.
+          {order.fulfillmentType === "PICKUP" ? "We will confirm your order and notify you of your collection branch." : "Your beauty products are being prepared with care. We?ll confirm your order and deliver it to you soon."}
         </p>
       </div>
 

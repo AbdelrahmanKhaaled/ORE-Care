@@ -82,4 +82,10 @@ export const adminKeys = {
     list: (query: object) => ["admin", "brands", "list", query] as const,
     detail: (id: string | null) => ["admin", "brands", "detail", id] as const,
   },
+
+  banners: {
+    all: ["admin", "banners"] as const,
+    list: () => ["admin", "banners", "list"] as const,
+    detail: (id: string | null) => ["admin", "banners", "detail", id] as const,
+  },
 };

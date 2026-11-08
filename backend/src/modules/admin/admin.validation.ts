@@ -292,6 +292,8 @@ export type UpdateBrandBodyInput = z.infer<typeof updateBrandSchema>;
 export const ADMIN_ORDER_TARGET_STATUSES = [
   OrderStatus.CONFIRMED,
   OrderStatus.PREPARING,
+  OrderStatus.READY_FOR_PICKUP,
+  OrderStatus.PICKED_UP,
   OrderStatus.OUT_FOR_DELIVERY,
   OrderStatus.DELIVERED,
   OrderStatus.CANCELLED,
@@ -366,6 +368,18 @@ export const reviewStatusSchema = z.object({
 });
 
 export type ReviewStatusBodyInput = z.infer<typeof reviewStatusSchema>;
+
+// -----------------------------------------------------------------------------
+// Abandoned carts
+// -----------------------------------------------------------------------------
+
+/** `search` matches the customer's name, phone or email, like the users list. */
+export const abandonedCartListQuerySchema = z.object({
+  ...paginationFields,
+  search: searchField,
+});
+
+export type AbandonedCartListQueryInput = z.infer<typeof abandonedCartListQuerySchema>;
 
 // -----------------------------------------------------------------------------
 // Analytics

@@ -52,7 +52,7 @@ describe('Orders Module Integration Tests', () => {
 
   beforeEach(() => {
     db = createInMemoryOrdersPrisma();
-    app = createApp({ config: env, appInfo, prisma: db as unknown as PrismaClient });
+    app = createApp({ config: env, appInfo, prisma: db as unknown as PrismaClient, orderIntegration: { async confirm() {}, async ensureShipment() {} } });
     customer = seedUser(db, 'CUSTOMER', 'Sarah Nour');
     otherCustomer = seedUser(db, 'CUSTOMER', 'Ahmed Ali');
     admin = seedUser(db, 'ADMIN');
@@ -303,6 +303,7 @@ describe('Orders Module Integration Tests', () => {
         id: expect.any(String),
         orderNumber: expect.any(String),
         status: 'PENDING',
+        fulfillmentType: 'DELIVERY',
         totalAmount: 800.97,
         currency: 'SAR',
         itemCount: 2,
@@ -357,7 +358,7 @@ describe('Orders Module Integration Tests', () => {
 
     it('admin cancels any PENDING order with a reason and no inventory movements', async () => {
       const order = await placeDefaultOrder();
-      const { service } = createOrdersModule({ database: db as unknown as PrismaClient });
+      const { service } = createOrdersModule({ integration: { async confirm() {}, async ensureShipment() {} }, database: db as unknown as PrismaClient });
 
       const detail = await service.cancelOrderAsAdmin(admin.id, order.id, 'Customer unreachable');
 
@@ -376,7 +377,7 @@ describe('Orders Module Integration Tests', () => {
     it('admin cannot cancel a CONFIRMED order (409)', async () => {
       const order = await placeDefaultOrder();
       await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
-      const { service } = createOrdersModule({ database: db as unknown as PrismaClient });
+      const { service } = createOrdersModule({ integration: { async confirm() {}, async ensureShipment() {} }, database: db as unknown as PrismaClient });
 
       await expect(service.cancelOrderAsAdmin(admin.id, order.id)).rejects.toMatchObject({ statusCode: 409 });
       expect(db.state.orders[0]?.status).toBe('CONFIRMED');
@@ -1140,7 +1141,7 @@ describe('Orders Module Integration Tests', () => {
     it('notifies the order owner, not the admin, when an admin cancels', async () => {
       const order = await placeDefaultOrder();
       const notifications = createNotificationsModule({ database: db as unknown as PrismaClient }).service;
-      const { service } = createOrdersModule({ database: db as unknown as PrismaClient, notifications });
+      const { service } = createOrdersModule({ integration: { async confirm() {}, async ensureShipment() {} }, database: db as unknown as PrismaClient, notifications });
 
       await service.cancelOrderAsAdmin(admin.id, order.id, 'Customer unreachable');
 
@@ -1217,7 +1218,7 @@ describe('Orders Module Integration Tests', () => {
         database: db as unknown as PrismaClient,
         providers: [rejecting, throwing],
       }).service;
-      const { service } = createOrdersModule({ database: db as unknown as PrismaClient, notifications });
+      const { service } = createOrdersModule({ integration: { async confirm() {}, async ensureShipment() {} }, database: db as unknown as PrismaClient, notifications });
 
       const detail = await service.confirmOrder(admin.id, order.id);
 
@@ -1231,7 +1232,7 @@ describe('Orders Module Integration Tests', () => {
       const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
       const order = await placeDefaultOrder();
       const notifications = { notifySafely: vi.fn().mockRejectedValue(new Error('unexpected')) };
-      const { service } = createOrdersModule({ database: db as unknown as PrismaClient, notifications });
+      const { service } = createOrdersModule({ integration: { async confirm() {}, async ensureShipment() {} }, database: db as unknown as PrismaClient, notifications });
 
       const detail = await service.cancelOrderAsAdmin(admin.id, order.id);
 

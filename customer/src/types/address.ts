@@ -20,9 +20,13 @@ export interface Address {
   } | null;
 }
 
-/** Body of `POST /users/addresses`; `PATCH` accepts the same fields. */
+/**
+ * Body of `POST /users/addresses`; `PATCH` accepts the same fields. City and area are typed by the
+ * customer: the backend reuses a matching place or adds a new one.
+ */
 export interface AddressInput {
-  areaId: string;
+  cityName: string;
+  areaName: string;
   label: string;
   recipientName: string;
   recipientPhone: string;
@@ -34,7 +38,7 @@ export interface AddressInput {
   isDefault: boolean;
 }
 
-/** `GET /users/delivery-areas`: active cities with their deliverable areas. */
+/** `GET /users/delivery-areas`: active cities with their deliverable areas, offered as suggestions. */
 export interface DeliveryCity {
   id: string;
   name: string;

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import * as React from "react";
 import { RotateCwIcon } from "lucide-react";
 import { useOrders } from "../hooks/use-orders";
@@ -20,6 +21,7 @@ const PAGE_SIZE = 10;
 export function OrdersView() {
   const [filters, setFilters] = React.useState<OrderFilterValues>(EMPTY_ORDER_FILTERS);
   const [applied, setApplied] = React.useState<OrderFilterValues>(EMPTY_ORDER_FILTERS);
+  const [fulfillmentType, setFulfillmentType] = React.useState<"DELIVERY" | "PICKUP" | undefined>();
   const [page, setPage] = React.useState(1);
   const debouncedSearch = useDebouncedValue(applied.search.trim());
 
@@ -40,12 +42,13 @@ export function OrdersView() {
   const query = React.useMemo<OrderListQuery>(
     () => ({
       page,
+      fulfillmentType,
       limit: PAGE_SIZE,
       status: applied.status || undefined,
       search: debouncedSearch || undefined,
       ...toDateRange(applied.from, applied.to),
     }),
-    [page, applied.status, applied.from, applied.to, debouncedSearch]
+    [page, fulfillmentType, applied.status, applied.from, applied.to, debouncedSearch]
   );
 
   const { data, isPending, error, refetch, isFetching, isPlaceholderData } = useOrders(query);
@@ -70,6 +73,14 @@ export function OrdersView() {
         }
       />
 
+      <Link href="/orders/returns" className="w-fit text-sm font-semibold underline">Return Requests</Link>
+      <div className="flex flex-wrap gap-2" aria-label="Fulfillment filter">
+        {([undefined, "DELIVERY", "PICKUP"] as const).map((type) => <BrandButton key={type ?? "all"} size="sm"
+          variant={fulfillmentType === type ? "primary" : "outline"} aria-pressed={fulfillmentType === type}
+          onClick={() => { setFulfillmentType(type); setPage(1); }}>
+          {type === undefined ? "All fulfillment" : type === "PICKUP" ? "Pickup" : "Delivery"}
+        </BrandButton>)}
+      </div>
       <OrderStatusTabs
         selectedStatus={filters.status}
         onSelectStatus={(status) => handleFiltersChange({ ...filters, status })}

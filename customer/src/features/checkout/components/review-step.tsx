@@ -85,19 +85,19 @@ export function ReviewStep({
         </ul>
       </Section>
 
-      <Section title="Delivery method" id="review-method-heading">
+      <Section title="Fulfillment method" id="review-method-heading">
         <div className="flex items-center gap-3 rounded-panel border border-brand-500 bg-brand-50/60 p-4">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand-gradient text-white">
             <Truck aria-hidden="true" className="size-5" />
           </span>
           <span className="flex flex-col">
-            <span className="font-bold text-ink">Home delivery</span>
-            <span className="text-sm text-muted">Delivered to your address. Store pickup isn&apos;t available online yet.</span>
+            <span className="font-bold text-ink">{preview.fulfillmentType === "PICKUP" ? "Branch pickup" : "Home delivery"}</span>
+            <span className="text-sm text-muted">{preview.fulfillmentType === "PICKUP" ? "We will notify you of your collection branch after confirmation." : "Delivered to your address."}</span>
           </span>
         </div>
       </Section>
 
-      <Section
+      {address ? <Section
         title="Delivery address"
         id="review-address-heading"
         action={
@@ -119,6 +119,8 @@ export function ReviewStep({
           </span>
         </div>
       </Section>
+
+      : null}
 
       <Section title="Payment method" id="review-payment-heading">
         <fieldset aria-describedby={paymentError ? "payment-error" : undefined} className="flex flex-col gap-3">

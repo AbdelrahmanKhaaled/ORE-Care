@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import * as React from "react";
 import { CheckIcon, PackageIcon, TruckIcon, XIcon, type LucideIcon } from "lucide-react";
 import { BrandButton } from "@/design-system/components/buttons";
@@ -17,6 +18,8 @@ const ACTION_ICON: Record<AdminOrderTransition, LucideIcon> = {
   OUT_FOR_DELIVERY: TruckIcon,
   DELIVERED: CheckIcon,
   CANCELLED: XIcon,
+  READY_FOR_PICKUP: PackageIcon,
+  PICKED_UP: CheckIcon,
 };
 
 const TONE_VARIANT = {
@@ -26,7 +29,7 @@ const TONE_VARIANT = {
 } as const;
 
 interface OrderStatusActionsProps {
-  order: { id: string; orderNumber: string; status: OrderStatus };
+  order: { id: string; orderNumber: string; status: OrderStatus; fulfillmentType?: "DELIVERY" | "PICKUP" };
   /** `compact` fits a table cell: small buttons and an icon-only cancel. */
   variant?: "default" | "compact";
   className?: string;
@@ -35,11 +38,12 @@ interface OrderStatusActionsProps {
 }
 
 export function OrderStatusActions({ order, variant = "default", className, emptyFallback = null }: OrderStatusActionsProps) {
+  const router = useRouter();
   const canUpdate = useCan("orders.update");
   const canCancel = useCan("orders.cancel");
   const [active, setActive] = React.useState<OrderStatusAction | null>(null);
 
-  const actions = getOrderActions(order.status).filter((action) =>
+  const actions = getOrderActions(order.status, order.fulfillmentType).filter((action) =>
     action.permission === "orders.cancel" ? canCancel : canUpdate
   );
 
@@ -60,7 +64,7 @@ export function OrderStatusActions({ order, variant = "default", className, empt
               size={iconOnly ? "iconSm" : compact ? "xs" : "sm"}
               className={cn(iconOnly && "size-7")}
               title={iconOnly ? `${action.label} ${order.orderNumber}` : undefined}
-              onClick={() => setActive(action)}
+              onClick={() => action.target === "CONFIRMED" && compact ? router.push(`/orders/${order.id}`) : setActive(action)}
               leftIcon={<Icon className={compact ? "size-3" : "size-3.5"} aria-hidden="true" />}
             >
               {iconOnly ? null : action.label}

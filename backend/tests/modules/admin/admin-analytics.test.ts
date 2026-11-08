@@ -84,8 +84,67 @@ describe('Admin Module – analytics', () => {
     ]);
     db.order!.findMany!.mockResolvedValue([]);
     db.user!.findMany!.mockResolvedValue([]);
+    db.orderDelivery!.findMany!.mockResolvedValue([]);
 
     app = buildFullApp(db);
+  });
+
+  it('ranks cities and their areas by delivery orders, merging differently typed names', async () => {
+    const delivery = (cityName: string, areaName: string, status: string, totalAmount: string) => ({
+      cityName,
+      areaName,
+      order: { status, totalAmount },
+    });
+    db.orderDelivery!.findMany!.mockResolvedValue([
+      delivery('Riyadh', 'Al Olaya', 'DELIVERED', '200.00'),
+      delivery(' riyadh ', 'al olaya', 'PENDING', '50.00'),
+      delivery('RIYADH', 'Al Malqa', 'DELIVERED', '100.00'),
+      delivery('Cairo', 'Maadi', 'DELIVERED', '75.50'),
+      delivery('Jeddah', 'Al Rawdah', 'CONFIRMED', '20.00'),
+    ]);
+
+    const res = await getAnalytics('?top=2&from=2026-09-01&to=2026-09-30');
+
+    expect(res.body.data.locationStatistics).toEqual({
+      totalOrders: 5,
+      cityCount: 3,
+      areaCount: 4,
+      cities: [
+        {
+          name: 'Riyadh',
+          orders: 3,
+          completedOrders: 2,
+          revenue: 300,
+          areas: [
+            { name: 'Al Olaya', orders: 2, completedOrders: 1, revenue: 200 },
+            { name: 'Al Malqa', orders: 1, completedOrders: 1, revenue: 100 },
+          ],
+        },
+        {
+          name: 'Cairo',
+          orders: 1,
+          completedOrders: 1,
+          revenue: 75.5,
+          areas: [{ name: 'Maadi', orders: 1, completedOrders: 1, revenue: 75.5 }],
+        },
+      ],
+    });
+    expect(db.orderDelivery!.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          order: {
+            status: { not: 'CANCELLED' },
+            placedAt: { gte: new Date('2026-09-01'), lte: new Date('2026-09-30') },
+          },
+        },
+      }),
+    );
+  });
+
+  it('returns empty location statistics when there are no delivery orders', async () => {
+    const res = await getAnalytics();
+
+    expect(res.body.data.locationStatistics).toEqual({ totalOrders: 0, cityCount: 0, areaCount: 0, cities: [] });
   });
 
   it('returns the sales summary', async () => {

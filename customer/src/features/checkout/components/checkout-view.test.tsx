@@ -79,6 +79,35 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+describe("Pickup checkout", () => {
+  it("allows pickup without an address and leaves branch selection to staff", async () => {
+    addressService.getAddresses.mockResolvedValue([]);
+    orderService.previewOrder.mockResolvedValue(preview({ fulfillmentType: "PICKUP", deliveryAddress: null }));
+    renderCheckout();
+    const pickup = await main().findByRole("radio", { name: "Pickup" });
+    fireEvent.click(pickup);
+    expect(main().getByText(/Our team will select your collection branch/)).toBeTruthy();
+    fireEvent.click(continueButton());
+    await main().findByRole("heading", { name: "Products" });
+    expect(orderService.previewOrder).toHaveBeenCalledWith(undefined, 0, "PICKUP");
+    expect(main().queryByRole("heading", { name: "Delivery address" })).toBeNull();
+    expect(main().queryByRole("combobox")).toBeNull();
+    fireEvent.click(placeButton());
+    await waitFor(() => expect(orderService.placeOrder).toHaveBeenCalledWith({ fulfillmentType: "PICKUP", notes: undefined, couponCode: null }));
+  });
+
+  it("restores address validation when switching from pickup to delivery", async () => {
+    addressService.getAddresses.mockResolvedValue([]);
+    renderCheckout();
+    fireEvent.click(await main().findByRole("radio", { name: "Pickup" }));
+    fireEvent.click(main().getByRole("radio", { name: "Delivery" }));
+    await waitFor(() => expect((continueButton() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(continueButton());
+    expect(await main().findByText("Choose a delivery address or add a new one to continue.")).toBeTruthy();
+    expect(orderService.placeOrder).not.toHaveBeenCalled();
+  });
+});
+
 describe("CheckoutView cart gates", () => {
   it("shows a skeleton, then the address step", async () => {
     renderCheckout();
@@ -167,8 +196,8 @@ describe("CheckoutView address step", () => {
     expect(form.getByLabelText("Street address").getAttribute("aria-invalid")).toBe("true");
     expect(addressService.createAddress).not.toHaveBeenCalled();
 
-    fireEvent.change(form.getByLabelText("City"), { target: { value: "city-cairo" } });
-    fireEvent.change(form.getByLabelText("Area"), { target: { value: "area-nasr" } });
+    fireEvent.change(form.getByLabelText("City"), { target: { value: "Riyadh" } });
+    fireEvent.change(form.getByLabelText("Area"), { target: { value: "Al Olaya" } });
     fireEvent.change(form.getByLabelText("Street address"), { target: { value: "Abbas El Akkad" } });
     fireEvent.change(form.getByLabelText("Building"), { target: { value: "15" } });
     addressService.getAddresses.mockResolvedValue([created]);
@@ -176,10 +205,16 @@ describe("CheckoutView address step", () => {
 
     await waitFor(() =>
       expect(addressService.createAddress).toHaveBeenCalledWith(
-        expect.objectContaining({ areaId: "area-nasr", recipientPhone: "+201000000011", street: "Abbas El Akkad", floor: null }),
+        expect.objectContaining({
+          cityName: "Riyadh",
+          areaName: "Al Olaya",
+          recipientPhone: "+201000000011",
+          street: "Abbas El Akkad",
+          floor: null,
+        }),
       ),
     );
-    expect(addressService.createAddress.mock.calls[0]?.[0]).not.toHaveProperty("cityId");
+    expect(addressService.createAddress.mock.calls[0]?.[0]).not.toHaveProperty("areaId");
     const radio = (await main().findByRole("radio", { name: /^Home/ })) as HTMLInputElement;
     expect(radio.checked).toBe(true);
   });
@@ -192,10 +227,13 @@ describe("CheckoutView address step", () => {
     fireEvent.click(await main().findByRole("button", { name: "Edit Home address" }));
     const form = within(await main().findByRole("form", { name: "Edit address" }));
     await form.findByLabelText("City");
-    expect((form.getByLabelText("City") as HTMLSelectElement).value).toBe("city-cairo");
+    expect((form.getByLabelText("City") as HTMLInputElement).value).toBe("Cairo");
     fireEvent.click(form.getByRole("button", { name: "Save changes" }));
     expect(await form.findByText("Building is too long")).toBeTruthy();
-    expect(addressService.updateAddress).toHaveBeenCalledWith("addr-1", expect.objectContaining({ areaId: "area-nasr" }));
+    expect(addressService.updateAddress).toHaveBeenCalledWith(
+      "addr-1",
+      expect.objectContaining({ cityName: "Cairo", areaName: "Nasr City" }),
+    );
   });
 });
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { OrderStatus } from '../../generated/prisma/enums.js';
+import { FulfillmentType, OrderStatus } from '../../generated/prisma/enums.js';
 
 const uuidField = (label: string) =>
   z
@@ -11,7 +11,9 @@ const uuidField = (label: string) =>
 const orderStatusValues = Object.values(OrderStatus) as [OrderStatus, ...OrderStatus[]];
 
 export const createOrderSchema = z.object({
-  addressId: uuidField('Address ID'),
+  fulfillmentType: z.enum(FulfillmentType).default(FulfillmentType.DELIVERY),
+  addressId: uuidField('Address ID').optional(),
+  branchId: z.never({ message: 'The collection branch is selected by an administrator' }).optional(),
   notes: z
     .string({ message: 'Notes must be a string' })
     .trim()
@@ -31,7 +33,19 @@ export const createOrderSchema = z.object({
     .transform((value) => value.toUpperCase() || null)
     .nullable()
     .optional(),
+}).superRefine((data, ctx) => {
+  if (data.fulfillmentType === FulfillmentType.DELIVERY && !data.addressId) {
+    ctx.addIssue({ code: 'custom', path: ['addressId'], message: 'Address ID is required for delivery' });
+  }
+  if (data.fulfillmentType === FulfillmentType.PICKUP && data.addressId) {
+    ctx.addIssue({ code: 'custom', path: ['addressId'], message: 'Pickup orders do not use a delivery address' });
+  }
 });
+
+export const pickupConfigurationSchema = z.object({
+  branchId: uuidField('Branch ID'),
+  estimatedReadyAt: z.coerce.date().min(new Date(0)).optional(),
+}).strict();
 
 export type CreateOrderBodyInput = z.infer<typeof createOrderSchema>;
 
@@ -133,6 +147,7 @@ export const adminOrderListQuerySchema = z
   .object({
     ...paginationFields,
     status: z.enum(orderStatusValues).optional(),
+    fulfillmentType: z.enum(FulfillmentType).optional(),
     search: z.string().trim().min(1, 'Search cannot be empty').max(100, 'Search cannot exceed 100 characters').optional(),
     from: z.coerce.date({ message: 'From must be a valid date' }).optional(),
     to: z.coerce.date({ message: 'To must be a valid date' }).optional(),

@@ -1,7 +1,8 @@
 import { UserStatus } from '../../../generated/prisma/enums.js';
-import type { AnalyticsResponse } from '../admin.types.js';
+import { COMPLETED_ORDER_STATUSES } from '../dashboard/dashboard.repository.js';
+import type { AnalyticsResponse, LocationStat } from '../admin.types.js';
 import type { AnalyticsQueryInput } from '../admin.validation.js';
-import type { AnalyticsRepository, DateRange, ProductSales } from './analytics.repository.js';
+import type { AnalyticsRepository, DateRange, DeliveryLocationEntry, ProductSales } from './analytics.repository.js';
 import { buildSalesTrend } from './analytics.trend.js';
 
 type Label = { id: string; code: string; name: string };
@@ -12,14 +13,16 @@ export class AnalyticsService {
   async getAnalytics(query: AnalyticsQueryInput): Promise<AnalyticsResponse> {
     const range: DateRange = { from: query.from, to: query.to };
 
-    const [salesSummary, productSales, customerStatistics, skinStatistics, orderTimeline, signups] = await Promise.all([
-      this.getSalesSummary(range),
-      this.analyticsRepository.getProductSales(range),
-      this.getCustomerStatistics(range),
-      this.getSkinStatistics(),
-      this.analyticsRepository.getOrderTimeline(range),
-      this.analyticsRepository.getCustomerSignupDates(range),
-    ]);
+    const [salesSummary, productSales, customerStatistics, skinStatistics, orderTimeline, signups, locations] =
+      await Promise.all([
+        this.getSalesSummary(range),
+        this.analyticsRepository.getProductSales(range),
+        this.getCustomerStatistics(range),
+        this.getSkinStatistics(),
+        this.analyticsRepository.getOrderTimeline(range),
+        this.analyticsRepository.getCustomerSignupDates(range),
+        this.analyticsRepository.getDeliveryLocations(range),
+      ]);
 
     return {
       range: { from: query.from ?? null, to: query.to ?? null },
@@ -29,6 +32,7 @@ export class AnalyticsService {
       topCategories: await this.getTopCategories(productSales, query.top),
       customerStatistics,
       skinStatistics,
+      locationStatistics: buildLocationStatistics(locations, query.top),
     };
   }
 
@@ -132,6 +136,58 @@ function withLabels(counts: Array<{ id: string; count: number }>, labels: Label[
       return label ? [{ ...label, count: c.count }] : [];
     })
     .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+}
+
+/** Customers type city and area names, so "Riyadh", " riyadh" and "RIYADH" count as one place. */
+function locationKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+}
+
+function byOrders(a: LocationStat, b: LocationStat): number {
+  return b.orders - a.orders || b.revenue - a.revenue || a.name.localeCompare(b.name);
+}
+
+/** Ranks the top cities by order count, each with its top areas. */
+function buildLocationStatistics(entries: DeliveryLocationEntry[], top: number): AnalyticsResponse['locationStatistics'] {
+  const completed = new Set<string>(COMPLETED_ORDER_STATUSES);
+  const cities = new Map<string, LocationStat & { areas: Map<string, LocationStat> }>();
+  let areaCount = 0;
+
+  const add = (stat: LocationStat, entry: DeliveryLocationEntry) => {
+    stat.orders += 1;
+    if (completed.has(entry.status)) {
+      stat.completedOrders += 1;
+      stat.revenue = round2(stat.revenue + entry.totalAmount);
+    }
+  };
+
+  for (const entry of entries) {
+    const cityKey = locationKey(entry.cityName);
+    let city = cities.get(cityKey);
+    if (!city) {
+      city = { name: entry.cityName.trim(), orders: 0, completedOrders: 0, revenue: 0, areas: new Map() };
+      cities.set(cityKey, city);
+    }
+    const areaKey = locationKey(entry.areaName);
+    let area = city.areas.get(areaKey);
+    if (!area) {
+      area = { name: entry.areaName.trim(), orders: 0, completedOrders: 0, revenue: 0 };
+      city.areas.set(areaKey, area);
+      areaCount += 1;
+    }
+    add(city, entry);
+    add(area, entry);
+  }
+
+  return {
+    totalOrders: entries.length,
+    cityCount: cities.size,
+    areaCount,
+    cities: [...cities.values()]
+      .sort(byOrders)
+      .slice(0, top)
+      .map(({ areas, ...city }) => ({ ...city, areas: [...areas.values()].sort(byOrders).slice(0, top) })),
+  };
 }
 
 function round2(value: number): number {

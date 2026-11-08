@@ -129,15 +129,6 @@ enum BannerPlacement {
   DEALS
 }
 
-enum BannerLinkType {
-  PRODUCT
-  CATEGORY
-  BRAND
-  DEAL
-  URL
-  NONE
-}
-
 enum OrderStatus {
   PENDING
   CONFIRMED
@@ -193,6 +184,7 @@ enum LoyaltyTransactionType {
 // =============================================================================
 
 model User {
+  reviewedReturns ReturnRequest[] @relation("ReturnReviewer")
   id               String     @id @db.Char(36)
   fullName         String     @map("full_name") @db.VarChar(120)
   phoneCountryCode String     @map("phone_country_code") @db.VarChar(5)
@@ -673,6 +665,7 @@ model RoutineStep {
 // =============================================================================
 
 model Category {
+  erpExternalId String? @unique @map("erp_external_id") @db.VarChar(191)
   id          String    @id @db.Char(36)
   parentId    String?   @map("parent_id") @db.Char(36)
   name        String    @db.VarChar(100)
@@ -715,6 +708,8 @@ model Brand {
 }
 
 model Product {
+  erpExternalId String? @unique @map("erp_external_id") @db.VarChar(191)
+  erpUpdatedAt DateTime? @map("erp_updated_at")
   id               String        @id @db.Char(36)
   brandId          String        @map("brand_id") @db.Char(36)
   name             String        @db.VarChar(200)
@@ -984,21 +979,26 @@ model CouponRedemption {
   @@map("coupon_redemptions")
 }
 
+/// Every content field is optional; a slide shows whatever it has.
 model Banner {
-  id        String          @id @db.Char(36)
-  title     String          @db.VarChar(150)
-  subtitle  String?         @db.VarChar(255)
-  imageUrl  String          @map("image_url") @db.VarChar(500)
-  ctaLabel  String?         @map("cta_label") @db.VarChar(60)
-  placement BannerPlacement
-  linkType  BannerLinkType  @default(NONE) @map("link_type")
-  linkValue String?         @map("link_value") @db.VarChar(500)
-  sortOrder Int             @default(0) @map("sort_order")
-  startsAt  DateTime?       @map("starts_at")
-  endsAt    DateTime?       @map("ends_at")
-  isActive  Boolean         @default(true) @map("is_active")
-  createdAt DateTime        @default(now()) @map("created_at")
-  updatedAt DateTime        @updatedAt @map("updated_at")
+  id                String          @id @db.Char(36)
+  subheading        String?         @db.VarChar(120)
+  heading           String?         @db.VarChar(200)
+  description       String?         @db.VarChar(600)
+  imageUrl          String?         @map("image_url") @db.VarChar(500)
+  /// Detail list shown beside the slide: [{ title, text?, icon? }].
+  highlights        Json?
+  ctaLabel          String?         @map("cta_label") @db.VarChar(60)
+  ctaUrl            String?         @map("cta_url") @db.VarChar(500)
+  secondaryCtaLabel String?         @map("secondary_cta_label") @db.VarChar(60)
+  secondaryCtaUrl   String?         @map("secondary_cta_url") @db.VarChar(500)
+  placement         BannerPlacement @default(HOME_CAROUSEL)
+  sortOrder         Int             @default(0) @map("sort_order")
+  startsAt          DateTime?       @map("starts_at")
+  endsAt            DateTime?       @map("ends_at")
+  isActive          Boolean         @default(true) @map("is_active")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
 
   @@index([placement, isActive, sortOrder], map: "idx_banners_placement_active")
   @@map("banners")
@@ -1009,16 +1009,20 @@ model Banner {
 // =============================================================================
 
 model Cart {
-  id        String   @id @db.Char(36)
-  userId    String   @unique(map: "uq_carts_user_id") @map("user_id") @db.Char(36)
-  couponId  String?  @map("coupon_id") @db.Char(36)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id             String    @id @db.Char(36)
+  userId         String    @unique(map: "uq_carts_user_id") @map("user_id") @db.Char(36)
+  couponId       String?   @map("coupon_id") @db.Char(36)
+  /// UTC time of the last product addition (add item / reorder), written together with the item.
+  /// Quantity edits, removals, clearing and coupons leave it unchanged. Drives abandoned carts.
+  lastActivityAt DateTime? @map("last_activity_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
 
   user   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   coupon Coupon?    @relation(fields: [couponId], references: [id], onDelete: SetNull)
   items  CartItem[]
 
+  @@index([lastActivityAt], map: "idx_carts_last_activity")
   @@map("carts")
 }
 
@@ -1056,6 +1060,9 @@ model WishlistItem {
 // =============================================================================
 
 model Order {
+  erpSubmission ErpOrderSubmission?
+  shipment Shipment?
+  returnRequest ReturnRequest?
   id                    String          @id @db.Char(36)
   orderNumber           String          @unique(map: "uq_orders_order_number") @map("order_number") @db.VarChar(30)
   userId                String          @map("user_id") @db.Char(36)
@@ -1095,8 +1102,85 @@ model Order {
 
   @@index([userId, placedAt], map: "idx_orders_user_placed")
   @@index([status, placedAt], map: "idx_orders_status_placed")
+  @@index([fulfillmentType, status, placedAt], map: "idx_orders_fulfillment_status")
   @@index([placedAt], map: "idx_orders_placed")
   @@map("orders")
+}
+
+enum IntegrationOperationStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  UNKNOWN
+}
+
+enum ReturnRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  RETURN_IN_PROGRESS
+  RETURNED
+  COMPLETED
+}
+
+/// Separate from order status: an accepted ERP request survives a failed local transaction.
+model ErpOrderSubmission {
+  orderId String @id @map("order_id") @db.Char(36)
+  status IntegrationOperationStatus @default(PENDING)
+  attempts Int @default(0)
+  lastError String? @map("last_error") @db.VarChar(500)
+  acceptedAt DateTime? @map("accepted_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  @@map("erp_order_submissions")
+}
+
+/// Provider response mapping is intentionally supplied by a verified provider contract.
+model Shipment {
+  id String @id @db.Char(36)
+  orderId String @unique @map("order_id") @db.Char(36)
+  provider String @default("LOGESTECHS") @db.VarChar(30)
+  externalId String? @map("external_id") @db.VarChar(191)
+  barcode String? @db.VarChar(191)
+  invoice String? @db.VarChar(191)
+  trackingUrl String? @map("tracking_url") @db.VarChar(500)
+  providerStatus String? @map("provider_status") @db.VarChar(100)
+  operationStatus IntegrationOperationStatus @default(PENDING) @map("operation_status")
+  configuration Json?
+  cost Decimal? @db.Decimal(12, 2)
+  cod Decimal? @db.Decimal(12, 2)
+  quotedAt DateTime? @map("quoted_at")
+  lastError String? @map("last_error") @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  returnRequest ReturnRequest?
+  @@unique([provider, externalId])
+  @@unique([provider, barcode])
+  @@map("shipments")
+}
+
+/// Whole-order return; order items remain immutable financial snapshots.
+model ReturnRequest {
+  id String @id @db.Char(36)
+  orderId String @unique @map("order_id") @db.Char(36)
+  shipmentId String @unique @map("shipment_id") @db.Char(36)
+  status ReturnRequestStatus @default(PENDING)
+  reason String @db.VarChar(2000)
+  reviewNote String? @map("review_note") @db.VarChar(2000)
+  reviewedBy String? @map("reviewed_by") @db.Char(36)
+  reviewedAt DateTime? @map("reviewed_at")
+  operationStatus IntegrationOperationStatus @default(PENDING) @map("operation_status")
+  lastError String? @map("last_error") @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+  reviewer User? @relation("ReturnReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  @@index([status, createdAt])
+  @@map("return_requests")
 }
 
 model OrderItem {

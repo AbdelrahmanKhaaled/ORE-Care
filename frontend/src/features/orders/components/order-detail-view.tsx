@@ -12,6 +12,7 @@ import { formatDate, formatMoney, formatTime } from "@/lib/format";
 import { useOrderDetail } from "../hooks/use-orders";
 import { isFinalOrderStatus } from "../utils/order-status";
 import { OrderStatusActions } from "./order-status-actions";
+import { FulfillmentConfiguration } from "./fulfillment-configuration";
 import { OrderProgress } from "./order-progress";
 import { OrderItemsCard } from "./order-items-card";
 import { OrderTimeline } from "./order-timeline";
@@ -105,6 +106,7 @@ export function OrderDetailView({ id }: { id: string }) {
 
           <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
             <div className="flex min-w-0 flex-col gap-6">
+              <FulfillmentConfiguration key={order.id} order={order} />
               <OrderItemsCard order={order} />
               <OrderTimeline history={order.statusHistory} />
             </div>

@@ -16,6 +16,13 @@ import type {
   UpdateProfileInput,
 } from './users.validation.js';
 
+/** Cities customers add are listed after the ones an admin seeded. */
+const CUSTOMER_CITY_SORT_ORDER = 1000;
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && (error as { code: unknown }).code === 'P2002';
+}
+
 export class UsersService {
   constructor(private readonly usersRepository: UsersRepository) {}
 
@@ -100,15 +107,7 @@ export class UsersService {
    * Creates a new address for the authenticated user.
    */
   async createAddress(userId: string, input: CreateAddressInput): Promise<AddressResponse> {
-    const area = await this.usersRepository.findAreaById(input.areaId);
-
-    if (!area) {
-      throw AppError.badRequest('Selected delivery area does not exist');
-    }
-
-    if (!area.isActive || !area.isDeliverable) {
-      throw AppError.badRequest('Selected area is currently not available for delivery');
-    }
+    const areaId = await this.resolveAreaId(input);
 
     const totalAddresses = await this.usersRepository.countUserAddresses(userId);
     const shouldBeDefault = input.isDefault || totalAddresses === 0;
@@ -122,7 +121,7 @@ export class UsersService {
     const createdAddress = await this.usersRepository.createAddress({
       id: addressId,
       userId,
-      areaId: input.areaId,
+      areaId,
       label: input.label || 'Home',
       recipientName: input.recipientName,
       recipientPhone: input.recipientPhone,
@@ -157,22 +156,16 @@ export class UsersService {
       throw AppError.forbidden('You do not have permission to access or modify this address');
     }
 
-    if (input.areaId && input.areaId !== existing.areaId) {
-      const area = await this.usersRepository.findAreaById(input.areaId);
-      if (!area) {
-        throw AppError.badRequest('Selected delivery area does not exist');
-      }
-      if (!area.isActive || !area.isDeliverable) {
-        throw AppError.badRequest('Selected area is currently not available for delivery');
-      }
-    }
+    const placeChanged =
+      input.cityName !== undefined || (input.areaId !== undefined && input.areaId !== existing.areaId);
+    const areaId = placeChanged ? await this.resolveAreaId(input) : undefined;
 
     if (input.isDefault === true) {
       await this.usersRepository.clearDefaultAddresses(userId, addressId);
     }
 
     const updated = await this.usersRepository.updateAddress(addressId, {
-      ...(input.areaId !== undefined && { areaId: input.areaId }),
+      ...(areaId !== undefined && areaId !== existing.areaId && { areaId }),
       ...(input.label !== undefined && { label: input.label }),
       ...(input.recipientName !== undefined && { recipientName: input.recipientName }),
       ...(input.recipientPhone !== undefined && { recipientPhone: input.recipientPhone }),
@@ -235,6 +228,57 @@ export class UsersService {
 
     const updated = await this.usersRepository.setDefaultAddress(userId, addressId);
     return this.toAddressResponse(updated);
+  }
+
+  /**
+   * The area an address is saved in. Named places are matched to existing cities and areas
+   * (ignoring letter case) and created when new, so customers in any country can type their own.
+   * Places an admin has switched off stay unavailable.
+   */
+  private async resolveAreaId(input: { areaId?: string; cityName?: string; areaName?: string }): Promise<string> {
+    const area =
+      input.cityName !== undefined && input.areaName !== undefined
+        ? await this.findOrCreateArea(input.cityName, input.areaName)
+        : input.areaId !== undefined
+          ? await this.usersRepository.findAreaById(input.areaId)
+          : null;
+
+    if (!area) {
+      throw AppError.badRequest('Selected delivery area does not exist');
+    }
+    if (!area.isActive || !area.isDeliverable || area.city?.isActive === false) {
+      throw AppError.badRequest('Selected area is currently not available for delivery');
+    }
+    return area.id;
+  }
+
+  private async findOrCreateArea(cityName: string, areaName: string) {
+    const city =
+      (await this.usersRepository.findCityByName(cityName)) ??
+      (await this.createOrRefind(
+        () => this.usersRepository.createCity({ id: generateUuidV7(), name: cityName, sortOrder: CUSTOMER_CITY_SORT_ORDER }),
+        () => this.usersRepository.findCityByName(cityName),
+      ));
+
+    return (
+      (await this.usersRepository.findAreaByName(city.id, areaName)) ??
+      this.createOrRefind(
+        () => this.usersRepository.createArea({ id: generateUuidV7(), cityId: city.id, name: areaName }),
+        () => this.usersRepository.findAreaByName(city.id, areaName),
+      )
+    );
+  }
+
+  /** Another request may create the same place first; its row is then used instead. */
+  private async createOrRefind<T>(create: () => Promise<T>, refind: () => Promise<T | null>): Promise<T> {
+    try {
+      return await create();
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) throw error;
+      const existing = await refind();
+      if (!existing) throw error;
+      return existing;
+    }
   }
 
   /**

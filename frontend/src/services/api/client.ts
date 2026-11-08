@@ -38,6 +38,15 @@ export async function patch<T>(url: string, body?: unknown): Promise<T> {
   }
 }
 
+export async function put<T>(url: string, body?: unknown): Promise<T> {
+  try {
+    const response = await api.put<ApiResponseEnvelope<T>>(url, body);
+    return response.data.data !== undefined ? response.data.data : (response.data as unknown as T);
+  } catch (error) {
+    throw normalizeError(error);
+  }
+}
+
 export async function del<T>(url: string, params?: Record<string, unknown>): Promise<T> {
   try {
     const response = await api.delete<ApiResponseEnvelope<T>>(url, { params });

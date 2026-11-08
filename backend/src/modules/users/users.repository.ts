@@ -281,6 +281,23 @@ export class UsersRepository {
     });
   }
 
+  /** Name lookups follow the column collation, so they ignore letter case. */
+  async findCityByName(name: string): Promise<City | null> {
+    return this.prisma.city.findUnique({ where: { name } });
+  }
+
+  async createCity(data: { id: string; name: string; sortOrder: number }): Promise<City> {
+    return this.prisma.city.create({ data });
+  }
+
+  async findAreaByName(cityId: string, name: string): Promise<(Area & { city?: City | null }) | null> {
+    return this.prisma.area.findUnique({ where: { cityId_name: { cityId, name } }, include: { city: true } });
+  }
+
+  async createArea(data: { id: string; cityId: string; name: string }): Promise<Area & { city?: City | null }> {
+    return this.prisma.area.create({ data, include: { city: true } });
+  }
+
   /**
    * Looks up an area by its ID including city relation.
    */

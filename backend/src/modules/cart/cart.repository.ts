@@ -13,7 +13,7 @@ const cartSelect = {
   couponId: true,
 } satisfies Prisma.CartSelect;
 
-const cartItemDetailSelect = {
+export const cartItemDetailSelect = {
   id: true,
   variantId: true,
   quantity: true,
@@ -121,17 +121,35 @@ export class CartRepository {
   }
 
   /**
-   * Creates a new cart line.
+   * Creates a new cart line and records the product addition. One nested write, so the line and
+   * `lastActivityAt` are committed together or not at all.
    */
-  async addCartItem(data: Prisma.CartItemUncheckedCreateInput): Promise<Pick<CartItem, 'id'>> {
-    return this.prisma.cartItem.create({
-      data,
+  async addCartItem(
+    cartId: string,
+    line: { id: string; variantId: string; quantity: number },
+    addedAt: Date,
+  ): Promise<void> {
+    await this.prisma.cart.update({
+      where: { id: cartId },
+      data: { lastActivityAt: addedAt, items: { create: line } },
       select: { id: true },
     });
   }
 
   /**
-   * Sets the quantity of a cart line.
+   * Raises the quantity of an existing line through an addition and records it, in one nested write.
+   * Quantity edits from the cart page use `updateCartItemQuantity`, which leaves the timer alone.
+   */
+  async increaseCartItemQuantity(cartId: string, itemId: string, quantity: number, addedAt: Date): Promise<void> {
+    await this.prisma.cart.update({
+      where: { id: cartId },
+      data: { lastActivityAt: addedAt, items: { update: { where: { id: itemId }, data: { quantity } } } },
+      select: { id: true },
+    });
+  }
+
+  /**
+   * Sets the quantity of a cart line without counting as a product addition.
    */
   async updateCartItemQuantity(id: string, quantity: number): Promise<Pick<CartItem, 'id'>> {
     return this.prisma.cartItem.update({

@@ -13,7 +13,7 @@ import { categoryHref } from "@/features/catalog/lib/catalog-routes";
 
 const MAX_CATEGORIES = 8;
 const gridClass =
-  "scrollbar-none -mx-5 grid snap-x snap-mandatory scroll-px-5 auto-cols-[8.25rem] grid-flow-col gap-3 overflow-x-auto px-5 pb-2 sm:auto-cols-[9.5rem] md:mx-0 md:scroll-px-0 md:auto-cols-fr md:gap-4 md:overflow-visible md:px-0 lg:gap-5";
+  "scrollbar-none -mx-5 grid snap-x snap-mandatory scroll-px-5 auto-cols-[8.25rem] grid-flow-col gap-3 overflow-x-auto px-5 pb-2 sm:auto-cols-[9.5rem] md:mx-0 md:scroll-px-0 md:auto-cols-fr md:gap-4 md:overflow-visible md:px-0 lg:auto-cols-[8.5rem] lg:justify-between lg:gap-5";
 
 export function HomeCategories() {
   const categories = useCategories();

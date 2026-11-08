@@ -10,8 +10,8 @@ import type {
 } from "@/types/order";
 
 /** `POST /orders/preview`: prices the current cart for an address, with any points applied, without placing the order. */
-export async function previewOrder(addressId: string, loyaltyPoints = 0): Promise<OrderPreview> {
-  const response = await api.post("/orders/preview", { addressId, ...(loyaltyPoints > 0 && { loyaltyPoints }) });
+export async function previewOrder(addressId: string | undefined, loyaltyPoints = 0, fulfillmentType: "DELIVERY" | "PICKUP" = "DELIVERY"): Promise<OrderPreview> {
+  const response = await api.post("/orders/preview", { addressId, fulfillmentType, ...(loyaltyPoints > 0 && { loyaltyPoints }) });
   return unwrap<OrderPreview>(response.data);
 }
 
@@ -49,4 +49,12 @@ export async function reviewOrder(id: string, input: OrderReviewInput): Promise<
 export async function reorder(id: string): Promise<ReorderResult> {
   const response = await api.post(`/orders/${encodeURIComponent(id)}/reorder`);
   return unwrap<ReorderResult>(response.data);
+}
+
+export async function requestReturn(id: string, reason: string): Promise<void> {
+  await api.post(`/orders/${encodeURIComponent(id)}/returns`, { reason });
+}
+
+export async function confirmReceipt(id: string): Promise<void> {
+  await api.post(`/orders/${encodeURIComponent(id)}/received`);
 }

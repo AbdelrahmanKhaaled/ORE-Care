@@ -18,8 +18,8 @@ const valid = {
   label: "Home",
   recipientName: "Nour Hassan",
   recipientPhone: "010 0000 0011",
-  cityId: "city-cairo",
-  areaId: "area-nasr",
+  cityName: " Riyadh ",
+  areaName: "Al   Olaya",
   street: "Abbas El Akkad",
   building: "15",
   floor: "",
@@ -34,15 +34,15 @@ describe("addressSchema", () => {
     expect(parsed.recipientPhone).toBe("+201000000011");
     expect(parsed.floor).toBeNull();
     expect(parsed.apartment).toBe("7");
-    expect(toAddressInput(parsed)).not.toHaveProperty("cityId");
-    expect(toAddressInput(parsed).areaId).toBe("area-nasr");
+    expect(toAddressInput(parsed)).not.toHaveProperty("areaId");
+    expect(toAddressInput(parsed)).toMatchObject({ cityName: "Riyadh", areaName: "Al Olaya" });
   });
 
   it("reports every missing required field", () => {
-    const result = addressSchema.safeParse({ ...valid, recipientName: "", recipientPhone: "123", cityId: "", areaId: "", street: "", building: "" });
+    const result = addressSchema.safeParse({ ...valid, recipientName: "", recipientPhone: "123", cityName: " ", areaName: "", street: "", building: "" });
     expect(result.success).toBe(false);
     const fields = result.error?.issues.map((issue) => issue.path[0]);
-    expect(fields).toEqual(expect.arrayContaining(["recipientName", "recipientPhone", "cityId", "areaId", "street", "building"]));
+    expect(fields).toEqual(expect.arrayContaining(["recipientName", "recipientPhone", "cityName", "areaName", "street", "building"]));
   });
 });
 

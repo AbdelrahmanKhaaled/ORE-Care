@@ -21,6 +21,18 @@ const optionalText = (max: number, label: string) =>
     .max(max, `${label} can't be longer than ${max} characters`)
     .transform((value) => (value === "" ? null : value));
 
+/** Typed place names; the backend reuses a matching city or area (ignoring case) or adds a new one. */
+const placeName = (label: string) =>
+  z
+    .string()
+    .transform((value) => value.trim().replace(/\s+/g, " "))
+    .pipe(
+      z
+        .string()
+        .min(2, `Enter the ${label.toLowerCase()} (at least 2 characters)`)
+        .max(100, `${label} can't be longer than 100 characters`),
+    );
+
 /** Limits mirror `createAddressSchema` (backend/src/modules/users/users.validation.ts). */
 export const addressSchema = z.object({
   label: z.string().trim().min(1, "Give this address a name, e.g. Home").max(50, "Keep the name under 50 characters"),
@@ -30,8 +42,8 @@ export const addressSchema = z.object({
     .min(2, "Enter the recipient's name (at least 2 characters)")
     .max(120, "Name can't be longer than 120 characters"),
   recipientPhone: phoneSchema,
-  cityId: z.string().min(1, "Choose a city"),
-  areaId: z.string().min(1, "Choose an area"),
+  cityName: placeName("City"),
+  areaName: placeName("Area"),
   street: z.string().trim().min(2, "Enter the street (at least 2 characters)").max(150, "Street can't be longer than 150 characters"),
   building: z.string().trim().min(1, "Enter the building number or name").max(50, "Building can't be longer than 50 characters"),
   floor: optionalText(20, "Floor"),
@@ -48,7 +60,8 @@ export function toAddressInput(parsed: z.output<typeof addressSchema>): AddressI
     label: parsed.label,
     recipientName: parsed.recipientName,
     recipientPhone: parsed.recipientPhone,
-    areaId: parsed.areaId,
+    cityName: parsed.cityName,
+    areaName: parsed.areaName,
     street: parsed.street,
     building: parsed.building,
     floor: parsed.floor,
@@ -63,8 +76,8 @@ export function addressFormValues(address: Address | null, defaults: { name?: st
     label: address?.label ?? "Home",
     recipientName: address?.recipientName ?? defaults.name ?? "",
     recipientPhone: address?.recipientPhone ?? defaults.phone ?? "",
-    cityId: address?.area?.cityId ?? "",
-    areaId: address?.areaId ?? "",
+    cityName: address?.area?.cityName ?? "",
+    areaName: address?.area?.name ?? "",
     street: address?.street ?? "",
     building: address?.building ?? "",
     floor: address?.floor ?? "",

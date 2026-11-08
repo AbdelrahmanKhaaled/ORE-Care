@@ -19,6 +19,7 @@ import { createAdminModule } from '@/modules/admin/admin.module.js';
 import { createAuditModule } from '@/modules/audit/audit.module.js';
 import { createAuthModule } from '@/modules/auth/auth.module.js';
 import { createOtpSender } from '@/modules/auth/otp-sender.js';
+import { createBannersModule } from '@/modules/banners/banners.module.js';
 import { createCartModule } from '@/modules/cart/cart.module.js';
 import { createCatalogModule } from '@/modules/catalog/catalog.module.js';
 import { createCouponsModule } from '@/modules/coupons/coupons.module.js';
@@ -27,6 +28,7 @@ import { createInventoryModule } from '@/modules/inventory/inventory.module.js';
 import { createLoyaltyModule } from '@/modules/loyalty/loyalty.module.js';
 import { createNotificationsModule } from '@/modules/notifications/notifications.module.js';
 import { createOrdersModule } from '@/modules/orders/orders.module.js';
+import type { OrderIntegration } from '@/modules/integrations/order-integration.service.js';
 import { SocketNotificationChannel } from '@/modules/realtime/notification-realtime.channel.js';
 import type { RealtimeGateway } from '@/modules/realtime/realtime.gateway.js';
 import { createRecommendationsModule } from '@/modules/recommendations/recommendations.module.js';
@@ -38,6 +40,7 @@ import { createUsersModule } from '@/modules/users/users.module.js';
 import { createWishlistModule } from '@/modules/wishlist/wishlist.module.js';
 
 export interface AppDependencies {
+  orderIntegration?: OrderIntegration;
   config: Env;
   appInfo: AppInfo;
   prisma: PrismaClient;
@@ -45,7 +48,7 @@ export interface AppDependencies {
   realtime?: RealtimeGateway;
 }
 
-export function createApp({ config, appInfo, prisma, realtime }: AppDependencies): Express {
+export function createApp({ config, appInfo, prisma, realtime, orderIntegration }: AppDependencies): Express {
   const app = express();
 
   // Basic security and proxy configuration
@@ -155,6 +158,7 @@ export function createApp({ config, appInfo, prisma, realtime }: AppDependencies
   });
 
   const ordersModule = createOrdersModule({
+    integration: orderIntegration,
     database: prisma,
     inventoryService: inventoryModule.service,
     loyaltyService: loyaltyModule.service,
@@ -177,6 +181,11 @@ export function createApp({ config, appInfo, prisma, realtime }: AppDependencies
     database: prisma,
   });
 
+  const bannersModule = createBannersModule({
+    database: prisma,
+    auditService: auditModule.service,
+  });
+
   const adminModule = createAdminModule({
     database: prisma,
     ordersService: ordersModule.service,
@@ -185,6 +194,7 @@ export function createApp({ config, appInfo, prisma, realtime }: AppDependencies
     auditService: auditModule.service,
     loyaltyService: loyaltyModule.service,
     couponsService: couponsModule.service,
+    bannersService: bannersModule.service,
     uploads: { directory: config.UPLOADS_DIR, publicBaseUrl: config.PUBLIC_BASE_URL },
   });
 
@@ -204,6 +214,7 @@ export function createApp({ config, appInfo, prisma, realtime }: AppDependencies
   apiRouter.use('/reviews', reviewsModule.router);
   apiRouter.use('/products', reviewsModule.productRouter);
   apiRouter.use('/notifications', notificationsModule.router);
+  apiRouter.use('/banners', bannersModule.router);
   apiRouter.use('/admin', adminModule.router);
 
   // Mount API router under configured prefix (e.g. /api/v1)
@@ -225,6 +236,7 @@ export function createApp({ config, appInfo, prisma, realtime }: AppDependencies
     app.use('/api/reviews', reviewsModule.router);
     app.use('/api/products', reviewsModule.productRouter);
     app.use('/api/notifications', notificationsModule.router);
+    app.use('/api/banners', bannersModule.router);
     app.use('/api/admin', adminModule.router);
   }
 

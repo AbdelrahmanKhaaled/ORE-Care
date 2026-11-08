@@ -1,15 +1,14 @@
 import { AppError } from '../../common/errors/AppError.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import { resolveVariantPricing } from '../../common/utils/variant-pricing.js';
-import { ProductStatus } from '../../generated/prisma/enums.js';
 import type { CouponsService } from '../coupons/coupons.service.js';
 import type { InventoryService } from '../inventory/inventory.service.js';
+import { fromCents, stockOf, subtotalCentsOf, toCents, unavailableReasonOf } from './cart-lines.js';
 import type { CartItemDetail, CartRecord, CartRepository } from './cart.repository.js';
 import type {
   AddCartItemInput,
   ApplyCouponInput,
   CartItemResponse,
-  CartItemUnavailableReason,
   CartLineOutcome,
   CartLineRequest,
   CartResponse,
@@ -17,11 +16,16 @@ import type {
 } from './cart.types.js';
 import { MAX_CART_ITEM_QUANTITY } from './cart.validation.js';
 
+/**
+ * Only product additions (`addItem`, `addLines`) move the cart's `lastActivityAt`, the start of the
+ * abandoned-cart timer; it is written in the same statement as the line it records.
+ */
 export class CartService {
   constructor(
     private readonly cartRepository: CartRepository,
     private readonly inventoryService: InventoryService,
     private readonly couponsService: CouponsService,
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   /**
@@ -51,14 +55,13 @@ export class CartService {
     this.assertSufficientStock(requestedQuantity, available);
 
     if (existingItem) {
-      await this.cartRepository.updateCartItemQuantity(existingItem.id, requestedQuantity);
+      await this.cartRepository.increaseCartItemQuantity(cart.id, existingItem.id, requestedQuantity, this.now());
     } else {
-      await this.cartRepository.addCartItem({
-        id: generateUuidV7(),
-        cartId: cart.id,
-        variantId: input.variantId,
-        quantity: requestedQuantity,
-      });
+      await this.cartRepository.addCartItem(
+        cart.id,
+        { id: generateUuidV7(), variantId: input.variantId, quantity: requestedQuantity },
+        this.now(),
+      );
     }
 
     return this.loadCart(cart);
@@ -96,9 +99,9 @@ export class CartService {
       const added = target - current;
       if (added > 0) {
         if (existingItem) {
-          await this.cartRepository.updateCartItemQuantity(existingItem.id, target);
+          await this.cartRepository.increaseCartItemQuantity(cart.id, existingItem.id, target, this.now());
         } else {
-          await this.cartRepository.addCartItem({ id: generateUuidV7(), cartId: cart.id, variantId, quantity: target });
+          await this.cartRepository.addCartItem(cart.id, { id: generateUuidV7(), variantId, quantity: target }, this.now());
         }
       }
       outcomes.set(variantId, { added, reason: added < quantity ? 'OUT_OF_STOCK' : null });
@@ -247,8 +250,8 @@ export class CartService {
     const { product } = variant;
     const pricing = resolveVariantPricing(variant);
     const unitPriceCents = toCents(pricing.price);
-    const stock = Math.max(0, variant.inventory?.quantityOnHand ?? 0);
-    const unavailableReason = toUnavailableReason(item, stock);
+    const stock = stockOf(item);
+    const unavailableReason = unavailableReasonOf(item);
 
     return {
       id: item.id,
@@ -272,32 +275,4 @@ export class CartService {
       isAvailable: unavailableReason === null,
     };
   }
-}
-
-function toUnavailableReason(item: CartItemDetail, stock: number): CartItemUnavailableReason | null {
-  const { variant } = item;
-  if (variant.product.deletedAt !== null || variant.product.status !== ProductStatus.ACTIVE) {
-    return 'PRODUCT_UNAVAILABLE';
-  }
-  if (!variant.isActive) return 'VARIANT_UNAVAILABLE';
-  if (stock <= 0) return 'OUT_OF_STOCK';
-  if (stock < item.quantity) return 'INSUFFICIENT_STOCK';
-  return null;
-}
-
-/** Products after product discounts, the same subtotal checkout charges. */
-function subtotalCentsOf(items: CartItemDetail[]): number {
-  return items.reduce((sum, item) => {
-    const pricing = resolveVariantPricing(item.variant);
-    return sum + toCents(pricing.price) * item.quantity;
-  }, 0);
-}
-
-/** Money is summed in integer cents to avoid floating point drift. */
-function toCents(amount: { toString(): string } | number): number {
-  return Math.round(Number(amount.toString()) * 100);
-}
-
-function fromCents(cents: number): number {
-  return cents / 100;
 }

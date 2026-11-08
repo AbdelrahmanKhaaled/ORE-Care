@@ -8,6 +8,8 @@ export const MANAGED_ORDER_STATUSES = [
   "OUT_FOR_DELIVERY",
   "DELIVERED",
   "CANCELLED",
+  "READY_FOR_PICKUP",
+  "PICKED_UP",
 ] as const satisfies readonly ManagedOrderStatus[];
 
 /** The happy path shown in the progress tracker. */
@@ -18,7 +20,7 @@ const NEXT_STEP: Partial<Record<OrderStatus, OrderStatusAction>> = {
     target: "CONFIRMED",
     label: "Confirm order",
     confirmTitle: "Confirm this order?",
-    confirmDescription: "Stock is reserved for every item now. The order fails if any variant is out of stock.",
+    confirmDescription: "Stock is reserved for every item now. ERP must accept the order before local stock is deducted.",
     confirmLabel: "Confirm order",
     permission: "orders.update",
     tone: "primary",
@@ -63,8 +65,12 @@ const CANCEL_ACTION: OrderStatusAction = {
 };
 
 /** Backend rules: only PENDING orders can be cancelled; later statuses advance one step at a time. */
-export function getOrderActions(status: OrderStatus): OrderStatusAction[] {
-  const next = NEXT_STEP[status];
+export function getOrderActions(status: OrderStatus, fulfillmentType?: "DELIVERY" | "PICKUP"): OrderStatusAction[] {
+  const next: OrderStatusAction | undefined = fulfillmentType === "PICKUP" && status === "PREPARING"
+    ? { ...NEXT_STEP.PREPARING!, target: "READY_FOR_PICKUP", label: "Ready for pickup", confirmTitle: "Ready for pickup?", confirmLabel: "Mark ready", confirmDescription: "The customer may collect the order from the selected branch." }
+    : fulfillmentType === "PICKUP" && status === "READY_FOR_PICKUP"
+      ? { ...NEXT_STEP.OUT_FOR_DELIVERY!, target: "PICKED_UP", label: "Mark collected", confirmTitle: "Customer collected the order?", confirmLabel: "Mark collected", confirmDescription: "Records collection and cash payment at the branch." }
+      : NEXT_STEP[status];
   const actions = next ? [next] : [];
   if (status === "PENDING") actions.push(CANCEL_ACTION);
   return actions;

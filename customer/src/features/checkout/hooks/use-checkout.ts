@@ -72,16 +72,16 @@ export function useSetDefaultAddress() {
  * stock and address problems need the customer, and the key changes when the cart does.
  * Toggling points keeps the previous pricing on screen (as placeholder data) while the new one loads.
  */
-export function useOrderPreview(addressId: string | null, cartSignature: string, loyaltyPoints = 0) {
+export function useOrderPreview(addressId: string | null, cartSignature: string, loyaltyPoints = 0, fulfillmentType: "DELIVERY" | "PICKUP" = "DELIVERY") {
   const authenticated = useAuthenticated();
   return useQuery({
-    queryKey: queryKeys.customer.checkoutPreview(addressId ?? "", cartSignature, loyaltyPoints),
-    queryFn: () => previewOrder(addressId as string, loyaltyPoints),
-    enabled: authenticated && addressId !== null && cartSignature !== "",
+    queryKey: [...queryKeys.customer.checkoutPreview(addressId ?? "", cartSignature, loyaltyPoints), fulfillmentType],
+    queryFn: () => fulfillmentType === "PICKUP" ? previewOrder(undefined, loyaltyPoints, "PICKUP") : previewOrder(addressId as string, loyaltyPoints),
+    enabled: authenticated && (fulfillmentType === "PICKUP" || addressId !== null) && cartSignature !== "",
     retry: (count, error) => !isApiError(error) || error.status >= 500 ? count < 1 : false,
     staleTime: 0,
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[2] === addressId && previousQuery.queryKey[3] === cartSignature ? previous : undefined,
+      previousQuery?.queryKey[2] === addressId && previousQuery.queryKey[3] === cartSignature && previousQuery.queryKey[5] === fulfillmentType ? previous : undefined,
   });
 }
 

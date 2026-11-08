@@ -66,7 +66,7 @@ describe('Coupons', () => {
 
   beforeEach(() => {
     db = createInMemoryOrdersPrisma();
-    app = createApp({ config: env, appInfo, prisma: db as unknown as PrismaClient });
+    app = createApp({ config: env, appInfo, prisma: db as unknown as PrismaClient, orderIntegration: { async confirm() {}, async ensureShipment() {} } });
     customer = seedUser(db, 'CUSTOMER', 'Sarah Nour');
     otherCustomer = seedUser(db, 'CUSTOMER', 'Ahmed Ali');
     admin = seedUser(db, 'ADMIN', 'Ops Admin');

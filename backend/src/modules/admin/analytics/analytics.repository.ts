@@ -1,5 +1,5 @@
 import type { Prisma } from '../../../generated/prisma/client.js';
-import { UserRole, type OrderStatus, type UserStatus } from '../../../generated/prisma/enums.js';
+import { OrderStatus, UserRole, type UserStatus } from '../../../generated/prisma/enums.js';
 import type { PrismaClient } from '../../../database/prisma.js';
 import { COMPLETED_ORDER_STATUSES } from '../dashboard/dashboard.repository.js';
 
@@ -18,6 +18,13 @@ export interface ProductSales {
   productId: string;
   quantity: number;
   revenue: number;
+}
+
+export interface DeliveryLocationEntry {
+  cityName: string;
+  areaName: string;
+  status: OrderStatus;
+  totalAmount: number;
 }
 
 function dateFilter(range: DateRange): Prisma.DateTimeFilter | undefined {
@@ -92,6 +99,24 @@ export class AnalyticsRepository {
         revenue: Number(g._sum.lineTotal ?? 0),
       }))
       .sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue);
+  }
+
+  /**
+   * City and area of every delivery order placed in the range, cancelled ones excluded. They come
+   * from the order's address snapshot, so renamed or deleted addresses keep their history.
+   */
+  async getDeliveryLocations(range: DateRange): Promise<DeliveryLocationEntry[]> {
+    const placedAt = dateFilter(range);
+    const rows = await this.prisma.orderDelivery.findMany({
+      where: { order: { status: { not: OrderStatus.CANCELLED }, ...(placedAt && { placedAt }) } },
+      select: { cityName: true, areaName: true, order: { select: { status: true, totalAmount: true } } },
+    });
+    return rows.map((r) => ({
+      cityName: r.cityName,
+      areaName: r.areaName,
+      status: r.order.status,
+      totalAmount: Number(r.order.totalAmount),
+    }));
   }
 
   async getProductNames(ids: string[]): Promise<Map<string, string>> {

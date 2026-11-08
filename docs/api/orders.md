@@ -336,3 +336,8 @@ Invalid transition example (`409`):
 - Coupons and discounts (`discountAmount` is always `0`)
 - Branch pickup flow (`READY_FOR_PICKUP`, `PICKED_UP`)
 - Admin cancellation of confirmed orders with `ORDER_CANCELLED` restock
+
+
+## Fulfillment and provider integration update
+
+See [Fulfillment, ERP and returns](fulfillment-integrations-returns.md) for pickup checkout, staff branch assignment, fulfillment filtering, receipt confirmation, return requests and explicit provider-contract blockers. Confirmation now requires ERP acceptance and delivery also requires a verified shipping quote.

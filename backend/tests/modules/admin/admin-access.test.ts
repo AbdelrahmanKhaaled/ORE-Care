@@ -37,6 +37,8 @@ const ADMIN_ROUTES: Array<['get' | 'post' | 'patch' | 'delete', string]> = [
   ['patch', `/inventory/${ID}/adjust`],
   ['get', '/reviews'],
   ['patch', `/reviews/${ID}/status`],
+  ['get', '/carts/abandoned'],
+  ['get', `/carts/abandoned/${ID}`],
 ];
 
 function stubEmptyDashboard(db: PrismaStub) {

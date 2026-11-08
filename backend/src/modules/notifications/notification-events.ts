@@ -12,6 +12,8 @@ export type NotificationEventName =
   | 'ORDER_OUT_FOR_DELIVERY'
   | 'ORDER_DELIVERED'
   | 'ORDER_CANCELLED'
+  | 'ORDER_READY_FOR_PICKUP'
+  | 'ORDER_PICKED_UP'
   | 'REVIEW_PUBLISHED'
   | 'REVIEW_HIDDEN';
 

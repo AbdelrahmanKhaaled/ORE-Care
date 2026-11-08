@@ -15,6 +15,7 @@ import { defaultAnalyticsFilters, formatRangeLabel, toAnalyticsQuery, todayUtc }
 import { AnalyticsAccessGate } from "./analytics-access-gate";
 import { AnalyticsFilters, type AnalyticsFilterErrors } from "./analytics-filters";
 import { CustomerStatisticsCard } from "./customer-statistics-card";
+import { LocationStatisticsCard } from "./location-statistics-card";
 import { OrderStatusCard } from "./order-status-card";
 import { RankingTable } from "./ranking-table";
 import { SalesSummaryCards } from "./sales-summary-cards";
@@ -74,7 +75,7 @@ function AnalyticsDashboard() {
       <PageHeader
         eyebrow="Overview"
         title="Analytics"
-        description={`Sales, best sellers, customers and skin insights · ${formatRangeLabel(applied)}`}
+        description={`Sales, best sellers, customers, locations and skin insights · ${formatRangeLabel(applied)}`}
         actions={
           <BrandButton
             variant="outline"
@@ -174,6 +175,13 @@ function AnalyticsDashboard() {
             />
             <CustomerStatisticsCard stats={data?.customerStatistics} isLoading={isLoading} />
           </div>
+
+          <LocationStatisticsCard
+            key={`locations-${rankingKey}`}
+            stats={data?.locationStatistics}
+            top={applied.top}
+            isLoading={isLoading}
+          />
 
           <SkinStatisticsCard stats={data?.skinStatistics} isLoading={isLoading} />
 

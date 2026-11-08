@@ -141,7 +141,7 @@ describe('Admin Module – operations', () => {
       expect(res.status).toBe(409);
     });
 
-    it.each(['PENDING', 'PICKED_UP', 'SHIPPED'])('rejects target status %s (422)', async (status) => {
+    it.each(['PENDING', 'SHIPPED'])('rejects target status %s (422)', async (status) => {
       const res = await as(admin.token).patch(`/orders/${orderId}/status`, { status });
       expect(res.status).toBe(422);
     });

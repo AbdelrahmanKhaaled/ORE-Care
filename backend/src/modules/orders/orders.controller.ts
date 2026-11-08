@@ -78,6 +78,12 @@ export class OrdersController {
     sendSuccess(res, result, 'Order cancelled successfully', 200);
   };
 
+  confirmReceipt = async (req: Request, res: Response): Promise<void> => {
+    const actor = this.requireActor(req);
+    const { id } = getValidated<OrderIdParamInput>(req, 'params');
+    sendSuccess(res, await this.ordersService.confirmReceipt(actor.id, id), 'Receipt confirmed');
+  };
+
   /**
    * Rates the current user's delivered order.
    * POST /api/orders/:id/review
@@ -124,6 +130,19 @@ export class OrdersController {
       ...orderStatusAuditEntry(result, OrderStatus.PENDING),
     });
     sendSuccess(res, result, 'Order confirmed successfully', 200);
+  };
+
+  configurePickup = async (req: Request, res: Response): Promise<void> => {
+    const { id } = getValidated<OrderIdParamInput>(req, 'params');
+    const body = getValidated<{ branchId: string; estimatedReadyAt?: Date }>(req, 'body');
+    const result = await this.ordersService.configurePickup(id, body);
+    await this.auditService.log({ ...auditContextFromRequest(req), action: 'ORDER_PICKUP_CONFIGURED', module: 'ORDERS',
+      entityType: 'Order', entityId: id, newValue: { branchId: body.branchId, estimatedReadyAt: body.estimatedReadyAt?.toISOString() ?? null } });
+    sendSuccess(res, result, 'Pickup branch saved');
+  };
+
+  listPickupBranches = async (_req: Request, res: Response): Promise<void> => {
+    sendSuccess(res, await this.ordersService.listPickupBranches(), 'Pickup branches retrieved');
   };
 
   /**

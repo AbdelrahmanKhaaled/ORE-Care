@@ -61,7 +61,7 @@ export interface OrderPreview {
   loyaltyDiscountAmount: number;
   totalAmount: number;
   loyalty: CheckoutLoyaltyQuote;
-  deliveryAddress: OrderAddress;
+  deliveryAddress: OrderAddress | null;
   items: OrderPreviewItem[];
 }
 
@@ -86,6 +86,12 @@ export interface OrderReview {
 }
 
 export interface OrderDetail {
+  pickup?: { branchId: string; branchName: string; branchAddress: string; pickupCode: string; estimatedReadyAt: string | null; readyAt: string | null; pickedUpAt: string | null } | null;
+  erpStatus?: { status: string; attempts: number; lastError: string | null } | null;
+  shipment?: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null; trackingUrl: string | null } | null;
+  returnRequest?: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: string } | null;
+  canRequestReturn?: boolean;
+
   id: string;
   orderNumber: string;
   status: OrderStatus;
@@ -119,6 +125,7 @@ export interface OrderDetail {
 
 /** `GET /orders` row. */
 export interface OrderSummary {
+  fulfillmentType?: "DELIVERY" | "PICKUP";
   id: string;
   orderNumber: string;
   status: OrderStatus;
@@ -172,7 +179,8 @@ export interface ReorderResult {
 }
 
 export interface PlaceOrderInput {
-  addressId: string;
+  fulfillmentType?: "DELIVERY" | "PICKUP";
+  addressId?: string;
   notes?: string;
   /** Points to spend; the backend checks them against the live balance. */
   loyaltyPoints?: number;

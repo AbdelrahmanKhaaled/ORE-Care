@@ -78,7 +78,7 @@ const checkoutAddressSelect = {
 
 export type CheckoutAddress = Prisma.AddressGetPayload<{ select: typeof checkoutAddressSelect }>;
 
-const orderDetailSelect = {
+export const orderDetailSelect = {
   id: true,
   orderNumber: true,
   userId: true,
@@ -110,6 +110,7 @@ const orderDetailSelect = {
     select: {
       id: true,
       productId: true,
+      product: { select: { erpExternalId: true } },
       variantId: true,
       productName: true,
       brandName: true,
@@ -145,11 +146,16 @@ const orderDetailSelect = {
     select: { fromStatus: true, toStatus: true, note: true, createdAt: true },
   },
   orderReview: { select: { rating: true, comment: true, createdAt: true } },
+  pickup: true,
+  erpSubmission: true,
+  shipment: true,
+  returnRequest: true,
 } satisfies Prisma.OrderSelect;
 
 export type OrderDetail = Prisma.OrderGetPayload<{ select: typeof orderDetailSelect }>;
 
 const orderSummarySelect = {
+  fulfillmentType: true,
   id: true,
   orderNumber: true,
   status: true,
@@ -174,6 +180,7 @@ const orderSummarySelect = {
 export type OrderSummary = Prisma.OrderGetPayload<{ select: typeof orderSummarySelect }>;
 
 export interface OrderListFilters {
+  fulfillmentType?: 'DELIVERY' | 'PICKUP';
   userId?: string;
   status?: OrderStatus;
   /** Any of these statuses (ignored when `status` is set). */
@@ -293,6 +300,7 @@ export class OrdersRepository {
 
   async getAllOrders(filters: OrderListFilters): Promise<{ items: OrderSummary[]; total: number }> {
     const where: Prisma.OrderWhereInput = {
+      ...(filters.fulfillmentType && { fulfillmentType: filters.fulfillmentType }),
       ...(filters.userId !== undefined && { userId: filters.userId }),
       ...(filters.status !== undefined
         ? { status: filters.status }
@@ -324,6 +332,36 @@ export class OrdersRepository {
     ]);
 
     return { items, total };
+  }
+
+  async getBranch(id: string) {
+    return this.prisma.branch.findFirst({ where: { id, isActive: true, deletedAt: null } });
+  }
+
+  async recordLocalConfirmationFailure(orderId: string): Promise<boolean> {
+    const result = await this.prisma.erpOrderSubmission.updateMany({ where: { orderId, status: 'SUCCEEDED' }, data: {
+      lastError: 'ERP accepted the order, but local confirmation failed. Retry the same order; ERP will not be resubmitted.',
+    } });
+    return result.count > 0;
+  }
+
+  async clearErpError(orderId: string, db: OrdersDbClient): Promise<void> {
+    await db.erpOrderSubmission.updateMany({ where: { orderId, status: 'SUCCEEDED' }, data: { lastError: null } });
+  }
+
+  async listBranches() {
+    return this.prisma.branch.findMany({ where: { isActive: true, deletedAt: null },
+      select: { id: true, name: true, addressLine: true, phone: true }, orderBy: { name: 'asc' } });
+  }
+
+  async savePickup(data: Prisma.OrderPickupUncheckedCreateInput, db: OrdersDbClient) {
+    return db.orderPickup.upsert({ where: { orderId: data.orderId }, create: data,
+      update: { branchId: data.branchId, branchName: data.branchName, branchAddress: data.branchAddress,
+        estimatedReadyAt: data.estimatedReadyAt } });
+  }
+
+  async updatePickup(orderId: string, data: Prisma.OrderPickupUncheckedUpdateManyInput, db: OrdersDbClient) {
+    return db.orderPickup.updateMany({ where: { orderId }, data });
   }
 
   /**

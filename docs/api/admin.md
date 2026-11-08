@@ -270,6 +270,17 @@ Changing the status recalculates the product's `ratingAvg` and `ratingCount` in 
 
 ---
 
+## 10a. Abandoned carts
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/admin/carts/abandoned` | Paginated; `search` by customer name, phone or email. Requires `CARTS_VIEW` |
+| GET | `/api/admin/carts/abandoned/:id` | One abandoned cart with items, totals and coupon; `404` when not abandoned now. Requires `CARTS_VIEW` |
+
+Definition, timer rules and response shapes: [abandoned-carts.md](./abandoned-carts.md).
+
+---
+
 ## 11. Tests
 
 `backend/tests/modules/admin/`:
@@ -280,6 +291,7 @@ Changing the status recalculates the product's `ratingAvg` and `ratingCount` in 
 | `admin-catalog.test.ts` | Product create/update/variants/images/soft delete, category & brand CRUD, conflicts, validation |
 | `admin-operations.test.ts` | Order list/details/status via Orders module, user management & permission rules, inventory, review moderation |
 | `admin-analytics.test.ts` | Sales summary, top products/categories, customer and skin statistics, date range |
+| `admin-abandoned-carts.test.ts` | Abandoned-cart timer rules, one-hour boundary, eligibility, list/detail contract, `CARTS_VIEW` |
 
 ---
 

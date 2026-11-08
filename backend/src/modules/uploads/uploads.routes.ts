@@ -7,7 +7,7 @@ import { PermissionCode } from '../permissions/permissions.catalog.js';
 import type { UploadsController } from './uploads.controller.js';
 import { MAX_IMAGE_BYTES } from './uploads.service.js';
 
-/** Anyone who can create or edit a product, category or brand may upload its images. */
+/** Anyone who can create or edit a product, category, brand or banner may upload its images. */
 const IMAGE_UPLOAD_CODES = [
   PermissionCode.PRODUCTS_CREATE,
   PermissionCode.PRODUCTS_UPDATE,
@@ -15,6 +15,8 @@ const IMAGE_UPLOAD_CODES = [
   PermissionCode.CATEGORIES_UPDATE,
   PermissionCode.BRANDS_CREATE,
   PermissionCode.BRANDS_UPDATE,
+  PermissionCode.BANNERS_CREATE,
+  PermissionCode.BANNERS_UPDATE,
 ] as const;
 
 const singleImage = multer({

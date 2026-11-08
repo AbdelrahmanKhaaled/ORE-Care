@@ -16,11 +16,21 @@ import { LoyaltyRepository } from '../loyalty/loyalty.repository.js';
 import { LoyaltyService } from '../loyalty/loyalty.service.js';
 import type { NotificationPublisher } from '../notifications/notification-events.js';
 import { OrdersController } from './orders.controller.js';
+import { ProviderHttp } from '../integrations/provider-http.js';
+import { InbucoClient } from '../integrations/inbuco.client.js';
+import { OrderIntegrationService, type OrderIntegration } from '../integrations/order-integration.service.js';
+import { ReturnsRepository } from '../returns/returns.repository.js';
+import { ReturnsService } from '../returns/returns.service.js';
+import { createReturnsRoutes } from '../returns/returns.routes.js';
+import { AppError } from '../../common/errors/AppError.js';
+import { LogestechsClient } from '../integrations/logestechs.client.js';
+import { createShippingRoutes } from '../integrations/shipping.routes.js';
 import { OrdersRepository } from './orders.repository.js';
 import { createOrdersRoutes } from './orders.routes.js';
 import { type OrderReviewWriter, OrdersService, type ReorderCart } from './orders.service.js';
 
 export interface OrdersModuleDependencies {
+  integration?: OrderIntegration;
   database: PrismaClient;
   inventoryService?: InventoryService;
   loyaltyService?: LoyaltyService;
@@ -55,18 +65,35 @@ export function createOrdersModule({
   reviews,
   cartService,
   auditService,
+  integration,
 }: OrdersModuleDependencies): OrdersModule {
   const repository = new OrdersRepository(database);
   const inventory = inventoryService ?? new InventoryService(new InventoryRepository(database));
   const loyalty = loyaltyService ?? new LoyaltyService(new LoyaltyRepository(database));
   const coupons = couponsService ?? new CouponsService(new CouponsRepository(database));
   const cart = cartService ?? new CartService(new CartRepository(database), inventory, coupons);
-  const service = new OrdersService(repository, inventory, loyalty, coupons, notifications, reviews, cart);
-  const controller = new OrdersController(service, auditService ?? createAuditModule(database).service);
+  const provider = integration ?? new OrderIntegrationService(database, new InbucoClient(
+    new ProviderHttp('Inbuco', process.env.INBUCO_BASE_URL,
+      { 'x-api-key': process.env.INBUCO_STORE_API_KEY ?? process.env.INBUCO_API_KEY }),
+    process.env.INBUCO_CONNECTION_ID,
+    new ProviderHttp('Inbuco', process.env.INBUCO_BASE_URL, { 'x-webhook-token': process.env.INBUCO_WEBHOOK_SECRET }),
+  ));
+  const service = new OrdersService(repository, inventory, loyalty, coupons, notifications, reviews, cart, provider);
+  const audit = auditService ?? createAuditModule(database).service;
+  const controller = new OrdersController(service, audit);
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });
   const permit = createPermissionGuard(new PermissionsRepository(database));
   const router = createOrdersRoutes(controller, auth, permit);
+  const returns = new ReturnsService(new ReturnsRepository(database), {
+    validateContract() { throw AppError.serviceUnavailable('Logestechs has not documented returns after delivery or the return acceptance response; provider confirmation is required'); },
+    async initiate() { throw AppError.serviceUnavailable('Logestechs delivered-return contract is not configured'); },
+  });
+  // These routes have their own auth and permission guards.
+  router.use(createReturnsRoutes(returns, auth, permit, audit));
+  const shipping = new LogestechsClient(new ProviderHttp('Logestechs', process.env.LOGESTECHS_BASE_URL,
+    { 'X-API-Key': process.env.LOGESTECHS_API_KEY }));
+  router.use(createShippingRoutes(shipping, repository, auth, permit));
 
   return {
     router,

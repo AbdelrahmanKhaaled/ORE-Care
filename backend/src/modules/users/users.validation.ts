@@ -45,11 +45,46 @@ export const updateProfileSchema = z
 
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 
-export const createAddressSchema = z.object({
+/** Free-typed place names: surrounding and repeated spaces are dropped. */
+const placeName = (label: string) =>
+  z
+    .string({ message: `${label} must be a string` })
+    .transform((value) => value.trim().replace(/\s+/g, ' '))
+    .pipe(
+      z
+        .string()
+        .min(2, `${label} must be at least 2 characters long`)
+        .max(100, `${label} cannot exceed 100 characters`),
+    );
+
+/** An address points at a known area by `areaId`, or names its city and area so any place can be used. */
+const addressPlaceFields = {
   areaId: z
-    .string({ message: 'Area ID is required' })
+    .string({ message: 'Area ID must be a string' })
     .trim()
-    .min(1, 'Area ID cannot be empty'),
+    .min(1, 'Area ID cannot be empty')
+    .optional(),
+  cityName: placeName('City').optional(),
+  areaName: placeName('Area').optional(),
+};
+
+function addPlaceIssues(
+  data: { areaId?: string; cityName?: string; areaName?: string },
+  ctx: z.RefinementCtx,
+  required: boolean,
+): void {
+  const named = data.cityName !== undefined || data.areaName !== undefined;
+  if (named) {
+    if (data.cityName === undefined) ctx.addIssue({ code: 'custom', path: ['cityName'], message: 'City is required' });
+    if (data.areaName === undefined) ctx.addIssue({ code: 'custom', path: ['areaName'], message: 'Area is required' });
+  } else if (required && data.areaId === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['cityName'], message: 'City is required' });
+    ctx.addIssue({ code: 'custom', path: ['areaName'], message: 'Area is required' });
+  }
+}
+
+export const createAddressSchema = z.object({
+  ...addressPlaceFields,
   label: z
     .string({ message: 'Label must be a string' })
     .trim()
@@ -107,17 +142,13 @@ export const createAddressSchema = z.object({
   isDefault: z
     .boolean({ message: 'isDefault must be a boolean' })
     .default(false),
-});
+}).superRefine((data, ctx) => addPlaceIssues(data, ctx, true));
 
 export type CreateAddressInput = z.infer<typeof createAddressSchema>;
 
 export const updateAddressSchema = z
   .object({
-    areaId: z
-      .string({ message: 'Area ID must be a string' })
-      .trim()
-      .min(1, 'Area ID cannot be empty')
-      .optional(),
+    ...addressPlaceFields,
     label: z
       .string({ message: 'Label must be a string' })
       .trim()
@@ -182,7 +213,8 @@ export const updateAddressSchema = z
   })
   .refine((data) => Object.values(data).some((val) => val !== undefined), {
     message: 'At least one field must be provided for address update',
-  });
+  })
+  .superRefine((data, ctx) => addPlaceIssues(data, ctx, false));
 
 export type UpdateAddressInput = z.infer<typeof updateAddressSchema>;
 

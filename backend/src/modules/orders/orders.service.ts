@@ -15,6 +15,7 @@ import {
   ProductStatus,
   UserRole,
 } from '../../generated/prisma/enums.js';
+import type { OrderIntegration } from '../integrations/order-integration.service.js';
 import type { CartLineOutcome, CartLineRequest, CartResponse } from '../cart/cart.types.js';
 import type { CouponsService } from '../coupons/coupons.service.js';
 import type { CheckoutCouponQuote } from '../coupons/coupons.types.js';
@@ -112,6 +113,7 @@ export class OrdersService {
     private readonly notifications?: NotificationPublisher,
     private readonly reviews?: OrderReviewWriter,
     private readonly cart?: ReorderCart,
+    private readonly integration?: OrderIntegration,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -165,7 +167,7 @@ export class OrdersService {
           orderNumber,
           userId,
           status: OrderStatus.PENDING,
-          fulfillmentType: FulfillmentType.DELIVERY,
+          fulfillmentType: input.fulfillmentType ?? FulfillmentType.DELIVERY,
           currency: ORDER_CURRENCY,
           subtotalAmount: fromCents(subtotalCents),
           discountAmount: fromCents(discountCents),
@@ -206,7 +208,7 @@ export class OrdersService {
         tx,
       );
 
-      await this.ordersRepository.createOrderDelivery(
+      if (address) await this.ordersRepository.createOrderDelivery(
         {
           orderId,
           addressId: address.id,
@@ -274,7 +276,7 @@ export class OrdersService {
       loyaltyDiscountAmount: loyaltyDiscountCents / 100,
       totalAmount: totalCents / 100,
       loyalty: loyaltyQuote,
-      deliveryAddress: {
+      deliveryAddress: address ? {
         recipientName: address.recipientName,
         recipientPhone: address.recipientPhone,
         cityName: address.area.city.name,
@@ -284,7 +286,7 @@ export class OrdersService {
         floor: address.floor,
         apartment: address.apartment,
         landmark: address.landmark,
-      },
+      } : null,
       items: lines.map((line) => ({
         variantId: line.variantId ?? null,
         productName: line.productName,
@@ -330,6 +332,16 @@ export class OrdersService {
    */
   async cancelOrder(userId: string, orderId: string): Promise<OrderDetailResponse> {
     return this.cancelPendingOrder(orderId, userId, 'Cancelled by customer', userId);
+  }
+
+  async confirmReceipt(userId: string, orderId: string): Promise<OrderDetailResponse> {
+    const order = await this.ordersRepository.getOrderById(orderId);
+    if (!order || order.userId !== userId) throw AppError.notFound('Order not found');
+    if (order.fulfillmentType !== FulfillmentType.DELIVERY || order.status !== OrderStatus.OUT_FOR_DELIVERY) {
+      throw AppError.conflict('Only delivery orders currently out for delivery can be confirmed as received');
+    }
+    // A customer confirms receipt; they are not recorded as the cash collector.
+    return this.updateOrderStatus(userId, orderId, { status: OrderStatus.DELIVERED, note: 'Customer confirmed receipt' }, null);
   }
 
   /**
@@ -465,6 +477,7 @@ export class OrdersService {
   async getAllOrders(query: AdminOrderListQueryInput): Promise<PaginatedOrdersResponse> {
     const { items, total } = await this.ordersRepository.getAllOrders({
       status: query.status,
+      fulfillmentType: query.fulfillmentType,
       search: query.search,
       placedFrom: query.from,
       placedTo: query.to,
@@ -478,36 +491,84 @@ export class OrdersService {
    * Confirms a PENDING order and deducts stock for every item (SALE movements),
    * all in one transaction. Any stock shortage rolls back the whole confirmation.
    */
-  async confirmOrder(adminId: string, orderId: string): Promise<OrderDetailResponse> {
+  async configurePickup(orderId: string, input: { branchId: string; estimatedReadyAt?: Date }): Promise<OrderDetailResponse> {
+    const branch = await this.ordersRepository.getBranch(input.branchId);
+    if (!branch) throw AppError.badRequest('Select an active pickup branch');
     await this.ordersRepository.runInTransaction(async (tx) => {
+      const affected = await this.ordersRepository.updateOrderStatus(orderId, OrderStatus.PENDING, { status: OrderStatus.PENDING }, tx);
+      if (!affected) throw AppError.conflict('Only PENDING orders can change pickup information');
       const order = await this.ordersRepository.getOrderById(orderId, tx);
-
-      if (!order) {
-        throw AppError.notFound('Order not found');
+      if (!order || order.fulfillmentType !== FulfillmentType.PICKUP) throw AppError.badRequest('This is not a pickup order');
+      if (order.erpSubmission && ['PROCESSING', 'SUCCEEDED', 'UNKNOWN'].includes(order.erpSubmission.status)) {
+        throw AppError.conflict('Pickup information is frozen while ERP submission is in progress or accepted');
       }
-
-      if (order.status !== OrderStatus.PENDING) {
-        throw AppError.conflict(`Only PENDING orders can be confirmed (current status: ${order.status})`);
-      }
-
-      // Claim the transition first so a concurrent confirmation cannot deduct stock twice.
-      await this.transitionOrThrow(orderId, OrderStatus.PENDING, { status: OrderStatus.CONFIRMED }, tx);
-
-      for (const item of order.items) {
-        await this.deductStockForItem(order.orderNumber, orderId, adminId, item, tx);
-      }
-
-      await this.ordersRepository.createStatusHistory(
-        {
-          id: generateUuidV7(),
-          orderId,
-          fromStatus: OrderStatus.PENDING,
-          toStatus: OrderStatus.CONFIRMED,
-          changedBy: adminId,
-        },
-        tx,
-      );
+      await this.ordersRepository.savePickup({ orderId, branchId: branch.id, branchName: branch.name,
+        branchAddress: branch.addressLine, pickupCode: order.pickup?.pickupCode ?? randomBytes(4).toString('hex').toUpperCase(),
+        estimatedReadyAt: input.estimatedReadyAt ?? null }, tx);
     });
+    return this.toOrderDetailResponse(await this.getOrderOrFail(orderId));
+  }
+
+  listPickupBranches() { return this.ordersRepository.listBranches(); }
+
+  async confirmOrder(adminId: string, orderId: string): Promise<OrderDetailResponse> {
+    const pending = await this.ordersRepository.getOrderById(orderId);
+    if (!pending) throw AppError.notFound('Order not found');
+    if (pending.status !== OrderStatus.PENDING) throw AppError.conflict('Only PENDING orders can be confirmed');
+    for (const item of pending.items) {
+      if (!item.variantId) throw AppError.conflict(`Product for SKU ${item.sku} no longer exists`);
+      let stock;
+      try { stock = await this.inventoryService.getVariantInventory(item.variantId); }
+      catch (error) {
+        if (error instanceof AppError && error.statusCode === 404) throw AppError.conflict(`Product for SKU ${item.sku} is no longer available`);
+        throw error;
+      }
+      if (stock.quantityOnHand < item.quantity) throw AppError.conflict(`Insufficient stock for SKU ${item.sku}`, {
+        available: stock.quantityOnHand, requested: item.quantity,
+      });
+    }
+    if (!this.integration) throw AppError.serviceUnavailable('Order ERP integration is not configured');
+    await this.integration.confirm(pending);
+    try {
+      await this.ordersRepository.runInTransaction(async (tx) => {
+        const order = await this.ordersRepository.getOrderById(orderId, tx);
+
+        if (!order) {
+          throw AppError.notFound('Order not found');
+        }
+
+        if (order.status !== OrderStatus.PENDING) {
+          throw AppError.conflict(`Only PENDING orders can be confirmed (current status: ${order.status})`);
+        }
+
+        // Claim the transition first so a concurrent confirmation cannot deduct stock twice.
+        await this.transitionOrThrow(orderId, OrderStatus.PENDING, { status: OrderStatus.CONFIRMED }, tx);
+
+        for (const item of order.items) {
+          await this.deductStockForItem(order.orderNumber, orderId, adminId, item, tx);
+        }
+
+        await this.ordersRepository.clearErpError(orderId, tx);
+        await this.ordersRepository.createStatusHistory(
+          {
+            id: generateUuidV7(),
+            orderId,
+            fromStatus: OrderStatus.PENDING,
+            toStatus: OrderStatus.CONFIRMED,
+            changedBy: adminId,
+          },
+          tx,
+        );
+      });
+
+    } catch (error) {
+      if ((await this.ordersRepository.getOrderById(orderId))?.status !== OrderStatus.PENDING) throw error;
+      const accepted = await this.ordersRepository.recordLocalConfirmationFailure(orderId);
+      if (accepted) throw AppError.serviceUnavailable('ERP accepted the order, but local confirmation failed. Retry this order to finish local confirmation without resubmitting to ERP.', {
+        reason: 'ERP_ACCEPTED_LOCAL_CONFIRMATION_FAILED',
+      });
+      throw error;
+    }
 
     return this.respondAndNotify(orderId, OrderStatus.CONFIRMED);
   }
@@ -528,7 +589,16 @@ export class OrdersService {
     adminId: string,
     orderId: string,
     input: UpdateOrderStatusInput,
+    paymentCollectorId: string | null = adminId,
   ): Promise<OrderDetailResponse> {
+    if (input.status === OrderStatus.OUT_FOR_DELIVERY) {
+      const order = await this.getOrderOrFail(orderId);
+      if (order.fulfillmentType !== FulfillmentType.DELIVERY || order.status !== OrderStatus.PREPARING) {
+        throw AppError.conflict('Only preparing delivery orders can be dispatched');
+      }
+      if (!this.integration) throw AppError.serviceUnavailable('Shipment integration is not configured');
+      await this.integration.ensureShipment(order);
+    }
     await this.ordersRepository.runInTransaction(async (tx) => {
       const order = await this.ordersRepository.getOrderById(orderId, tx);
 
@@ -536,19 +606,23 @@ export class OrdersService {
         throw AppError.notFound('Order not found');
       }
 
-      if (ADMIN_STATUS_TRANSITIONS[order.status] !== input.status) {
+      const transitions = order.fulfillmentType === FulfillmentType.PICKUP
+        ? { CONFIRMED: OrderStatus.PREPARING, PREPARING: OrderStatus.READY_FOR_PICKUP, READY_FOR_PICKUP: OrderStatus.PICKED_UP }
+        : ADMIN_STATUS_TRANSITIONS;
+      const next = (transitions as Partial<Record<OrderStatus, OrderStatus>>)[order.status];
+      if (next !== input.status) {
         const hint =
           order.status === OrderStatus.PENDING && input.status === OrderStatus.CONFIRMED
             ? ' Use PATCH /orders/:id/confirm to confirm an order.'
             : '';
         throw AppError.conflict(`Invalid status transition from ${order.status} to ${input.status}.${hint}`, {
           currentStatus: order.status,
-          allowedNextStatus: ADMIN_STATUS_TRANSITIONS[order.status] ?? null,
+          allowedNextStatus: next ?? null,
         });
       }
 
       const now = new Date();
-      const isDelivered = input.status === OrderStatus.DELIVERED;
+      const isDelivered = input.status === OrderStatus.DELIVERED || input.status === OrderStatus.PICKED_UP;
 
       await this.transitionOrThrow(
         orderId,
@@ -557,6 +631,12 @@ export class OrdersService {
         tx,
       );
 
+      if (input.status === OrderStatus.READY_FOR_PICKUP) {
+        await this.ordersRepository.updatePickup(orderId, { readyAt: now }, tx);
+      }
+      if (input.status === OrderStatus.PICKED_UP) {
+        await this.ordersRepository.updatePickup(orderId, { pickedUpAt: now }, tx);
+      }
       if (input.status === OrderStatus.OUT_FOR_DELIVERY) {
         await this.ordersRepository.updateOrderDelivery(orderId, { dispatchedAt: now }, tx);
       }
@@ -566,7 +646,7 @@ export class OrdersService {
         await this.ordersRepository.updateOrderPayments(
           orderId,
           PaymentStatus.PENDING,
-          { status: PaymentStatus.PAID, paidAt: now, collectedBy: adminId },
+          { status: PaymentStatus.PAID, paidAt: now, collectedBy: paymentCollectorId },
           tx,
         );
         await this.loyaltyService.awardForDeliveredOrder(order, adminId, tx);
@@ -604,6 +684,8 @@ export class OrdersService {
     ownerId?: string,
   ): Promise<OrderDetailResponse> {
     await this.ordersRepository.runInTransaction(async (tx) => {
+      // Same lock order as integration/configuration, before reading submission state.
+      await this.ordersRepository.updateOrderStatus(orderId, OrderStatus.PENDING, { status: OrderStatus.PENDING }, tx);
       const order = await this.ordersRepository.getOrderById(orderId, tx);
 
       if (!order || (ownerId !== undefined && order.userId !== ownerId)) {
@@ -614,6 +696,9 @@ export class OrdersService {
         throw AppError.conflict(`Only PENDING orders can be cancelled (current status: ${order.status})`);
       }
 
+      if (order.erpSubmission && ['PROCESSING', 'SUCCEEDED', 'UNKNOWN'].includes(order.erpSubmission.status)) {
+        throw AppError.conflict('ERP submission must be reconciled before cancellation');
+      }
       await this.transitionOrThrow(
         orderId,
         OrderStatus.PENDING,
@@ -662,11 +747,13 @@ export class OrdersService {
     this.assertCartItemsOrderable(cart.items);
     this.assertExpectedCoupon(cart.coupon?.code ?? null, input.couponCode);
 
-    const address = await this.ordersRepository.getAddressById(input.addressId);
-    if (!address || address.userId !== userId) {
-      throw AppError.notFound('Address not found');
+    const pickup = input.fulfillmentType === FulfillmentType.PICKUP;
+    if (!pickup && !input.addressId) throw AppError.badRequest('Address ID is required for delivery');
+    const address = pickup ? null : await this.ordersRepository.getAddressById(input.addressId!);
+    if (!pickup) {
+      if (!address || address.userId !== userId) throw AppError.notFound('Address not found');
+      this.assertAddressDeliverable(address);
     }
-    this.assertAddressDeliverable(address);
 
     const lines = cart.items.map((item) => this.toOrderItemData(orderId, item));
     const subtotalCents = lines.reduce((sum, line) => sum + line.lineTotalCents, 0);
@@ -883,6 +970,7 @@ export class OrdersService {
       id: order.id,
       orderNumber: order.orderNumber,
       status: order.status,
+      fulfillmentType: order.fulfillmentType,
       totalAmount: Number(order.totalAmount),
       currency: order.currency,
       itemCount: order._count.items,
@@ -903,6 +991,20 @@ export class OrdersService {
       orderNumber: order.orderNumber,
       status: order.status,
       fulfillmentType: order.fulfillmentType,
+      pickup: order.pickup ? { branchId: order.pickup.branchId, branchName: order.pickup.branchName,
+        branchAddress: order.pickup.branchAddress, pickupCode: order.pickup.pickupCode,
+        estimatedReadyAt: order.pickup.estimatedReadyAt, readyAt: order.pickup.readyAt, pickedUpAt: order.pickup.pickedUpAt } : null,
+      erpStatus: order.erpSubmission ? { status: order.erpSubmission.status, attempts: order.erpSubmission.attempts,
+        lastError: order.erpSubmission.lastError, acceptedAt: order.erpSubmission.acceptedAt } : null,
+      shipment: order.shipment ? { id: order.shipment.id, provider: order.shipment.provider,
+        externalId: order.shipment.externalId, barcode: order.shipment.barcode, invoice: order.shipment.invoice,
+        trackingUrl: order.shipment.trackingUrl, providerStatus: order.shipment.providerStatus,
+        operationStatus: order.shipment.operationStatus, cost: order.shipment.cost === null ? null : Number(order.shipment.cost),
+        cod: order.shipment.cod === null ? null : Number(order.shipment.cod) } : null,
+      returnRequest: order.returnRequest ? { id: order.returnRequest.id, status: order.returnRequest.status,
+        reason: order.returnRequest.reason, reviewNote: order.returnRequest.reviewNote, createdAt: order.returnRequest.createdAt } : null,
+      canRequestReturn: order.status === OrderStatus.DELIVERED && !order.returnRequest && order.shipment?.operationStatus === 'SUCCEEDED' &&
+        !!(order.shipment.externalId || order.shipment.barcode || order.shipment.invoice),
       currency: order.currency,
       subtotalAmount: Number(order.subtotalAmount),
       discountAmount: Number(order.discountAmount),
