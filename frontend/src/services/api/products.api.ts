@@ -1,16 +1,16 @@
-import { get, post, patch, del } from "./client";
+import { get, patch } from "./client";
 import type {
   PaginatedResult,
   ProductSummary,
   ProductDetail,
   ProductStatus,
-  SizeUnit,
   SkinOption,
 } from "@/types/admin";
 
 export interface ProductListQuery {
   page?: number;
   limit?: number;
+  /** Name (Arabic/English), SKU or barcode. */
   search?: string;
   status?: ProductStatus;
   brandId?: string;
@@ -18,55 +18,20 @@ export interface ProductListQuery {
   includeDeleted?: boolean;
 }
 
-export interface ProductVariantInput {
-  sku: string;
-  sizeValue?: number | null;
-  sizeUnit?: SizeUnit | null;
-  price: number;
-  compareAtPrice?: number | null;
-  discountType?: 'PERCENTAGE' | 'FIXED_AMOUNT' | null;
-  discountValue?: number | null;
-  discountStartDate?: string | null;
-  discountEndDate?: string | null;
-  isActive?: boolean;
-}
-
-export interface ProductVariantUpsertInput extends ProductVariantInput {
-  /** Omit to create a new variant; existing variants missing from the list are deactivated. */
-  id?: string;
-}
-
-export interface ProductImageInput {
-  url: string;
-  altText?: string | null;
-  isPrimary?: boolean;
-}
-
-interface ProductFieldsInput {
-  name: string;
-  slug?: string;
-  shortDescription?: string | null;
-  description?: string | null;
+/**
+ * Products are owned by INBUCO. The backend accepts only these local enrichment
+ * fields (strict body); every ERP field is rejected with 422.
+ */
+export interface ProductEnrichmentInput {
   howToUse?: string | null;
   ingredients?: string | null;
   keyIngredient?: string | null;
-  status?: ProductStatus;
   isFeatured?: boolean;
-  categoryIds?: string[];
+  /** Tag names; replaces the whole set (max 30). */
+  tags?: string[];
   skinTypeIds?: string[];
   skinConcernIds?: string[];
   beautyGoalIds?: string[];
-  images?: ProductImageInput[];
-}
-
-export interface CreateProductInput extends ProductFieldsInput {
-  brandId: string;
-  variants: ProductVariantInput[];
-}
-
-export interface UpdateProductInput extends Partial<ProductFieldsInput> {
-  brandId?: string;
-  variants?: ProductVariantUpsertInput[];
 }
 
 export async function getProducts(query?: ProductListQuery): Promise<PaginatedResult<ProductSummary>> {
@@ -77,16 +42,8 @@ export async function getProductById(id: string): Promise<ProductDetail> {
   return get<ProductDetail>(`/admin/products/${id}`);
 }
 
-export async function createProduct(input: CreateProductInput): Promise<ProductDetail> {
-  return post<ProductDetail>("/admin/products", input);
-}
-
-export async function updateProduct(id: string, input: UpdateProductInput): Promise<ProductDetail> {
+export async function updateProductEnrichment(id: string, input: ProductEnrichmentInput): Promise<ProductDetail> {
   return patch<ProductDetail>(`/admin/products/${id}`, input);
-}
-
-export async function deleteProduct(id: string): Promise<null> {
-  return del<null>(`/admin/products/${id}`);
 }
 
 export async function getSkinTypes(): Promise<SkinOption[]> {

@@ -24,13 +24,19 @@ interface CategoryRow extends SortableRow {
 
 interface ProductRow {
   id: string;
-  brandId: string;
+  brandId: string | null;
   slug: string;
   name: string;
   status: string;
   deletedAt: Date | null;
   createdAt: Date | string;
   purchaseCount: number;
+  regularPrice: number | string;
+  inventory?: { erpAvailable: number; reservedQuantity: number; lowStockThreshold: number } | null;
+  nameAr?: string | null;
+  nameEn?: string | null;
+  sku?: string | null;
+  barcode?: string | null;
   shortDescription?: string | null;
   description?: string | null;
   keyIngredient?: string | null;
@@ -42,13 +48,6 @@ interface ProductCategoryRow {
   categoryId: string;
 }
 
-interface VariantRow {
-  productId: string;
-  isActive: boolean;
-  price: number | string;
-  [field: string]: unknown;
-}
-
 interface ImageRow {
   productId: string;
   isPrimary: boolean;
@@ -56,15 +55,22 @@ interface ImageRow {
   [field: string]: unknown;
 }
 
-type SearchClause = Partial<
-  Record<'name' | 'shortDescription' | 'description' | 'keyIngredient', { contains: string }>
->;
+type SearchField =
+  | 'name'
+  | 'nameAr'
+  | 'nameEn'
+  | 'sku'
+  | 'barcode'
+  | 'shortDescription'
+  | 'description'
+  | 'keyIngredient';
+type SearchClause = Partial<Record<SearchField, { contains: string }>>;
 
 interface ProductWhere {
   status?: string;
   deletedAt?: null;
   brand?: { slug?: string };
-  categories?: { some?: { category?: { slug?: string } } };
+  categories?: { some?: { category?: { OR?: Array<{ slug?: string; parent?: { slug?: string } }> } } };
   OR?: SearchClause[];
 }
 
@@ -73,7 +79,6 @@ function createInMemoryCatalogPrisma() {
   const categories: CategoryRow[] = [];
   const products: ProductRow[] = [];
   const productCategories: ProductCategoryRow[] = [];
-  const productVariants: VariantRow[] = [];
   const productImages: ImageRow[] = [];
   const productTargets: Record<string, Record<string, unknown[]>> = {};
 
@@ -172,6 +177,10 @@ function createInMemoryCatalogPrisma() {
           matched.sort((a, b) => {
             if (Array.isArray(orderBy)) {
               for (const order of orderBy) {
+                if (order.regularPrice) {
+                  const diff = Number(a.regularPrice) - Number(b.regularPrice);
+                  if (diff !== 0) return order.regularPrice === 'asc' ? diff : -diff;
+                }
                 if (order.createdAt) {
                   const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
                   if (diff !== 0) return order.createdAt === 'asc' ? -diff : diff;
@@ -206,7 +215,6 @@ function createInMemoryCatalogPrisma() {
       categories,
       products,
       productCategories,
-      productVariants,
       productImages,
       productTargets,
     },
@@ -221,37 +229,28 @@ function createInMemoryCatalogPrisma() {
       if (!b || b.slug !== where.brand.slug) return false;
     }
 
-    if (where.categories?.some?.category?.slug) {
-      const catSlug = where.categories.some.category.slug;
-      const targetCat = categories.find((c) => c.slug === catSlug);
-      if (!targetCat) return false;
-      const hasCat = productCategories.some(
-        (pc) => pc.productId === p.id && pc.categoryId === targetCat.id,
-      );
+    const categoryFilter = where.categories?.some?.category?.OR;
+    if (categoryFilter) {
+      const catSlug = categoryFilter[0]?.slug;
+      const matchingIds = categories
+        .filter((c) => {
+          if (c.slug === catSlug) return true;
+          const parent = categories.find((candidate) => candidate.id === c.parentId);
+          return parent?.slug === catSlug;
+        })
+        .map((c) => c.id);
+      const hasCat = productCategories.some((pc) => pc.productId === p.id && matchingIds.includes(pc.categoryId));
       if (!hasCat) return false;
     }
 
     if (where.OR) {
-      const searchMatches = where.OR.some((clause) => {
-        if (clause.name?.contains && p.name.toLowerCase().includes(clause.name.contains.toLowerCase()))
-          return true;
-        if (
-          clause.shortDescription?.contains &&
-          p.shortDescription?.toLowerCase().includes(clause.shortDescription.contains.toLowerCase())
-        )
-          return true;
-        if (
-          clause.description?.contains &&
-          p.description?.toLowerCase().includes(clause.description.contains.toLowerCase())
-        )
-          return true;
-        if (
-          clause.keyIngredient?.contains &&
-          p.keyIngredient?.toLowerCase().includes(clause.keyIngredient.contains.toLowerCase())
-        )
-          return true;
-        return false;
-      });
+      const searchMatches = where.OR.some((clause) =>
+        (Object.entries(clause) as Array<[SearchField, { contains: string }]>).some(([field, condition]) =>
+          String(p[field] ?? '')
+            .toLowerCase()
+            .includes(condition.contains.toLowerCase()),
+        ),
+      );
       if (!searchMatches) return false;
     }
 
@@ -259,12 +258,7 @@ function createInMemoryCatalogPrisma() {
   }
 
   function attachProductRelations(p: ProductRow) {
-    const brand = brands.find((b) => b.id === p.brandId) ?? {
-      id: p.brandId,
-      name: 'Unknown Brand',
-      slug: 'unknown',
-      logoUrl: null,
-    };
+    const brand = p.brandId ? (brands.find((b) => b.id === p.brandId) ?? null) : null;
 
     const prodCats = productCategories
       .filter((pc) => pc.productId === p.id)
@@ -274,14 +268,12 @@ function createInMemoryCatalogPrisma() {
           category: {
             id: cat?.id ?? pc.categoryId,
             name: cat?.name ?? 'Category',
+            nameAr: (cat?.nameAr as string | null | undefined) ?? null,
+            nameEn: (cat?.nameEn as string | null | undefined) ?? null,
             slug: cat?.slug ?? 'category',
           },
         };
       });
-
-    const variants = productVariants
-      .filter((v) => v.productId === p.id && v.isActive)
-      .sort((a, b) => Number(a.price) - Number(b.price));
 
     const images = productImages
       .filter((img) => img.productId === p.id)
@@ -291,7 +283,6 @@ function createInMemoryCatalogPrisma() {
       ...p,
       brand,
       categories: prodCats,
-      variants,
       images,
       ...productTargets[p.id],
     };
@@ -309,9 +300,11 @@ describe('Catalog Module Integration Tests', () => {
   let catSkincareId: string;
   let catSerumsId: string;
   let catCreamsId: string;
+  let catHiddenId: string;
   let productSerumId: string;
   let productCreamId: string;
-  let productDraftId: string;
+  let productArchivedId: string;
+  let productNoBrandId: string;
 
   beforeEach(() => {
     mockPrisma = createInMemoryCatalogPrisma();
@@ -352,16 +345,19 @@ describe('Catalog Module Integration Tests', () => {
       },
     );
 
-    // Seed Categories
+    // Seed ERP categories (hierarchy)
     catSkincareId = generateUuidV7();
     catSerumsId = generateUuidV7();
     catCreamsId = generateUuidV7();
+    catHiddenId = generateUuidV7();
 
     mockPrisma.fixtures.categories.push(
       {
         id: catSkincareId,
         parentId: null,
         name: 'Skincare',
+        nameAr: 'العناية بالبشرة',
+        nameEn: 'Skincare',
         slug: 'skincare',
         description: 'All facial and body skincare essentials',
         imageUrl: 'https://cdn.orecare.com/categories/skincare.jpg',
@@ -373,6 +369,8 @@ describe('Catalog Module Integration Tests', () => {
         id: catSerumsId,
         parentId: catSkincareId,
         name: 'Serums',
+        nameAr: 'سيروم',
+        nameEn: 'Serums',
         slug: 'serums',
         description: 'Targeted treatment serums and essences',
         imageUrl: 'https://cdn.orecare.com/categories/serums.jpg',
@@ -384,6 +382,8 @@ describe('Catalog Module Integration Tests', () => {
         id: catCreamsId,
         parentId: catSkincareId,
         name: 'Moisturizers & Creams',
+        nameAr: 'كريمات',
+        nameEn: 'Moisturizers & Creams',
         slug: 'moisturizers-creams',
         description: 'Hydrating day and night creams',
         imageUrl: 'https://cdn.orecare.com/categories/creams.jpg',
@@ -391,21 +391,42 @@ describe('Catalog Module Integration Tests', () => {
         isActive: true,
         deletedAt: null,
       },
+      {
+        id: catHiddenId,
+        parentId: catSkincareId,
+        name: 'Discontinued',
+        nameAr: null,
+        nameEn: 'Discontinued',
+        slug: 'discontinued',
+        description: null,
+        imageUrl: null,
+        sortOrder: 3,
+        isActive: false, // inactive in INBUCO: never navigable
+        deletedAt: null,
+      },
     );
 
     // Seed Products
     productSerumId = generateUuidV7();
     productCreamId = generateUuidV7();
-    productDraftId = generateUuidV7();
+    productArchivedId = generateUuidV7();
+    productNoBrandId = generateUuidV7();
 
     mockPrisma.fixtures.products.push(
       {
         id: productSerumId,
+        erpExternalId: 'erp-serum',
         brandId: brandGlowId,
         name: 'Watermelon Niacinamide Dew Drops Serum',
+        nameEn: 'Watermelon Niacinamide Dew Drops Serum',
+        nameAr: 'سيروم قطرات الندى بالبطيخ',
+        sku: 'GLOW-DEW-30ML',
+        barcode: '6221000000011',
         slug: 'watermelon-niacinamide-dew-drops',
         shortDescription: 'Multi-use highlighting serum that hydrates and visibly reduces hyperpigmentation.',
         description: 'Clinically proven serum with niacinamide and watermelon extract.',
+        descriptionAr: 'سيروم مثبت سريريا',
+        descriptionEn: 'Clinically proven serum with niacinamide and watermelon extract.',
         howToUse: 'Apply 1-2 pumps as serum step before moisturizer.',
         ingredients: 'Water, Niacinamide, Watermelon Fruit Extract, Glycerin.',
         keyIngredient: 'Niacinamide',
@@ -414,13 +435,26 @@ describe('Catalog Module Integration Tests', () => {
         ratingAvg: 4.85,
         ratingCount: 120,
         purchaseCount: 350,
+        regularPrice: '34.00',
+        salePrice: '29.00',
+        compareAtPrice: '40.00',
+        currency: 'SAR',
+        sizeValue: '30.00',
+        sizeUnit: 'ML',
+        // 10 on hand in INBUCO, 7 reserved locally -> 3 sellable (low stock, threshold 5)
+        inventory: { erpAvailable: 10, reservedQuantity: 7, lowStockThreshold: 5 },
         createdAt: new Date('2026-09-01T10:00:00Z'),
         deletedAt: null,
       },
       {
         id: productCreamId,
+        erpExternalId: 'erp-cream',
         brandId: brandPureId,
         name: 'Hydrating Barrier Repair Cream',
+        nameEn: 'Hydrating Barrier Repair Cream',
+        nameAr: 'كريم ترطيب',
+        sku: 'PURE-CREAM-50ML',
+        barcode: '6221000000028',
         slug: 'hydrating-barrier-repair-cream',
         shortDescription: 'Deeply nourishing barrier repair cream with ceramides.',
         description: 'Replenishes moisture and calms irritation for dry and sensitive skin.',
@@ -432,21 +466,57 @@ describe('Catalog Module Integration Tests', () => {
         ratingAvg: 4.6,
         ratingCount: 45,
         purchaseCount: 95,
+        regularPrice: '28.00',
+        salePrice: null,
+        compareAtPrice: null,
+        currency: 'SAR',
+        sizeValue: '50.00',
+        sizeUnit: 'ML',
+        inventory: { erpAvailable: 250, reservedQuantity: 0, lowStockThreshold: 5 },
         createdAt: new Date('2026-09-10T12:00:00Z'),
         deletedAt: null,
       },
       {
-        id: productDraftId,
+        id: productArchivedId,
+        erpExternalId: 'erp-archived',
         brandId: brandGlowId,
-        name: 'Unreleased Secret Eye Cream',
+        name: 'Discontinued Secret Eye Cream',
+        sku: 'GLOW-EYE-15ML',
         slug: 'unreleased-secret-eye-cream',
-        shortDescription: 'Upcoming eye cream draft',
-        status: 'DRAFT', // Should NEVER be visible in public catalog!
+        shortDescription: 'Eye cream deactivated in INBUCO',
+        status: 'ARCHIVED', // inactive in INBUCO: NEVER visible in the public catalog!
         isFeatured: false,
         ratingAvg: 0,
         ratingCount: 0,
         purchaseCount: 0,
+        regularPrice: '60.00',
+        inventory: { erpAvailable: 40, reservedQuantity: 0, lowStockThreshold: 5 },
         createdAt: new Date(),
+        deletedAt: null,
+      },
+      {
+        id: productNoBrandId,
+        erpExternalId: 'erp-nobrand',
+        brandId: null, // INBUCO sent no brand
+        name: 'Generic Lip Balm',
+        nameEn: 'Generic Lip Balm',
+        nameAr: 'مرطب شفاه',
+        sku: null,
+        barcode: '6221000000042',
+        slug: 'generic-lip-balm',
+        status: 'ACTIVE',
+        isFeatured: false,
+        ratingAvg: 0,
+        ratingCount: 0,
+        purchaseCount: 5,
+        regularPrice: '12.50',
+        salePrice: null,
+        compareAtPrice: null,
+        currency: 'SAR',
+        sizeValue: null,
+        sizeUnit: null,
+        inventory: null, // no stock row yet: sold out
+        createdAt: new Date('2026-09-05T09:00:00Z'),
         deletedAt: null,
       },
     );
@@ -457,45 +527,7 @@ describe('Catalog Module Integration Tests', () => {
       { productId: productSerumId, categoryId: catSerumsId },
       { productId: productCreamId, categoryId: catSkincareId },
       { productId: productCreamId, categoryId: catCreamsId },
-    );
-
-    // Seed ProductVariants
-    mockPrisma.fixtures.productVariants.push(
-      // Serum variants (30ml, 50ml)
-      {
-        id: generateUuidV7(),
-        productId: productSerumId,
-        sku: 'GLOW-DEW-30ML',
-        sizeValue: 30,
-        sizeUnit: 'ML',
-        price: 34.0,
-        compareAtPrice: 40.0,
-        isActive: true,
-        inventory: { quantityOnHand: 3, lowStockThreshold: 5 },
-      },
-      {
-        id: generateUuidV7(),
-        productId: productSerumId,
-        sku: 'GLOW-DEW-50ML',
-        sizeValue: 50,
-        sizeUnit: 'ML',
-        price: 49.0,
-        compareAtPrice: null,
-        isActive: true,
-        inventory: { quantityOnHand: 0, lowStockThreshold: 5 },
-      },
-      // Cream variant (50ml)
-      {
-        id: generateUuidV7(),
-        productId: productCreamId,
-        sku: 'PURE-CREAM-50ML',
-        sizeValue: 50,
-        sizeUnit: 'ML',
-        price: 28.0,
-        compareAtPrice: 32.0,
-        isActive: true,
-        inventory: { quantityOnHand: 250, lowStockThreshold: 5 },
-      },
+      { productId: productArchivedId, categoryId: catSerumsId },
     );
 
     mockPrisma.fixtures.productTargets[productSerumId] = {
@@ -537,28 +569,43 @@ describe('Catalog Module Integration Tests', () => {
   // 1. CATEGORIES ENDPOINTS
   // ===========================================================================
   describe('GET /api/catalog/categories', () => {
-    it('returns all active categories with product counts without authentication', async () => {
+    it('returns the active ERP category hierarchy as a tree without authentication', async () => {
       const res = await request(app).get('/api/catalog/categories');
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(Array.isArray(res.body.data)).toBe(true);
-      expect(res.body.data.length).toBe(3);
+      // One root; serums and creams are nested, the inactive category is not navigable.
+      expect(res.body.data.length).toBe(1);
 
-      const skincareCat = res.body.data.find((c: { slug: string }) => c.slug === 'skincare');
-      expect(skincareCat).toBeDefined();
-      expect(skincareCat.name).toBe('Skincare');
-      expect(skincareCat.productCount).toBe(2);
+      const skincare = res.body.data[0];
+      expect(skincare).toMatchObject({
+        slug: 'skincare',
+        name: 'Skincare',
+        nameAr: 'العناية بالبشرة',
+        nameEn: 'Skincare',
+        parentId: null,
+        // Only the products visible in the catalog are counted (the archived one is not).
+        productCount: 2,
+      });
+      expect(skincare.children.map((c: { slug: string }) => c.slug)).toEqual(['serums', 'moisturizers-creams']);
+      expect(skincare.children[0]).toMatchObject({ parentId: catSkincareId, nameAr: 'سيروم', productCount: 1, children: [] });
     });
 
-    it('returns detailed category by slug including parent and child subcategories', async () => {
+    it('returns detailed category by slug including parent and active child subcategories', async () => {
       const res = await request(app).get('/api/catalog/categories/skincare');
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data.name).toBe('Skincare');
+      expect(res.body.data.nameAr).toBe('العناية بالبشرة');
       expect(res.body.data.children.length).toBe(2);
       expect(res.body.data.children[0].slug).toBe('serums');
+    });
+
+    it('returns 404 for an inactive ERP category', async () => {
+      const res = await request(app).get('/api/catalog/categories/discontinued');
+      expect(res.status).toBe(404);
     });
 
     it('returns 404 when category slug does not exist', async () => {
@@ -582,13 +629,14 @@ describe('Catalog Module Integration Tests', () => {
   // 2. BRANDS ENDPOINTS
   // ===========================================================================
   describe('GET /api/catalog/brands', () => {
-    it('returns all active brands with product counts without authentication', async () => {
+    it('returns all active brands with visible product counts without authentication', async () => {
       const res = await request(app).get('/api/catalog/brands');
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data.length).toBe(2);
       expect(res.body.data[0].slug).toBe('glow-recipe');
+      // The archived eye cream is not counted.
       expect(res.body.data[0].productCount).toBe(1);
     });
 
@@ -615,22 +663,88 @@ describe('Catalog Module Integration Tests', () => {
   // 3. PRODUCTS LISTING & FILTERING
   // ===========================================================================
   describe('GET /api/catalog/products', () => {
-    it('returns paginated active products and excludes draft/inactive products', async () => {
+    it('returns paginated active products and hides inactive (ERP-archived) products', async () => {
       const res = await request(app).get('/api/catalog/products');
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
-      expect(res.body.data.items.length).toBe(2);
+      expect(res.body.data.items.length).toBe(3);
       expect(res.body.data.pagination).toEqual({
         page: 1,
         limit: 20,
-        total: 2,
+        total: 3,
         totalPages: 1,
       });
 
-      // Verify draft product is excluded
       const slugs = res.body.data.items.map((i: { slug: string }) => i.slug);
       expect(slugs).not.toContain('unreleased-secret-eye-cream');
+      expect(mockPrisma.product.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ status: 'ACTIVE', deletedAt: null }) }),
+      );
+    });
+
+    it('lists soft-deleted products nowhere', async () => {
+      (mockPrisma.fixtures.products.find((p) => p.id === productCreamId) as { deletedAt: Date | null }).deletedAt = new Date();
+
+      const res = await request(app).get('/api/catalog/products');
+
+      expect(res.body.data.items.map((i: { slug: string }) => i.slug)).not.toContain('hydrating-barrier-repair-cream');
+      expect(res.body.data.pagination.total).toBe(2);
+    });
+
+    it('returns product-level price, ERP identifiers, Arabic/English names and availability', async () => {
+      const res = await request(app).get('/api/catalog/products?search=Dew');
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.items).toHaveLength(1);
+      const item = res.body.data.items[0];
+      expect(item).toMatchObject({
+        id: productSerumId,
+        name: 'Watermelon Niacinamide Dew Drops Serum',
+        nameAr: 'سيروم قطرات الندى بالبطيخ',
+        nameEn: 'Watermelon Niacinamide Dew Drops Serum',
+        sku: 'GLOW-DEW-30ML',
+        barcode: '6221000000011',
+        price: 29,
+        regularPrice: 34,
+        salePrice: 29,
+        compareAtPrice: 40,
+        onSale: true,
+        currency: 'SAR',
+        sizeValue: 30,
+        sizeUnit: 'ML',
+        inStock: true,
+        availableQuantity: 3,
+        brand: { id: brandGlowId, name: 'Glow Recipe', slug: 'glow-recipe' },
+        primaryImage: 'https://cdn.orecare.com/products/serum-primary.jpg',
+      });
+      expect(item.categories).toContainEqual({
+        id: catSerumsId,
+        name: 'Serums',
+        nameAr: 'سيروم',
+        nameEn: 'Serums',
+        slug: 'serums',
+      });
+      expect(item).not.toHaveProperty('variants');
+      expect(item).not.toHaveProperty('hasMultipleVariants');
+    });
+
+    it('lists brand-less products with brand null, and products without stock as out of stock', async () => {
+      const res = await request(app).get('/api/catalog/products?search=lip');
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.items).toHaveLength(1);
+      expect(res.body.data.items[0]).toMatchObject({
+        slug: 'generic-lip-balm',
+        brand: null,
+        sku: null,
+        price: 12.5,
+        salePrice: null,
+        compareAtPrice: null,
+        onSale: false,
+        inStock: false,
+        availableQuantity: 0,
+      });
     });
 
     it('filters products by category slug', async () => {
@@ -640,6 +754,16 @@ describe('Catalog Module Integration Tests', () => {
       expect(res.body.success).toBe(true);
       expect(res.body.data.items.length).toBe(1);
       expect(res.body.data.items[0].slug).toBe('watermelon-niacinamide-dew-drops');
+    });
+
+    it('lists the products of child categories under their parent category', async () => {
+      const res = await request(app).get('/api/catalog/products?category=skincare');
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.items.map((i: { slug: string }) => i.slug).sort()).toEqual([
+        'hydrating-barrier-repair-cream',
+        'watermelon-niacinamide-dew-drops',
+      ]);
     });
 
     it('filters products by brand slug', async () => {
@@ -660,15 +784,35 @@ describe('Catalog Module Integration Tests', () => {
       expect(res.body.data.items[0].name).toContain('Niacinamide');
     });
 
-    it('sorts products by price ascending', async () => {
+    it.each([
+      ['Arabic name', 'مرطب'],
+      ['SKU', 'PURE-CREAM'],
+      ['barcode', '6221000000011'],
+    ])('searches products by %s', async (_label, term) => {
+      const res = await request(app).get(`/api/catalog/products?search=${encodeURIComponent(term)}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.items.length).toBeGreaterThanOrEqual(1);
+      const where = mockPrisma.product.findMany.mock.calls.at(-1)![0].where as { OR: Array<Record<string, unknown>> };
+      expect(where.OR.map((clause) => Object.keys(clause)[0])).toEqual(
+        expect.arrayContaining(['name', 'nameAr', 'nameEn', 'sku', 'barcode']),
+      );
+    });
+
+    it('does not find archived products by search', async () => {
+      const res = await request(app).get('/api/catalog/products?search=GLOW-EYE');
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.items).toEqual([]);
+    });
+
+    it('sorts products by price ascending (regular price)', async () => {
       const res = await request(app).get('/api/catalog/products?sort=price_asc');
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
-      expect(res.body.data.items.length).toBe(2);
-      // Cream is 28.00, Serum is 34.00
-      expect(res.body.data.items[0].price).toBe(28);
-      expect(res.body.data.items[1].price).toBe(34);
+      expect(res.body.data.items.map((i: { regularPrice: number }) => i.regularPrice)).toEqual([12.5, 28, 34]);
+      expect(mockPrisma.product.findMany.mock.calls[0]![0].orderBy).toEqual([{ regularPrice: 'asc' }, { createdAt: 'desc' }]);
     });
 
     it('sorts products by price descending', async () => {
@@ -676,8 +820,7 @@ describe('Catalog Module Integration Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
-      expect(res.body.data.items[0].price).toBe(34);
-      expect(res.body.data.items[1].price).toBe(28);
+      expect(res.body.data.items.map((i: { regularPrice: number }) => i.regularPrice)).toEqual([34, 28, 12.5]);
     });
 
     it('supports pagination with page and limit parameters', async () => {
@@ -688,16 +831,16 @@ describe('Catalog Module Integration Tests', () => {
       expect(res.body.data.items.length).toBe(1);
       expect(res.body.data.pagination.page).toBe(1);
       expect(res.body.data.pagination.limit).toBe(1);
-      expect(res.body.data.pagination.total).toBe(2);
-      expect(res.body.data.pagination.totalPages).toBe(2);
+      expect(res.body.data.pagination.total).toBe(3);
+      expect(res.body.data.pagination.totalPages).toBe(3);
     });
   });
 
   // ===========================================================================
-  // 4. PRODUCT DETAILS & VARIANTS
+  // 4. PRODUCT DETAILS
   // ===========================================================================
   describe('GET /api/catalog/products/:slug', () => {
-    it('returns full product details including variants, brand, and images', async () => {
+    it('returns full product details including price, brand, categories and images (no variants)', async () => {
       const res = await request(app).get(
         '/api/catalog/products/watermelon-niacinamide-dew-drops',
       );
@@ -707,47 +850,73 @@ describe('Catalog Module Integration Tests', () => {
 
       const product = res.body.data;
       expect(product.name).toBe('Watermelon Niacinamide Dew Drops Serum');
-      expect(product.brand.name).toBe('Glow Recipe');
+      expect(product).toMatchObject({
+        nameAr: 'سيروم قطرات الندى بالبطيخ',
+        descriptionAr: 'سيروم مثبت سريريا',
+        descriptionEn: 'Clinically proven serum with niacinamide and watermelon extract.',
+        sku: 'GLOW-DEW-30ML',
+        barcode: '6221000000011',
+        price: 29,
+        regularPrice: 34,
+        salePrice: 29,
+        compareAtPrice: 40,
+        onSale: true,
+        currency: 'SAR',
+        sizeValue: 30,
+        sizeUnit: 'ML',
+      });
+      expect(product.brand).toMatchObject({ name: 'Glow Recipe', logoUrl: 'https://cdn.orecare.com/brands/glow-logo.png' });
       expect(product.categories.length).toBe(2);
       expect(product.images.length).toBe(2);
       expect(product.images[0].isPrimary).toBe(true);
 
-      // Variants check
-      expect(product.variants.length).toBe(2);
-      expect(product.variants[0].sku).toBe('GLOW-DEW-30ML');
-      expect(product.variants[0].price).toBe(34);
-      expect(product.variants[0].compareAtPrice).toBe(40);
-      expect(product.variants[1].sku).toBe('GLOW-DEW-50ML');
-      expect(product.variants[1].price).toBe(49);
-
-      // Security check: no sensitive or draft internal flags leaked
+      expect(product.variants).toBeUndefined();
+      expect(product.defaultVariant).toBeUndefined();
+      // Security check: no sensitive internal fields leaked
       expect(product.passwordHash).toBeUndefined();
       expect(product.costPrice).toBeUndefined();
-      expect(product.variants[0].inventory).toBeUndefined();
+      expect(product.inventory).toBeUndefined();
+      expect(product.erpPrice).toBeUndefined();
+      expect(product.erpExternalId).toBeUndefined();
     });
 
-    it('reports per-variant stock and the skin profile the product targets', async () => {
+    it('reports sellable stock (ERP availability minus reservations) and the skin profile the product targets', async () => {
       const res = await request(app).get(
         '/api/catalog/products/watermelon-niacinamide-dew-drops',
       );
 
       expect(res.status).toBe(200);
       const product = res.body.data;
-      expect(product.variants[0]).toMatchObject({ stockStatus: 'LOW_STOCK', availableQuantity: 3 });
-      expect(product.variants[1]).toMatchObject({ stockStatus: 'OUT_OF_STOCK', availableQuantity: 0 });
+      expect(product).toMatchObject({ inStock: true, stockStatus: 'LOW_STOCK', availableQuantity: 3 });
       expect(product.skinTypes).toEqual([{ id: 'st-1', code: 'oily', name: 'Oily' }]);
       expect(product.skinConcerns).toEqual([{ id: 'sc-1', code: 'dark_spots', name: 'Dark spots' }]);
       expect(product.beautyGoals).toEqual([{ id: 'bg-1', code: 'glow', name: 'Glow' }]);
+    });
+
+    it('is out of stock when reservations consume all ERP stock', async () => {
+      const serum = mockPrisma.fixtures.products.find((p) => p.id === productSerumId)!;
+      serum.inventory = { erpAvailable: 4, reservedQuantity: 9, lowStockThreshold: 5 };
+
+      const res = await request(app).get('/api/catalog/products/watermelon-niacinamide-dew-drops');
+
+      expect(res.body.data).toMatchObject({ inStock: false, stockStatus: 'OUT_OF_STOCK', availableQuantity: 0 });
     });
 
     it('caps the orderable quantity at the cart line limit and defaults missing targets to empty lists', async () => {
       const res = await request(app).get('/api/catalog/products/hydrating-barrier-repair-cream');
 
       expect(res.status).toBe(200);
-      expect(res.body.data.variants[0]).toMatchObject({ stockStatus: 'IN_STOCK', availableQuantity: 99 });
+      expect(res.body.data).toMatchObject({ stockStatus: 'IN_STOCK', inStock: true, availableQuantity: 99 });
       expect(res.body.data.skinTypes).toEqual([]);
       expect(res.body.data.skinConcerns).toEqual([]);
       expect(res.body.data.beautyGoals).toEqual([]);
+    });
+
+    it('returns a brand-less product with brand null', async () => {
+      const res = await request(app).get('/api/catalog/products/generic-lip-balm');
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ brand: null, sku: null, inStock: false, stockStatus: 'OUT_OF_STOCK' });
     });
 
     it('returns 404 when product slug does not exist', async () => {
@@ -758,7 +927,7 @@ describe('Catalog Module Integration Tests', () => {
       expect(res.body.code).toBe('NOT_FOUND');
     });
 
-    it('returns 404 for draft products to keep them hidden from public catalog', async () => {
+    it('returns 404 for inactive (ERP-archived) products to keep them hidden from the public catalog', async () => {
       const res = await request(app).get(
         '/api/catalog/products/unreleased-secret-eye-cream',
       );

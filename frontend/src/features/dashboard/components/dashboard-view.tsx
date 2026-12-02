@@ -53,7 +53,7 @@ export function DashboardView() {
               <OrderActivityCard stats={stats} isLoading={isPending} />
             </div>
             <div className="flex min-w-0 flex-col gap-6 lg:col-span-5 xl:col-span-4">
-              <LowStockWidget items={stats?.lowStock} totalLowStock={stats?.totals.lowStockVariants} isLoading={isPending} />
+              <LowStockWidget items={stats?.lowStock} totalLowStock={stats?.totals.lowStockProducts} isLoading={isPending} />
               <RecentOrdersCard orders={stats?.recentOrders} currency={stats?.currency} isLoading={isPending} />
             </div>
           </div>

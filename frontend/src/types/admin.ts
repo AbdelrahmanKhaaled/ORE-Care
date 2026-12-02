@@ -18,12 +18,14 @@ export interface PaginatedResult<T> {
 // Dashboard
 // -----------------------------------------------------------------------------
 
+/** ACTIVE products whose sellable stock is at or below their threshold (lowest first). */
 export interface LowStockItem {
-  variantId: string;
-  sku: string;
   productId: string;
   productName: string;
-  quantityOnHand: number;
+  sku: string | null;
+  erpAvailable: number;
+  reservedQuantity: number;
+  sellable: number;
   lowStockThreshold: number;
 }
 
@@ -34,7 +36,7 @@ export interface DashboardStats {
     revenue: number;
     pendingOrders: number;
     deliveredOrders: number;
-    lowStockVariants: number;
+    lowStockProducts: number;
   };
   currency: string;
   lowStock: LowStockItem[];
@@ -235,7 +237,6 @@ export interface OrderSummary {
 export interface OrderItem {
   id: string;
   productId: string | null;
-  variantId: string | null;
   productName: string;
   brandName: string;
   sku: string;
@@ -249,8 +250,14 @@ export interface OrderItem {
 export interface OrderDetail
   extends Omit<OrderSummary, 'itemCount' | 'customerName' | 'customerPhone' | 'paymentMethod' | 'paymentStatus'> {
   pickup?: { branchId: string; branchName: string; branchAddress: string; pickupCode: string; estimatedReadyAt: string | null; readyAt: string | null; pickedUpAt: string | null } | null;
-  erpStatus?: { status: string; attempts: number; lastError: string | null } | null;
-  shipment?: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null; trackingUrl: string | null; quote?: ShipmentQuote | null } | null;
+  erpStatus?: { status: string; attempts: number; lastError: string | null; acceptedAt?: string | null;
+    /** INBUCO's own answer to the latest order.created submission (PROCESSED / FAILED / IGNORED). */
+    providerStatus?: string | null;
+    /** Outgoing order.cancelled state when an admin cancelled an order INBUCO had accepted. */
+    cancelStatus?: string | null; cancelLastError?: string | null } | null;
+  shipment?: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null; trackingUrl: string | null;
+    /** Admin-entered shipment reference: 4 letters + 4 digits (e.g. ABCD1234). */
+    reference?: string | null; quote?: ShipmentQuote | null } | null;
   returnRequest?: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: string } | null;
   canRequestReturn?: boolean;
 
@@ -259,6 +266,8 @@ export interface OrderDetail
   /** Coupon discount on the products. */
   discountAmount: number;
   deliveryFee: number;
+  /** Fixed cash-on-delivery fee (5.00 SAR on delivery COD orders), applied at confirmation; included in the total. */
+  codFee?: number;
   /** The coupon as charged at checkout; unaffected by later coupon edits. */
   coupon: { code: string; discountAmount: number } | null;
   loyaltyPointsRedeemed: number;
@@ -306,41 +315,53 @@ export interface AdminOrdersResponse extends PaginatedResult<OrderSummary> {
 }
 
 // -----------------------------------------------------------------------------
-// Products
+// Products (owned by INBUCO ERP; only local enrichment is editable)
 // -----------------------------------------------------------------------------
 
+/** ACTIVE = ERP active, ARCHIVED = ERP inactive/deleted. DRAFT is legacy and no longer produced. */
 export type ProductStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
 export type SizeUnit = 'ML' | 'G' | 'OZ' | 'PCS';
+export type StockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
 
-export interface ProductVariant {
-  id: string;
-  sku: string;
-  sizeValue: number | null;
-  sizeUnit: SizeUnit | null;
-  price: number;
-  compareAtPrice: number | null;
-  discountType?: 'PERCENTAGE' | 'FIXED_AMOUNT' | null;
-  discountValue?: number | null;
-  discountStartDate?: string | null;
-  discountEndDate?: string | null;
-  isActive: boolean;
-  quantityOnHand: number;
+/** Sellable = max(0, erpAvailable - reservedQuantity). */
+export interface ProductAvailability {
+  erpAvailable: number;
+  reservedQuantity: number;
+  sellable: number;
+  lowStockThreshold: number;
+  stockStatus: StockStatus;
+}
+
+/** INBUCO stock of one product in one ERP branch. */
+export interface BranchStock {
+  branchId: string;
+  name: string;
+  erpAvailable: number;
 }
 
 export interface ProductSummary {
   id: string;
+  erpExternalId: string;
   name: string;
+  nameAr: string | null;
+  nameEn: string | null;
   slug: string;
+  sku: string | null;
+  barcode: string | null;
   status: ProductStatus;
   isFeatured: boolean;
-  brand: { id: string; name: string };
+  brand: { id: string; name: string } | null;
   primaryImage: string | null;
-  variantCount: number;
-  skus: string[];
   categories: Array<{ id: string; name: string }>;
-  minPrice: number | null;
-  maxPrice: number | null;
-  totalStock: number;
+  price: number;
+  regularPrice: number;
+  salePrice: number | null;
+  compareAtPrice: number | null;
+  onSale: boolean;
+  currency: string;
+  availability: ProductAvailability;
+  erpUpdatedAt: string | null;
+  erpSyncedAt: string | null;
   ratingAvg: number;
   ratingCount: number;
   publishedAt: string | null;
@@ -363,29 +384,48 @@ export interface SkinOption {
   name: string;
 }
 
-export interface ProductDetail extends ProductSummary {
+export interface ProductTag {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface ProductDetail extends Omit<ProductSummary, 'categories'> {
   shortDescription: string | null;
   description: string | null;
+  descriptionAr: string | null;
+  descriptionEn: string | null;
+  erpPrice: number | null;
+  pricesIncludeVat: boolean;
+  vatRate: number | null;
+  sizeValue: number | null;
+  sizeUnit: SizeUnit | null;
+  /** Local enrichment (editable). */
   howToUse: string | null;
   ingredients: string | null;
   keyIngredient: string | null;
+  tags: ProductTag[];
   categories: Array<{ id: string; name: string; slug: string }>;
   skinTypes: SkinOption[];
   skinConcerns: SkinOption[];
   beautyGoals: SkinOption[];
-  variants: ProductVariant[];
   images: ProductImage[];
+  branches: BranchStock[];
 }
 
 // -----------------------------------------------------------------------------
-// Categories & Brands
+// Categories & Brands (read-only, synchronised from INBUCO)
 // -----------------------------------------------------------------------------
 
 export interface CategoryItem {
   id: string;
+  erpExternalId: string | null;
+  erpCode: string | null;
   parentId: string | null;
   parent: { id: string; name: string } | null;
   name: string;
+  nameAr: string | null;
+  nameEn: string | null;
   slug: string;
   description: string | null;
   imageUrl: string | null;
@@ -393,10 +433,12 @@ export interface CategoryItem {
   isActive: boolean;
   productCount: number;
   childCount: number;
+  erpUpdatedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
+/** Derived from the brand text of ERP products. */
 export interface BrandItem {
   id: string;
   name: string;
@@ -413,57 +455,138 @@ export interface BrandItem {
 }
 
 // -----------------------------------------------------------------------------
-// Inventory
+// Branches (read-only, synchronised from INBUCO)
 // -----------------------------------------------------------------------------
 
-export type StockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
+export interface AdminBranch {
+  id: string;
+  erpExternalId: string;
+  code: string | null;
+  name: string;
+  nameAr: string | null;
+  nameEn: string | null;
+  isDefault: boolean;
+  address: string | null;
+  district: string | null;
+  city: string | null;
+  phone: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  isActive: boolean;
+  erpSyncedAt: string | null;
+}
+
+// -----------------------------------------------------------------------------
+// Inventory (ERP stock + local reservations)
+// -----------------------------------------------------------------------------
 
 export interface InventoryItem {
-  variantId: string;
-  sku: string;
-  sizeValue: number | null;
-  sizeUnit: string | null;
-  price: number;
-  isActive: boolean;
-  product: { id: string; name: string; status: ProductStatus; imageUrl: string | null };
-  quantityOnHand: number;
+  productId: string;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  imageUrl: string | null;
+  /** INBUCO stock (sum of the branch rows); set only by the synchronisation. */
+  erpAvailable: number;
+  /** Units reserved locally by orders INBUCO has not reflected yet. */
+  reservedQuantity: number;
+  sellable: number;
   lowStockThreshold: number;
   isLowStock: boolean;
   stockStatus: StockStatus;
-  updatedAt: string | null;
+  status: ProductStatus;
+  branches: BranchStock[];
+  erpSyncedAt: string | null;
 }
 
-export type StockMovementType = 'RESTOCK' | 'SALE' | 'ORDER_CANCELLED' | 'ADJUSTMENT' | 'RETURN';
-export type ManualStockMovementType = 'RESTOCK' | 'ADJUSTMENT' | 'RETURN';
+/** Only SALE (reserve) and ORDER_CANCELLED (release) are created now; the rest are legacy rows. */
+export type StockMovementType = 'SALE' | 'ORDER_CANCELLED' | 'RESTOCK' | 'ADJUSTMENT' | 'RETURN';
 
-export interface StockMovement {
+export interface AdminStockMovement {
   id: string;
-  variantId: string;
+  productId: string;
   type: StockMovementType;
+  /** Change of the sellable quantity. */
   quantityDelta: number;
+  /** Sellable quantity after the change. */
   quantityAfter: number;
   orderId: string | null;
   performedBy: string | null;
   note: string | null;
   createdAt: string;
-}
-
-export interface AdminStockMovement extends StockMovement {
   performer: { id: string; fullName: string } | null;
 }
 
-export interface VariantMovementsResponse extends PaginatedResult<AdminStockMovement> {
-  variant: InventoryItem;
+export interface ProductMovementsResponse extends PaginatedResult<AdminStockMovement> {
+  product: InventoryItem;
 }
 
-export interface StockAdjustmentResult {
-  inventory: {
-    variantId: string;
-    quantityOnHand: number;
-    lowStockThreshold: number;
-    inStock: boolean;
-  };
-  movement: StockMovement;
+// -----------------------------------------------------------------------------
+// ERP synchronisation (INBUCO)
+// -----------------------------------------------------------------------------
+
+/** Runs an admin can start. */
+export type ErpSyncType = 'FULL' | 'INCREMENTAL' | 'STOCK';
+/** Every recorded run type, including the scheduled 24-hour reconciliation. */
+export type ErpSyncRunType = ErpSyncType | 'RECONCILIATION';
+export type ErpSyncStatus = 'RUNNING' | 'SUCCESS' | 'FAILED';
+
+type ErpCounters<K extends string> = Partial<Record<K, number>>;
+
+/** Per-resource counters written by the synchronisation; every key is optional. */
+export interface ErpSyncSummary {
+  store?: unknown;
+  branches?: ErpCounters<'created' | 'updated' | 'deactivated' | 'invalid'>;
+  categories?: ErpCounters<'created' | 'updated' | 'deactivated' | 'invalid' | 'orphanParents'>;
+  products?: ErpCounters<
+    | 'fetched'
+    | 'created'
+    | 'updated'
+    | 'archived'
+    | 'reactivated'
+    | 'stale'
+    | 'invalid'
+    | 'skuConflicts'
+    | 'unknownCategory'
+    | 'unknownBranch'
+    | 'brandsCreated'
+  >;
+  stock?: ErpCounters<'fetched' | 'updated' | 'unknownProducts' | 'unknownBranch' | 'invalid'>;
+  warnings?: string[];
+  checkpoint?: unknown;
+}
+
+export interface ErpSyncRun {
+  id: string;
+  type: ErpSyncRunType;
+  status: ErpSyncStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  triggeredBy: string | null;
+  summary: ErpSyncSummary | null;
+  error: string | null;
+}
+
+export interface ErpSyncStatusResponse {
+  store: {
+    erpExternalId: string;
+    name: string;
+    currency: string;
+    pricesIncludeVat: boolean;
+    syncedAt: string;
+    updatedAt: string;
+  } | null;
+  checkpoint: { value: string; updatedAt: string } | null;
+  isRunning: boolean;
+  lastRun: ErpSyncRun | null;
+  lastSuccessfulRun: ErpSyncRun | null;
+  lastFailedRun: ErpSyncRun | null;
+  counts: { products: number; activeProducts: number; categories: number; activeBranches: number };
+}
+
+export interface ErpSyncStarted {
+  runId: string;
+  status: 'RUNNING';
 }
 
 // -----------------------------------------------------------------------------
@@ -692,7 +815,10 @@ export interface ShippingOption {
 }
 
 export interface ShipmentQuoteRequest {
-  originBranchId?: string;
+  /** The INBUCO branch the order ships from (sent to INBUCO as branch_id). */
+  originBranchId: string;
+  /** Exactly 4 letters + 4 digits, e.g. ABCD1234. */
+  shipmentReference: string;
   originRegionId: number;
   destinationRegionId: number;
   destinationCityId: number;
@@ -709,8 +835,8 @@ export interface ShipmentQuoteRequest {
 type QuoteLabel = { id: number; name: string; arabicName: string | null };
 
 export interface ShipmentQuoteConfiguration {
-  request: Omit<ShipmentQuoteRequest, "originBranchId" | "destinationCityId">;
-  origin: { region: QuoteLabel; branch: { id: string; name: string; addressLine: string } | null };
+  request: Omit<ShipmentQuoteRequest, "originBranchId" | "destinationCityId" | "shipmentReference">;
+  origin: { region: QuoteLabel; branch: { id: string; name: string; addressLine: string | null; erpExternalId?: string } | null };
   destination: { region: QuoteLabel; city: QuoteLabel; village: QuoteLabel };
   parcelType: QuoteLabel | null;
   serviceType: QuoteLabel | null;

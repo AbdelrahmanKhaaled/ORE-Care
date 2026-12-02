@@ -3,6 +3,8 @@ import type { ProductStatus, SizeUnit } from '../../generated/prisma/enums.js';
 export interface CategorySummary {
   id: string;
   name: string;
+  nameAr: string | null;
+  nameEn: string | null;
   slug: string;
   description: string | null;
   imageUrl: string | null;
@@ -15,6 +17,13 @@ export interface CategoryDetail extends CategorySummary {
   isActive: boolean;
   children?: CategorySummary[];
   parent?: CategorySummary | null;
+}
+
+/** Node of the ERP category hierarchy (only active categories). */
+export interface CategoryTreeNode extends CategorySummary {
+  parentId: string | null;
+  sortOrder: number;
+  children: CategoryTreeNode[];
 }
 
 export interface BrandSummary {
@@ -33,23 +42,7 @@ export interface BrandDetail extends BrandSummary {
   isActive: boolean;
 }
 
-export interface ProductVariantSummary {
-  id: string;
-  sku: string;
-  sizeValue: number | null;
-  sizeUnit: SizeUnit | null;
-  price: number;
-  compareAtPrice: number | null;
-  isActive: boolean;
-}
-
-export type VariantStockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
-
-export interface ProductDetailVariant extends ProductVariantSummary {
-  stockStatus: VariantStockStatus;
-  /** Units a customer can add right now: on-hand stock capped at the per-line cart limit. */
-  availableQuantity: number;
-}
+export type StockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
 
 export interface ProductTargetLabel {
   id: string;
@@ -65,36 +58,59 @@ export interface ProductImageSummary {
   sortOrder: number;
 }
 
-export interface ProductListItem {
+export interface ProductBrandRef {
   id: string;
   name: string;
   slug: string;
+}
+
+export interface ProductCategoryRef {
+  id: string;
+  name: string;
+  nameAr: string | null;
+  nameEn: string | null;
+  slug: string;
+}
+
+export interface ProductListItem {
+  id: string;
+  name: string;
+  nameAr: string | null;
+  nameEn: string | null;
+  slug: string;
+  sku: string | null;
+  barcode: string | null;
   shortDescription: string | null;
   price: number;
+  regularPrice: number;
+  salePrice: number | null;
   compareAtPrice: number | null;
+  onSale: boolean;
+  currency: string;
+  sizeValue: number | null;
+  sizeUnit: SizeUnit | null;
+  inStock: boolean;
+  availableQuantity: number;
   ratingAvg: number;
   ratingCount: number;
   isFeatured: boolean;
-  brand: {
-    id: string;
-    name: string;
-    slug: string;
-  };
-  categories: Array<{
-    id: string;
-    name: string;
-    slug: string;
-  }>;
+  brand: ProductBrandRef | null;
+  categories: ProductCategoryRef[];
   primaryImage: string | null;
-  hasMultipleVariants: boolean;
 }
 
 export interface ProductDetail {
   id: string;
   name: string;
+  nameAr: string | null;
+  nameEn: string | null;
   slug: string;
+  sku: string | null;
+  barcode: string | null;
   shortDescription: string | null;
   description: string | null;
+  descriptionAr: string | null;
+  descriptionEn: string | null;
   howToUse: string | null;
   ingredients: string | null;
   keyIngredient: string | null;
@@ -103,19 +119,21 @@ export interface ProductDetail {
   ratingAvg: number;
   ratingCount: number;
   purchaseCount: number;
-  brand: {
-    id: string;
-    name: string;
-    slug: string;
-    logoUrl: string | null;
-  };
-  categories: Array<{
-    id: string;
-    name: string;
-    slug: string;
-  }>;
+  price: number;
+  regularPrice: number;
+  salePrice: number | null;
+  compareAtPrice: number | null;
+  onSale: boolean;
+  currency: string;
+  sizeValue: number | null;
+  sizeUnit: SizeUnit | null;
+  inStock: boolean;
+  stockStatus: StockStatus;
+  /** Units a customer can add right now: sellable stock capped at the per-line cart limit. */
+  availableQuantity: number;
+  brand: (ProductBrandRef & { logoUrl: string | null }) | null;
+  categories: ProductCategoryRef[];
   images: ProductImageSummary[];
-  variants: ProductDetailVariant[];
   skinTypes: ProductTargetLabel[];
   skinConcerns: ProductTargetLabel[];
   beautyGoals: ProductTargetLabel[];

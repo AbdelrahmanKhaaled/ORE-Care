@@ -1,17 +1,18 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
+import { API_URL, projectProduct } from "./support/catalog";
+
 /**
- * Runs against the real backend and seeded data (seeded password Customer@123456).
+ * Runs against the real backend (seeded password Customer@123456) and the catalog synced from INBUCO.
  * The lifecycle test signs in as the seeded dev super admin to move the order along, exactly as
  * the admin dashboard would (override with E2E_ADMIN_EMAIL / E2E_ADMIN_PASSWORD).
- * Test data: addresses and cart are emptied afterwards, the first order ends cancelled (its stock
- * reservation is released) and the delivered order's sold unit is returned to stock.
+ * Test data: addresses and cart are emptied afterwards and the first order ends cancelled (its stock
+ * reservation is released). INBUCO owns stock, so a delivered order's unit is settled by the ERP sync;
+ * there is no local stock adjustment to undo it.
  */
 const CUSTOMER_PASSWORD = "Customer@123456";
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
 const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL ?? "admin@orecare.com";
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? "Admin@123456";
-const PRODUCT_SLUG = "cerave-foaming-facial-cleanser";
 
 test.describe.configure({ mode: "serial" });
 
@@ -47,15 +48,9 @@ async function api<T = unknown>(page: Page, method: "GET" | "DELETE" | "POST", p
   ) as Promise<T>;
 }
 
-/** Each project orders its own size: concurrent confirms on one variant's stock can conflict (409). */
-async function projectVariantId(request: APIRequestContext, projectName: string) {
-  const detail = (await (await request.get(`${API_URL}/catalog/products/${PRODUCT_SLUG}`)).json()) as {
-    data: { variants: { id: string; sizeValue: number }[] };
-  };
-  const sizes = [...detail.data.variants].sort((a, b) => a.sizeValue - b.sizeValue);
-  const variant = projectName === "mobile" ? (sizes[1] ?? sizes[0]) : sizes[0];
-  if (!variant) throw new Error("Seeded product needs a size");
-  return variant.id;
+/** Each project orders its own product: concurrent confirms on one product's stock can conflict (409). */
+async function projectProductId(request: APIRequestContext, projectName: string) {
+  return (await projectProduct(request, projectName)).id;
 }
 
 async function clearCustomer(page: Page) {
@@ -64,10 +59,10 @@ async function clearCustomer(page: Page) {
   await api(page, "DELETE", "/cart/clear");
 }
 
-/** One cleanser in the cart and a Nasr City address, ready to check out. */
-async function prepareCheckout(page: Page, variantId: string) {
+/** One unit of the product in the cart and a Nasr City address, ready to check out. */
+async function prepareCheckout(page: Page, productId: string) {
   await clearCustomer(page);
-  await api(page, "POST", "/cart/items", { variantId, quantity: 1 });
+  await api(page, "POST", "/cart/items", { productId, quantity: 1 });
   const cities = await api<{ name: string; areas: { id: string; name: string }[] }[]>(page, "GET", "/users/delivery-areas");
   const area = cities.find((city) => city.name === "Cairo")?.areas.find((item) => item.name === "Nasr City");
   if (!area) throw new Error("Seed needs Cairo / Nasr City");
@@ -115,8 +110,8 @@ test.describe("orders", () => {
 
   test("checkout, track the new order, find it in current orders and cancel it", async ({ page, request }, testInfo) => {
     await signIn(page, ordersCustomerPhone(testInfo.project.name));
-    const variantId = await projectVariantId(request, testInfo.project.name);
-    await prepareCheckout(page, variantId);
+    const productId = await projectProductId(request, testInfo.project.name);
+    await prepareCheckout(page, productId);
 
     try {
       await page.goto("/checkout");
@@ -187,10 +182,9 @@ test.describe("orders", () => {
 
   test("an order moves through the real lifecycle, then the customer rates it", async ({ page, request }, testInfo) => {
     await signIn(page, ordersCustomerPhone(testInfo.project.name));
-    const variantId = await projectVariantId(request, testInfo.project.name);
-    const addressId = await prepareCheckout(page, variantId);
+    const productId = await projectProductId(request, testInfo.project.name);
+    const addressId = await prepareCheckout(page, productId);
     const token = await adminToken(request);
-    let delivered = false;
 
     try {
       const order = await api<{ id: string; orderNumber: string }>(page, "POST", "/orders", { addressId });
@@ -208,7 +202,6 @@ test.describe("orders", () => {
       await expect(page.getByRole("list", { name: "Status history" }).getByRole("listitem")).toHaveCount(4);
 
       await admin(request, token, `/orders/${order.id}/status`, { status: "DELIVERED" });
-      delivered = true;
       await reload(page);
       await expect(page.getByText("Your order was delivered")).toBeVisible();
       await expect(currentStep(page)).toHaveCount(0);
@@ -236,14 +229,6 @@ test.describe("orders", () => {
       // The backend refuses a second rating.
       await expect(api(page, "POST", `/orders/${order.id}/review`, { rating: 1 })).rejects.toThrow(/409/);
     } finally {
-      // Return the sold test unit so repeated runs don't drain the seeded stock.
-      if (delivered) {
-        await admin(request, token, `/inventory/variants/${variantId}/adjust`, {
-          quantity: 1,
-          movementType: "RETURN",
-          note: "E2E orders test: return test unit",
-        });
-      }
       await clearCustomer(page);
     }
   });

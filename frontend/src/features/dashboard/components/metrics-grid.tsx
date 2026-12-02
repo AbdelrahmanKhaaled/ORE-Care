@@ -15,7 +15,7 @@ export function MetricsGrid({ stats, isLoading }: MetricsGridProps) {
   if (isLoading || !stats) return <SkeletonCardGrid count={4} />;
 
   const { totals, currency } = stats;
-  const lowStock = totals.lowStockVariants;
+  const lowStock = totals.lowStockProducts;
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -41,16 +41,16 @@ export function MetricsGrid({ stats, isLoading }: MetricsGridProps) {
         hint="All customer and staff accounts"
       />
       <MetricCard
-        label="Low Stock Variants"
+        label="Low Stock Products"
         value={lowStock.toLocaleString()}
         icon={BoxesIcon}
         accent="amber"
         trend={
           lowStock > 0
-            ? { value: `${lowStock} to restock`, isPositive: false, periodLabel: "below threshold" }
+            ? { value: `${lowStock} to restock`, isPositive: false, periodLabel: "sellable at or below threshold" }
             : undefined
         }
-        hint={lowStock === 0 ? "All variants are above threshold" : undefined}
+        hint={lowStock === 0 ? "All products are above threshold" : undefined}
       />
     </div>
   );

@@ -337,152 +337,129 @@ describe('Admin Module – operations', () => {
   // INVENTORY
   // ===========================================================================
   describe('Inventory', () => {
-    const variantId = generateUuidV7();
+    const productId = generateUuidV7();
+    const branchId = generateUuidV7();
 
-    it('lists stock levels with low-stock flags', async () => {
-      db.productVariant!.findMany!.mockResolvedValue([
-        {
-          id: variantId,
-          sku: 'SERUM-30',
-          sizeValue: '30.00',
-          sizeUnit: 'ML',
-          price: '350.00',
-          isActive: true,
-          product: {
-            id: generateUuidV7(),
-            name: 'Serum',
-            status: 'ACTIVE',
-            images: [{ url: 'https://cdn.example.com/serum.jpg' }],
-          },
-          inventory: { quantityOnHand: 3, lowStockThreshold: 5, updatedAt: new Date('2026-09-01T00:00:00Z') },
-        },
-        {
+    const stockRow = (overrides: Record<string, unknown> = {}) => ({
+      id: productId,
+      name: 'Serum',
+      sku: 'SERUM-30',
+      barcode: '6221234567890',
+      status: 'ACTIVE',
+      images: [{ url: 'https://cdn.example.com/serum.jpg' }],
+      inventory: { erpAvailable: 8, reservedQuantity: 5, lowStockThreshold: 5, erpSyncedAt: new Date('2026-09-01T00:00:00Z') },
+      branchStock: [{ branchId, erpAvailable: 8, branch: { name: 'Riyadh' } }],
+      ...overrides,
+    });
+
+    it('lists product stock with ERP availability, reservations, sellable and branch rows', async () => {
+      db.$queryRaw!.mockResolvedValue([{ product_id: productId }]);
+      db.product!.findMany!.mockResolvedValue([
+        stockRow(),
+        stockRow({
           id: generateUuidV7(),
-          sku: 'TONER-100',
-          sizeValue: null,
-          sizeUnit: null,
-          price: '120.00',
-          isActive: true,
-          product: { id: generateUuidV7(), name: 'Toner', status: 'DRAFT', images: [] },
+          name: 'Toner',
+          sku: null,
+          barcode: null,
+          status: 'ARCHIVED',
+          images: [],
           inventory: null,
-        },
+          branchStock: [],
+        }),
       ]);
-      db.productVariant!.count!.mockResolvedValue(2);
+      db.product!.count!.mockResolvedValue(2);
 
       const res = await as(admin.token).get('/inventory?lowStock=true&search=serum');
 
       expect(res.status).toBe(200);
-      expect(res.body.data.items[0]).toMatchObject({
-        variantId,
+      expect(res.body.data.items[0]).toEqual({
+        productId,
+        name: 'Serum',
         sku: 'SERUM-30',
-        sizeValue: 30,
-        price: 350,
-        quantityOnHand: 3,
+        barcode: '6221234567890',
+        imageUrl: 'https://cdn.example.com/serum.jpg',
+        erpAvailable: 8,
+        reservedQuantity: 5,
+        sellable: 3,
         lowStockThreshold: 5,
         isLowStock: true,
         stockStatus: 'LOW_STOCK',
-        product: { name: 'Serum', imageUrl: 'https://cdn.example.com/serum.jpg' },
+        status: 'ACTIVE',
+        branches: [{ branchId, name: 'Riyadh', erpAvailable: 8 }],
+        erpSyncedAt: '2026-09-01T00:00:00.000Z',
       });
-      expect(res.body.data.items[0].product).not.toHaveProperty('images');
       expect(res.body.data.items[1]).toMatchObject({
-        quantityOnHand: 0,
+        sku: null,
+        erpAvailable: 0,
+        reservedQuantity: 0,
+        sellable: 0,
         lowStockThreshold: 5,
         isLowStock: true,
         stockStatus: 'OUT_OF_STOCK',
-        updatedAt: null,
-        product: { imageUrl: null },
+        status: 'ARCHIVED',
+        branches: [],
+        erpSyncedAt: null,
+        imageUrl: null,
       });
 
-      const where = db.productVariant!.findMany!.mock.calls[0]![0].where;
-      expect(where.AND).toHaveLength(3);
-      expect(where.AND[2].OR[0]).toEqual({ inventory: null });
+      const where = db.product!.findMany!.mock.calls[0]![0].where;
+      expect(where.AND[0]).toEqual({ deletedAt: null });
+      expect(where.AND[1].OR).toContainEqual({ sku: { contains: 'serum' } });
+      expect(where.AND[2]).toEqual({ status: 'ACTIVE', OR: [{ inventory: null }, { id: { in: [productId] } }] });
     });
 
-    it('filters by stock status (low excludes empty, out includes missing records)', async () => {
-      db.productVariant!.findMany!.mockResolvedValue([]);
-      db.productVariant!.count!.mockResolvedValue(0);
+    it('filters by stock status using sellable stock (low excludes empty, out includes missing records)', async () => {
+      db.product!.findMany!.mockResolvedValue([]);
+      db.product!.count!.mockResolvedValue(0);
+      db.$queryRaw!.mockResolvedValue([{ product_id: 'p-1' }]);
 
       expect((await as(admin.token).get('/inventory?stockStatus=low')).status).toBe(200);
-      const lowWhere = db.productVariant!.findMany!.mock.calls[0]![0].where;
-      expect(lowWhere.AND).toHaveLength(2);
-      expect(lowWhere.AND[1].inventory.quantityOnHand.gt).toBe(0);
+      const lowWhere = db.product!.findMany!.mock.calls[0]![0].where;
+      expect(lowWhere.AND[1]).toEqual({ id: { in: ['p-1'] } });
 
       expect((await as(admin.token).get('/inventory?stockStatus=out')).status).toBe(200);
-      const outWhere = db.productVariant!.findMany!.mock.calls[1]![0].where;
-      expect(outWhere.AND[1].OR).toEqual([{ inventory: null }, { inventory: { quantityOnHand: { lte: 0 } } }]);
+      const outWhere = db.product!.findMany!.mock.calls[1]![0].where;
+      expect(outWhere.AND[1].OR).toEqual([{ inventory: null }, { id: { in: ['p-1'] } }]);
 
       expect((await as(admin.token).get('/inventory?stockStatus=empty')).status).toBe(422);
     });
 
-    it('returns the variant summary and movement history with performer names', async () => {
+    it('returns the product stock summary and reservation history with performer names', async () => {
       const performerId = generateUuidV7();
-      db.productVariant!.findFirst!.mockResolvedValue({
-        id: variantId,
-        sku: 'SERUM-30',
-        sizeValue: '30.00',
-        sizeUnit: 'ML',
-        price: '350.00',
-        isActive: true,
-        product: { id: generateUuidV7(), name: 'Serum', status: 'ACTIVE', images: [] },
-        inventory: { quantityOnHand: 12, lowStockThreshold: 5, updatedAt: new Date('2026-09-01T00:00:00Z') },
-      });
+      db.product!.findFirst!.mockResolvedValue(stockRow({ inventory: { erpAvailable: 20, reservedQuantity: 2, lowStockThreshold: 5, erpSyncedAt: null } }));
       const movements = [
-        { id: generateUuidV7(), variantId, type: 'RESTOCK', quantityDelta: 10, quantityAfter: 12, orderId: null, performedBy: performerId, note: 'Lot 9', createdAt: '2026-09-01T00:00:00.000Z' },
-        { id: generateUuidV7(), variantId, type: 'SALE', quantityDelta: -1, quantityAfter: 2, orderId: generateUuidV7(), performedBy: null, note: null, createdAt: '2026-08-30T00:00:00.000Z' },
+        { id: generateUuidV7(), productId, type: 'SALE', quantityDelta: -2, quantityAfter: 18, orderId: generateUuidV7(), performedBy: performerId, note: null, createdAt: '2026-09-01T00:00:00.000Z' },
+        { id: generateUuidV7(), productId, type: 'ORDER_CANCELLED', quantityDelta: 1, quantityAfter: 19, orderId: generateUuidV7(), performedBy: null, note: null, createdAt: '2026-08-30T00:00:00.000Z' },
       ];
-      services.inventoryService.getVariantMovements.mockResolvedValue({
+      services.inventoryService.getProductMovements.mockResolvedValue({
         items: movements,
         pagination: { page: 1, limit: 5, total: 2, totalPages: 1 },
       });
       db.user!.findMany!.mockResolvedValue([{ id: performerId, fullName: 'Stock Keeper' }]);
 
-      const res = await as(admin.token).get(`/inventory/${variantId}/movements?limit=5`);
+      const res = await as(admin.token).get(`/inventory/${productId}/movements?limit=5`);
 
       expect(res.status).toBe(200);
-      expect(res.body.data.variant).toMatchObject({ variantId, sku: 'SERUM-30', quantityOnHand: 12, stockStatus: 'IN_STOCK' });
+      expect(res.body.data.product).toMatchObject({ productId, sku: 'SERUM-30', erpAvailable: 20, reservedQuantity: 2, sellable: 18, stockStatus: 'IN_STOCK' });
       expect(res.body.data.items[0].performer).toEqual({ id: performerId, fullName: 'Stock Keeper' });
       expect(res.body.data.items[1].performer).toBeNull();
       expect(res.body.data.pagination.total).toBe(2);
-      expect(services.inventoryService.getVariantMovements).toHaveBeenCalledWith(variantId, { page: 1, limit: 5 });
+      expect(services.inventoryService.getProductMovements).toHaveBeenCalledWith(productId, { page: 1, limit: 5 });
       expect(db.user!.findMany!.mock.calls[0]![0].where).toEqual({ id: { in: [performerId] } });
     });
 
-    it('returns 404 for movements of an unknown variant', async () => {
-      db.productVariant!.findFirst!.mockResolvedValue(null);
+    it('returns 404 for movements of an unknown product', async () => {
+      db.product!.findFirst!.mockResolvedValue(null);
 
-      const res = await as(admin.token).get(`/inventory/${variantId}/movements`);
+      const res = await as(admin.token).get(`/inventory/${productId}/movements`);
 
       expect(res.status).toBe(404);
-      expect(services.inventoryService.getVariantMovements).not.toHaveBeenCalled();
+      expect(services.inventoryService.getProductMovements).not.toHaveBeenCalled();
     });
 
-    it('adjusts stock via the Inventory module, recording the admin', async () => {
-      const result = { inventory: { variantId, quantityOnHand: 15 }, movement: { id: generateUuidV7() } };
-      services.inventoryService.adjustStock.mockResolvedValue(result);
-
-      const res = await as(admin.token).patch(`/inventory/${variantId}/adjust`, {
-        quantity: 10,
-        movementType: 'RESTOCK',
-        note: 'Supplier delivery',
-      });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data).toEqual(result);
-      expect(services.inventoryService.adjustStock).toHaveBeenCalledWith(
-        variantId,
-        { quantity: 10, movementType: 'RESTOCK', note: 'Supplier delivery' },
-        admin.user.id,
-      );
-    });
-
-    it('validates adjustments (422) and propagates inventory errors', async () => {
-      expect(
-        (await as(admin.token).patch(`/inventory/${variantId}/adjust`, { quantity: 0, movementType: 'RESTOCK' })).status,
-      ).toBe(422);
-
-      services.inventoryService.adjustStock.mockRejectedValue(AppError.badRequest('Stock quantity cannot become negative'));
-      const res = await as(admin.token).patch(`/inventory/${variantId}/adjust`, { quantity: -50, movementType: 'ADJUSTMENT' });
-      expect(res.status).toBe(400);
+    it('has no manual stock adjustment endpoint (ERP owns stock)', async () => {
+      const res = await as(admin.token).patch(`/inventory/${productId}/adjust`, { quantity: 10, movementType: 'RESTOCK' });
+      expect(res.status).toBe(404);
     });
   });
 

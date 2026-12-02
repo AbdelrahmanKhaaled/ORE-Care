@@ -3,7 +3,7 @@ import type { Cart, CartCoupon, CartItem } from "@/types/cart";
 export function cartItem(overrides: Partial<CartItem> = {}): CartItem {
   const item: CartItem = {
     id: "item-1",
-    variantId: "var-236",
+    productId: "prod-1",
     sku: "CRV-HYD-236",
     sizeValue: 236,
     sizeUnit: "ML",
@@ -59,7 +59,7 @@ export function cartCoupon(overrides: Partial<CartCoupon> = {}): CartCoupon {
 export const serum = (overrides: Partial<CartItem> = {}) =>
   cartItem({
     id: "item-2",
-    variantId: "var-30",
+    productId: "prod-2",
     sku: "TO-NIA-30",
     sizeValue: 30,
     product: { id: "prod-2", name: "Niacinamide Serum", slug: "niacinamide-serum" },

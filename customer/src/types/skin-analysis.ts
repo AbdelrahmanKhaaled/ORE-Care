@@ -55,14 +55,21 @@ export interface RecommendedProduct {
   slug: string;
   shortDescription: string | null;
   keyIngredient: string | null;
-  brand: { id: string; name: string; slug: string };
+  sku: string | null;
+  /** Null when INBUCO sent no brand. */
+  brand: { id: string; name: string; slug: string } | null;
   categories: { id: string; name: string; slug: string }[];
   primaryImage: string | null;
-  /** Lowest price among active variants. */
-  minPrice: number;
+  /** Current unit price (ERP price rule). */
+  price: number;
+  regularPrice: number;
+  salePrice: number | null;
   compareAtPrice: number | null;
-  hasMultipleVariants: boolean;
+  onSale: boolean;
+  currency: string;
   inStock: boolean;
+  /** Sellable stock (ERP stock minus local reservations). */
+  availableQuantity: number;
   ratingAvg: number;
   ratingCount: number;
 }

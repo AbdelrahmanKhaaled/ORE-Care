@@ -5,9 +5,10 @@ import { RotateCwIcon } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import { ApiErrorState } from "@/components/ui/errors";
 import { BrandButton } from "@/design-system/components/buttons";
+import { ErpSyncIndicator } from "@/features/erp/components/erp-sync-indicator";
+import { ManagedByInbucoNotice } from "@/features/erp/components/managed-by-inbuco";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import type { InventoryListQuery } from "@/services/api/inventory.api";
-import type { InventoryItem } from "@/types/admin";
 import { useInventory, useInventorySummary } from "../hooks/use-inventory";
 import { inventoryFiltersSchema } from "../schemas/inventory.schema";
 import type { InventoryFilterValues } from "../types/inventory.types";
@@ -16,7 +17,6 @@ import { InventoryAccessGate } from "./inventory-access-gate";
 import { InventoryFilters } from "./inventory-filters";
 import { InventoryTable } from "./inventory-table";
 import { InventorySummaryCards } from "./stock-overview";
-import { StockAdjustDialog } from "./stock-adjust-dialog";
 
 const PAGE_SIZE = 10;
 
@@ -31,7 +31,6 @@ export function InventoryView() {
 function InventoryList() {
   const [filters, setFilters] = React.useState<InventoryFilterValues>(EMPTY_INVENTORY_FILTERS);
   const [page, setPage] = React.useState(1);
-  const [adjustingItem, setAdjustingItem] = React.useState<InventoryItem | null>(null);
 
   const validation = inventoryFiltersSchema.safeParse(filters);
   const searchError = validation.success ? undefined : validation.error.issues[0]?.message;
@@ -61,8 +60,10 @@ function InventoryList() {
       <PageHeader
         eyebrow="Catalog"
         title="Inventory"
-        description="Monitor stock per variant, restock before items run out and review every stock movement."
+        description="Stock per product: INBUCO stock, units reserved by local orders and what customers can still buy."
         actions={
+          <>
+          <ErpSyncIndicator />
           <BrandButton
             variant="outline"
             size="sm"
@@ -75,8 +76,14 @@ function InventoryList() {
           >
             Refresh
           </BrandButton>
+          </>
         }
       />
+
+      <ManagedByInbucoNotice>
+        Stock is owned by INBUCO and updated by the synchronisation; it cannot be adjusted here. Sellable = ERP
+        available − reserved (local orders not yet reflected in INBUCO).
+      </ManagedByInbucoNotice>
 
       <InventorySummaryCards
         counts={summary.counts}
@@ -105,12 +112,11 @@ function InventoryList() {
           totalItems={data?.pagination.total ?? 0}
           pageSize={PAGE_SIZE}
           onPageChange={setPage}
-          onAdjust={setAdjustingItem}
-          emptyTitle={hasFilters ? "No matching variants" : "No inventory yet"}
+          emptyTitle={hasFilters ? "No matching products" : "No inventory yet"}
           emptyDescription={
             hasFilters
-              ? "No variants match your search or stock filter. Try a different SKU or clear the filters."
-              : "Variants appear here once products with sizes are added to the catalog."
+              ? "No products match your search or stock filter. Try a different name, SKU or barcode, or clear the filters."
+              : "Products appear here after an INBUCO synchronisation."
           }
           emptyAction={
             hasFilters ? (
@@ -121,8 +127,6 @@ function InventoryList() {
           }
         />
       )}
-
-      <StockAdjustDialog item={adjustingItem} onClose={() => setAdjustingItem(null)} />
     </div>
   );
 }

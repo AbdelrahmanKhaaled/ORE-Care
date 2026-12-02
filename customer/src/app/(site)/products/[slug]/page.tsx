@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { displayName } from "@/features/catalog/lib/localized-text";
 import { HomeRoutine } from "@/features/home/components/home-routine";
 import { HomeSteps } from "@/features/home/components/home-steps";
 import { ProductView } from "@/features/product/components/product-view";
@@ -10,11 +11,13 @@ export async function generateMetadata({ params }: PageProps<"/products/[slug]">
   const product = await fetchProductMeta(slug);
   if (!product) return { title: "Product" };
   const cover = product.images.find((image) => image.isPrimary) ?? product.images[0];
-  const description = product.shortDescription ?? `${product.name} by ${product.brand.name} at ORÈ CARE.`;
+  const name = displayName(product);
+  const brand = product.brand?.name;
+  const description = product.shortDescription ?? (brand ? `${name} by ${brand} at ORÈ CARE.` : `${name} at ORÈ CARE.`);
   return {
-    title: `${product.name} · ${product.brand.name}`,
+    title: brand ? `${name} · ${brand}` : name,
     description,
-    openGraph: { title: product.name, description, images: cover ? [{ url: cover.url }] : undefined },
+    openGraph: { title: name, description, images: cover ? [{ url: cover.url }] : undefined },
   };
 }
 

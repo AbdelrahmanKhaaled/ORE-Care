@@ -4,10 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OrderDetail } from "@/types/admin";
 
 const api = vi.hoisted(() => ({
-  getShippingRegions: vi.fn(), getShippingCities: vi.fn(), getShippingVillages: vi.fn(), getPickupBranches: vi.fn(),
+  getShippingRegions: vi.fn(), getShippingCities: vi.fn(), getShippingVillages: vi.fn(), getBranches: vi.fn(),
   getShippingParcelTypes: vi.fn(), getShippingServiceTypes: vi.fn(), getShippingVehicleTypes: vi.fn(), calculateShippingCost: vi.fn(),
 }));
 vi.mock("@/services/api/orders.api", () => api);
+vi.mock("@/services/api/catalog.api", () => ({ getBranches: api.getBranches }));
 vi.mock("@/components/shared/can", () => ({ useCan: () => true }));
 
 import { ShipmentConfiguration } from "./shipment-configuration";
@@ -37,7 +38,10 @@ describe("ShipmentConfiguration", () => {
     api.getShippingCities.mockImplementation(async (regionId: number) =>
       regionId === 610 ? [{ id: 8455, name: "Central Riyadh", arabicName: null }] : [{ id: 7155, name: "Makkah City", arabicName: null }]);
     api.getShippingVillages.mockResolvedValue([{ id: 418454, name: "Al Olaya", arabicName: null }]);
-    api.getPickupBranches.mockResolvedValue([]);
+    api.getBranches.mockResolvedValue([
+      { id: "branch-1", erpExternalId: "b7a2", code: "BR-01", name: "Main", isActive: true, address: null },
+      { id: "branch-old", erpExternalId: "LEGACY-x", code: null, name: "Old dummy", isActive: true, address: null },
+    ]);
   });
   afterEach(cleanup);
 
@@ -70,16 +74,31 @@ describe("ShipmentConfiguration", () => {
     renderSection();
     fireEvent.click(await screen.findByRole("button", { name: "Calculate shipping cost" }));
     expect(await screen.findByText("Select the origin region")).toBeTruthy();
+    expect(screen.getByText("Select the shipping branch")).toBeTruthy();
+    expect(screen.getByText("Enter the shipment reference")).toBeTruthy();
     expect(api.calculateShippingCost).not.toHaveBeenCalled();
+
+    const branch = screen.getByRole("combobox", { name: /Shipping branch/ }) as HTMLSelectElement;
+    await waitFor(() => expect(within(branch).getAllByRole("option").map((o) => o.textContent)).toEqual(["Select the INBUCO branch", "Main (BR-01)"]));
+    fireEvent.change(branch, { target: { value: "branch-1" } });
+    const reference = screen.getByRole("textbox", { name: /^Reference/ });
+    fireEvent.change(reference, { target: { value: "ab-1234" } });
 
     await pick(/^Origin region/, /Riyadh/);
     await pick(/^Region/, /Riyadh/, 0);
     await pick(/^City/, /Central Riyadh/);
     await pick(/^Village/, /Al Olaya/);
+    fireEvent.click(screen.getByRole("button", { name: "Calculate shipping cost" }));
+    expect(await screen.findByText(/Exactly 4 letters followed by 4 digits/)).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: /^Reference/ }).getAttribute("aria-invalid")).toBe("true");
+    expect(api.calculateShippingCost).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole("textbox", { name: /^Reference/ }), { target: { value: "abcd1234" } });
+    expect((screen.getByRole("textbox", { name: /^Reference/ }) as HTMLInputElement).value).toBe("ABCD1234");
+
     api.calculateShippingCost.mockRejectedValueOnce(new Error("Logestechs rejected the request (HTTP 403): Invalid payload"));
     fireEvent.click(screen.getByRole("button", { name: "Calculate shipping cost" }));
     expect(await screen.findByText(/Invalid payload/)).toBeTruthy();
-    expect(api.calculateShippingCost).toHaveBeenCalledWith("order-1", {
+    expect(api.calculateShippingCost).toHaveBeenCalledWith("order-1", { originBranchId: "branch-1", shipmentReference: "ABCD1234",
       originRegionId: 610, destinationRegionId: 610, destinationCityId: 8455, destinationVillageId: 418454 });
   });
 });

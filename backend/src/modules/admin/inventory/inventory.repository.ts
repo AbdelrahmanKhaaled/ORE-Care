@@ -2,25 +2,47 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaClient } from '../../../database/prisma.js';
 import type { InventoryStockFilter } from '../admin.validation.js';
 
-const inventoryItemSelect = {
+export const inventoryItemSelect = {
   id: true,
+  name: true,
   sku: true,
-  sizeValue: true,
-  sizeUnit: true,
-  price: true,
-  isActive: true,
-  product: {
-    select: {
-      id: true,
-      name: true,
-      status: true,
-      images: { select: { url: true }, orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }], take: 1 },
-    },
+  barcode: true,
+  status: true,
+  images: { select: { url: true }, orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }], take: 1 },
+  inventory: {
+    select: { erpAvailable: true, reservedQuantity: true, lowStockThreshold: true, erpSyncedAt: true },
   },
-  inventory: { select: { quantityOnHand: true, lowStockThreshold: true, updatedAt: true } },
-} satisfies Prisma.ProductVariantSelect;
+  branchStock: {
+    select: { branchId: true, erpAvailable: true, branch: { select: { name: true } } },
+    orderBy: [{ branch: { name: 'asc' } }],
+  },
+} satisfies Prisma.ProductSelect;
 
-export type AdminInventoryRecord = Prisma.ProductVariantGetPayload<{ select: typeof inventoryItemSelect }>;
+export type AdminInventoryRecord = Prisma.ProductGetPayload<{ select: typeof inventoryItemSelect }>;
+
+export type SellableCondition = 'low' | 'out' | 'lowOrOut';
+
+/**
+ * Ids of products whose sellable stock (erp_available - reserved_quantity) matches the condition.
+ * Prisma cannot compare an arithmetic expression with another column, so this is a raw read.
+ * Products without an inventory row are not returned: callers add `inventory: null` themselves.
+ */
+export async function findProductIdsBySellable(
+  prisma: Pick<PrismaClient, '$queryRaw'>,
+  condition: SellableCondition,
+): Promise<string[]> {
+  const rows =
+    condition === 'out'
+      ? await prisma.$queryRaw<Array<{ product_id: string }>>`
+          SELECT product_id FROM inventory WHERE erp_available - reserved_quantity <= 0`
+      : condition === 'low'
+        ? await prisma.$queryRaw<Array<{ product_id: string }>>`
+            SELECT product_id FROM inventory
+            WHERE erp_available - reserved_quantity > 0 AND erp_available - reserved_quantity <= low_stock_threshold`
+        : await prisma.$queryRaw<Array<{ product_id: string }>>`
+            SELECT product_id FROM inventory WHERE erp_available - reserved_quantity <= low_stock_threshold`;
+  return rows.map((row) => row.product_id);
+}
 
 export interface InventoryListFilters {
   skip: number;
@@ -33,48 +55,51 @@ export interface InventoryListFilters {
 export class AdminInventoryRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async listVariants(filters: InventoryListFilters): Promise<{ items: AdminInventoryRecord[]; total: number }> {
-    const and: Prisma.ProductVariantWhereInput[] = [{ product: { deletedAt: null } }];
-    const thresholdField = this.prisma.inventory.fields.lowStockThreshold;
+  async listProducts(filters: InventoryListFilters): Promise<{ items: AdminInventoryRecord[]; total: number }> {
+    const and: Prisma.ProductWhereInput[] = [{ deletedAt: null }];
 
     if (filters.search !== undefined) {
       and.push({
-        OR: [{ sku: { contains: filters.search } }, { product: { name: { contains: filters.search } } }],
+        OR: [
+          { name: { contains: filters.search } },
+          { nameAr: { contains: filters.search } },
+          { nameEn: { contains: filters.search } },
+          { sku: { contains: filters.search } },
+          { barcode: { contains: filters.search } },
+        ],
       });
     }
 
     if (filters.lowStock === true) {
-      and.push({
-        isActive: true,
-        OR: [{ inventory: null }, { inventory: { quantityOnHand: { lte: thresholdField } } }],
-      });
+      const ids = await findProductIdsBySellable(this.prisma, 'lowOrOut');
+      and.push({ status: 'ACTIVE', OR: [{ inventory: null }, { id: { in: ids } }] });
     }
 
     if (filters.stockStatus === 'low') {
-      and.push({ inventory: { quantityOnHand: { gt: 0, lte: thresholdField } } });
+      and.push({ id: { in: await findProductIdsBySellable(this.prisma, 'low') } });
     } else if (filters.stockStatus === 'out') {
-      and.push({ OR: [{ inventory: null }, { inventory: { quantityOnHand: { lte: 0 } } }] });
+      and.push({ OR: [{ inventory: null }, { id: { in: await findProductIdsBySellable(this.prisma, 'out') } }] });
     }
 
-    const where: Prisma.ProductVariantWhereInput = { AND: and };
+    const where: Prisma.ProductWhereInput = { AND: and };
 
     const [items, total] = await Promise.all([
-      this.prisma.productVariant.findMany({
+      this.prisma.product.findMany({
         where,
-        orderBy: [{ inventory: { quantityOnHand: 'asc' } }, { sku: 'asc' }],
+        orderBy: [{ inventory: { erpAvailable: 'asc' } }, { name: 'asc' }],
         skip: filters.skip,
         take: filters.take,
         select: inventoryItemSelect,
       }),
-      this.prisma.productVariant.count({ where }),
+      this.prisma.product.count({ where }),
     ]);
 
     return { items, total };
   }
 
-  async findVariant(variantId: string): Promise<AdminInventoryRecord | null> {
-    return this.prisma.productVariant.findFirst({
-      where: { id: variantId, product: { deletedAt: null } },
+  async findProduct(productId: string): Promise<AdminInventoryRecord | null> {
+    return this.prisma.product.findFirst({
+      where: { id: productId, deletedAt: null },
       select: inventoryItemSelect,
     });
   }

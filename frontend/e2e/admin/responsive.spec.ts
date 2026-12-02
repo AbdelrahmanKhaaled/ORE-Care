@@ -47,7 +47,8 @@ test.describe("Responsive layout (real API)", () => {
       const paths = [
         "/",
         "/products",
-        "/products/create",
+        "/branches",
+        "/erp-sync",
         "/categories",
         "/brands",
         "/inventory",

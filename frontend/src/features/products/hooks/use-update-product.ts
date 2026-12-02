@@ -1,31 +1,25 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { updateProduct } from "@/services/api/products.api";
-import { notifyError, notifySuccess, notifyWarning } from "@/lib/notify";
+import { updateProductEnrichment } from "@/services/api/products.api";
+import { notifyError, notifySuccess } from "@/lib/notify";
 import { adminKeys } from "@/lib/query-keys";
-import type { ProductFormValues } from "../types/product.types";
-import { syncVariantStock, toUpdatePayload } from "../utils/product-form";
+import type { ProductEnrichmentValues } from "../types/product.types";
+import { toEnrichmentPayload } from "../utils/product-form";
 
-export function useUpdateProduct() {
+/** Saves the local enrichment of an ERP product (never ERP-owned fields). */
+export function useUpdateProductEnrichment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, values }: { id: string; values: ProductFormValues }) => {
-      const product = await updateProduct(id, toUpdatePayload(values));
-      const stock = await syncVariantStock(values.variants, product);
-      return { product, stock };
-    },
-    onSuccess: ({ product, stock }) => {
-      notifySuccess(`Product "${product.name}" updated`);
-      if (stock.failed.length > 0) {
-        notifyWarning(`Stock was not updated for ${stock.failed.join(", ")}. Adjust it from Inventory.`);
-      }
-      queryClient.invalidateQueries({ queryKey: adminKeys.products.all });
-      queryClient.invalidateQueries({ queryKey: adminKeys.inventory.all });
-      queryClient.invalidateQueries({ queryKey: adminKeys.dashboard() });
+    mutationFn: ({ id, values }: { id: string; values: ProductEnrichmentValues }) =>
+      updateProductEnrichment(id, toEnrichmentPayload(values)),
+    onSuccess: (product) => {
+      notifySuccess(`"${product.name}" updated`);
+      queryClient.setQueryData(adminKeys.products.detail(product.id), product);
+      void queryClient.invalidateQueries({ queryKey: adminKeys.products.all });
     },
     onError: (error) => {
-      notifyError(error, "Failed to update product");
+      notifyError(error, "Failed to update the product");
     },
   });
 }

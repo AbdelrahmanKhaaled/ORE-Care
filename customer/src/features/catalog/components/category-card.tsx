@@ -3,12 +3,21 @@ import Link from "next/link";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { CatalogImage } from "@/features/catalog/components/catalog-image";
+import { ArabicText } from "@/features/catalog/components/arabic-text";
 import { categoryHref } from "@/features/catalog/lib/catalog-routes";
+import { arabicName, displayName } from "@/features/catalog/lib/localized-text";
 import { formatCount } from "@/lib/format";
 import type { CategorySummary } from "@/types/catalog";
 
-/** Categories screen tile: round image, arrow, name and product count. */
-export function CategoryCard({ category }: { category: CategorySummary }) {
+interface CategoryCardProps {
+  category: CategorySummary;
+  /** Parent categories ("Skincare › Face"), shown above the name for subcategories. */
+  parentPath?: string;
+}
+
+/** Categories screen tile: round image, arrow, English and Arabic name and product count. */
+export function CategoryCard({ category, parentPath }: CategoryCardProps) {
+  const arabic = arabicName(category);
   return (
     <Link
       href={categoryHref(category.slug)}
@@ -23,7 +32,9 @@ export function CategoryCard({ category }: { category: CategorySummary }) {
         </span>
       </div>
       <div className="flex flex-col gap-1">
-        <h3 className="text-lg font-bold tracking-tight text-ink sm:text-xl">{category.name}</h3>
+        {parentPath ? <p className="text-xs font-semibold text-brand-600">{parentPath}</p> : null}
+        <h3 className="text-lg font-bold tracking-tight text-ink sm:text-xl">{displayName(category)}</h3>
+        {arabic ? <ArabicText className="text-sm font-semibold text-muted">{arabic}</ArabicText> : null}
         {typeof category.productCount === "number" ? (
           <p className="text-sm text-muted">{formatCount(category.productCount, "product")}</p>
         ) : null}
@@ -66,7 +77,7 @@ export function CategoryBubble({ category, eager = false }: { category: Category
         />
       </span>
       <span className="flex flex-col gap-0.5">
-        <span className="text-sm font-bold text-ink sm:text-[0.9375rem]">{category.name}</span>
+        <span className="text-sm font-bold text-ink sm:text-[0.9375rem]">{displayName(category)}</span>
         {typeof category.productCount === "number" ? (
           <span className="text-xs text-muted">{formatCount(category.productCount, "product")}</span>
         ) : null}

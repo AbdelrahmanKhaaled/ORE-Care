@@ -1,4 +1,3 @@
-import { variant } from "@/test/catalog-fixtures";
 import type { CustomerProfile } from "@/types/auth";
 import type { WishlistItem } from "@/types/wishlist";
 
@@ -23,7 +22,7 @@ export function customerProfile(overrides: Partial<CustomerProfile> = {}): Custo
   };
 }
 
-/** A saved product with two sizes: 236 ml (430, was 480) and 473 ml (only 3 left). */
+/** A saved product in stock: 236 ml, 430 SAR (was 480). */
 export function wishlistItem(overrides: Partial<WishlistItem> = {}): WishlistItem {
   return {
     productId: "prod-1",
@@ -31,17 +30,22 @@ export function wishlistItem(overrides: Partial<WishlistItem> = {}): WishlistIte
     slug: "hydrating-cleanser",
     shortDescription: "Gentle daily cleanser",
     isFeatured: false,
+    sku: "CRV-HYD-236",
     brand: { id: "brand-1", name: "CeraVe", slug: "cerave" },
     primaryImage: "https://cdn.test/cleanser.jpg",
-    minPrice: 430,
+    sizeValue: 236,
+    sizeUnit: "ML",
+    price: 430,
+    regularPrice: 430,
+    salePrice: null,
     compareAtPrice: 480,
+    onSale: false,
+    currency: "SAR",
     ratingAvg: 4.8,
     ratingCount: 12,
-    hasMultipleVariants: true,
-    variants: [
-      variant(),
-      variant({ id: "var-473", sku: "CRV-HYD-473", sizeValue: 473, price: 690, compareAtPrice: null, stockStatus: "LOW_STOCK", availableQuantity: 3 }),
-    ],
+    stockStatus: "IN_STOCK",
+    inStock: true,
+    availableQuantity: 20,
     availability: "IN_STOCK",
     addedAt: "2026-10-01T10:00:00.000Z",
     ...overrides,

@@ -1,8 +1,6 @@
 "use client";
 
 import { SearchX, Sparkles } from "lucide-react";
-import { useState } from "react";
-
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
@@ -14,6 +12,7 @@ import { WishlistButton } from "@/features/catalog/components/wishlist-button";
 import { useProduct } from "@/features/catalog/hooks/use-catalog";
 import { isNotFoundError } from "@/features/catalog/lib/catalog-errors";
 import { categoryHref } from "@/features/catalog/lib/catalog-routes";
+import { displayName } from "@/features/catalog/lib/localized-text";
 import { ProductDetailsSections } from "@/features/product/components/product-details-sections";
 import { ProductGallery, ProductGallerySkeleton } from "@/features/product/components/product-gallery";
 import { ProductReviews } from "@/features/product/components/product-reviews";
@@ -21,10 +20,10 @@ import { ProductSummary } from "@/features/product/components/product-summary";
 import { PurchasePanel } from "@/features/product/components/purchase-panel";
 import { RelatedProducts } from "@/features/product/components/related-products";
 import { SkinTargets } from "@/features/product/components/skin-targets";
-import { initialVariantId, isProductAvailable, orderedImages } from "@/features/product/lib/product-detail";
+import { isPurchasable, orderedImages } from "@/features/product/lib/product-detail";
 import type { ProductDetail } from "@/types/catalog";
 
-/** Product Details: gallery, summary, sizes and Add to Cart, details and related products. */
+/** Product Details: gallery, summary, stock and Add to Cart, details and related products. */
 export function ProductView({ slug }: { slug: string }) {
   const product = useProduct(slug);
 
@@ -67,15 +66,14 @@ export function ProductView({ slug }: { slug: string }) {
 }
 
 function ProductDetailContent({ product }: { product: ProductDetail }) {
-  const [selectedId, setSelectedId] = useState<string | null>(() => initialVariantId(product));
-  const selected = product.variants.find((variant) => variant.id === selectedId) ?? null;
   const category = product.categories[0];
-  const available = isProductAvailable(product);
+  const available = isPurchasable(product);
+  const name = displayName(product);
 
   const breadcrumbs: Crumb[] = [
     { label: "Home", href: "/" },
     category ? { label: category.name, href: categoryHref(category.slug) } : { label: "Products", href: "/search" },
-    { label: product.name },
+    { label: name },
   ];
 
   return (
@@ -86,8 +84,8 @@ function ProductDetailContent({ product }: { product: ProductDetail }) {
           <div className="md:sticky md:top-24 md:col-span-6 md:self-start lg:top-28 lg:col-span-7">
             <ProductGallery
               images={orderedImages(product.images)}
-              productName={product.name}
-              overlay={<WishlistButton productId={product.id} productName={product.name} size="lg" />}
+              productName={name}
+              overlay={<WishlistButton productId={product.id} productName={name} size="lg" />}
               badges={
                 product.isFeatured ? (
                   <Badge tone="soft" className="bg-white/90 shadow-soft backdrop-blur-md">
@@ -100,16 +98,14 @@ function ProductDetailContent({ product }: { product: ProductDetail }) {
           </div>
 
           <div className="flex flex-col gap-6 md:col-span-6 lg:col-span-5">
-            <ProductSummary product={product} selected={selected} />
+            <ProductSummary product={product} />
             <div className="h-px bg-line" />
             {available ? null : (
               <Alert tone="warning" title="Currently unavailable">
                 This product is sold out right now. Save it to your wishlist and check back soon.
               </Alert>
             )}
-            {product.variants.length === 0 ? null : (
-              <PurchasePanel product={product} selectedId={selectedId} onSelectVariant={setSelectedId} />
-            )}
+            <PurchasePanel product={product} />
             <SkinTargets product={product} />
           </div>
         </div>
@@ -139,11 +135,7 @@ export function ProductDetailSkeleton() {
           <Skeleton className="h-4 w-full" />
           <Skeleton className="h-4 w-4/5" />
           <div className="h-px bg-line" />
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-            {Array.from({ length: 3 }, (_, index) => (
-              <Skeleton key={index} className="h-22 rounded-field" />
-            ))}
-          </div>
+          <Skeleton className="h-7 w-44 rounded-full" />
           <div className="flex gap-3">
             <Skeleton className="h-14 w-36 rounded-full" />
             <Skeleton className="h-14 flex-1 rounded-full" />

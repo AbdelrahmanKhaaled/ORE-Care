@@ -5,17 +5,12 @@ const ROUTE_RULES: ReadonlyArray<{ pattern: RegExp; permission: Permission }> = 
   { pattern: /^\/$/, permission: "dashboard.view" },
   { pattern: /^\/analytics(\/|$)/, permission: "analytics.view" },
 
-  { pattern: /^\/products\/create\/?$/, permission: "products.create" },
-  { pattern: /^\/products\/[^/]+\/?$/, permission: "products.update" },
+  // Product detail is readable with products.view; the enrichment form inside needs products.update.
   { pattern: /^\/products(\/|$)/, permission: "products.view" },
-
-  { pattern: /^\/categories\/create\/?$/, permission: "categories.create" },
-  { pattern: /^\/categories\/[^/]+\/?$/, permission: "categories.update" },
   { pattern: /^\/categories(\/|$)/, permission: "categories.view" },
-
-  { pattern: /^\/brands\/create\/?$/, permission: "brands.create" },
-  { pattern: /^\/brands\/[^/]+\/?$/, permission: "brands.update" },
   { pattern: /^\/brands(\/|$)/, permission: "brands.view" },
+  { pattern: /^\/branches(\/|$)/, permission: "branches.view" },
+  { pattern: /^\/erp-sync(\/|$)/, permission: "erp.view" },
 
   { pattern: /^\/banners\/create\/?$/, permission: "banners.create" },
   { pattern: /^\/banners\/[^/]+\/?$/, permission: "banners.update" },

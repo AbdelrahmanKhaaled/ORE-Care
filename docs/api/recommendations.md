@@ -30,7 +30,7 @@ Recommendations are computed on demand and are **not persisted**. `AiRecommendat
 | `AiAnalysisMetric` | Metric scores of that session |
 | `Product` | Candidates (`status = ACTIVE`, `deletedAt = null`) plus rating, featured flag and purchase count for tie-breaks |
 | `ProductSkinType`, `ProductSkinConcern`, `ProductBeautyGoal` | Product targeting metadata used for matching |
-| `ProductVariant` / `Inventory` | At least one active variant is required; min price and stock status |
+| `Inventory` | Stock status (sellable = `erpAvailable − reservedQuantity`); prices come from the product's ERP price fields |
 | `Category`, `Brand`, `ProductImage` | Response data and optional filters |
 
 ---
@@ -55,7 +55,6 @@ Recommendations are computed on demand and are **not persisted**. `AiRecommendat
 3. Load the user's latest `COMPLETED` skin analysis, if one exists. Pending and failed sessions are ignored.
 4. Fetch candidate products. A candidate must meet all of these:
    - `ACTIVE` and not soft-deleted
-   - has at least one active variant
    - linked to at least one of the target skin types, concerns or goals
    - matches the optional category and brand filters
 
@@ -127,11 +126,18 @@ Recommendations are computed on demand and are **not persisted**. `AiRecommendat
           "slug": "oil-control-gel-cleanser",
           "shortDescription": "Gentle foaming gel for oily skin",
           "keyIngredient": "Niacinamide",
+          "sku": "LRP-OIL-GEL",
           "brand": { "id": "0192...", "name": "La Roche-Posay", "slug": "la-roche-posay" },
           "categories": [{ "id": "0192...", "name": "Cleansers", "slug": "cleansers" }],
           "primaryImage": "https://cdn.orecare.com/products/oil-control-gel.jpg",
-          "minPrice": 450,
+          "price": 450,
+          "regularPrice": 450,
+          "salePrice": null,
+          "compareAtPrice": null,
+          "onSale": false,
+          "currency": "SAR",
           "inStock": true,
+          "availableQuantity": 12,
           "ratingAvg": 4.6,
           "ratingCount": 128
         },

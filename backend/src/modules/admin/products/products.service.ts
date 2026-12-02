@@ -1,34 +1,27 @@
 import { AppError } from '../../../common/errors/AppError.js';
+import { resolveProductPricing } from '../../../common/utils/product-pricing.js';
 import { generateUuidV7 } from '../../../common/utils/uuid.js';
 import type { AuditService } from '../../audit/audit.service.js';
 import type { AuditActorContext } from '../../audit/audit.types.js';
-import type { Prisma } from '../../../generated/prisma/client.js';
-import { ProductStatus } from '../../../generated/prisma/enums.js';
-import type { AdminProductDetail, AdminProductSummary, Paginated } from '../admin.types.js';
-import {
-  isUniqueConstraintError,
-  resolveSlug,
-  toNullableNumber,
-  toNumber,
-  toPagination,
-  toSkipTake,
-} from '../admin.utils.js';
 import type {
-  CreateProductBodyInput,
-  ProductListQueryInput,
-  UpdateProductBodyInput,
-} from '../admin.validation.js';
+  AdminProductAvailability,
+  AdminProductDetail,
+  AdminProductSummary,
+  AdminStockStatus,
+  Paginated,
+} from '../admin.types.js';
+import { slugify, toNullableNumber, toNumber, toPagination, toSkipTake } from '../admin.utils.js';
+import type { ProductListQueryInput, UpdateProductBodyInput } from '../admin.validation.js';
 import type {
   AdminProductDetailRecord,
   AdminProductsRepository,
   AdminProductSummaryRecord,
-  ImageData,
-  ProductScalarData,
+  ProductEnrichmentData,
 } from './products.repository.js';
 
-const PRODUCT_SLUG_MAX = 220;
-
-type ImageInput = NonNullable<CreateProductBodyInput['images']>[number];
+const TAG_SLUG_MAX = 80;
+/** Mirrors the `@default(5)` of `Inventory.lowStockThreshold` for products without a record yet. */
+const DEFAULT_LOW_STOCK_THRESHOLD = 5;
 
 export class AdminProductsService {
   constructor(
@@ -57,133 +50,40 @@ export class AdminProductsService {
     return this.toDetail(product);
   }
 
-  async createProduct(input: CreateProductBodyInput, audit: AuditActorContext): Promise<AdminProductDetail> {
-    const slug = resolveSlug(input.slug, input.name, PRODUCT_SLUG_MAX);
-
-    await this.assertBrand(input.brandId);
-    await this.assertReferences(input);
-    await this.assertSlugAvailable(slug);
-    await this.assertSkusAvailable(input.variants.map((v) => v.sku));
-
-    const productId = generateUuidV7();
-    const status = input.status ?? ProductStatus.DRAFT;
-
-    try {
-      await this.productsRepository.runInTransaction(async (tx) => {
-        await this.productsRepository.createProduct(
-          {
-            id: productId,
-            brandId: input.brandId,
-            name: input.name,
-            slug,
-            shortDescription: input.shortDescription ?? null,
-            description: input.description ?? null,
-            howToUse: input.howToUse ?? null,
-            ingredients: input.ingredients ?? null,
-            keyIngredient: input.keyIngredient ?? null,
-            status,
-            isFeatured: input.isFeatured ?? false,
-            publishedAt: status === ProductStatus.ACTIVE ? new Date() : null,
-          },
-          tx,
-        );
-        await this.writeRelations(productId, input, tx);
-        await this.productsRepository.createVariants(
-          productId,
-          input.variants.map((v) => ({ ...v, id: generateUuidV7() })),
-          tx,
-        );
-      });
-    } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        throw AppError.conflict('A product with the same slug or variant SKU already exists');
-      }
-      throw error;
-    }
-
-    const created = await this.getProduct(productId);
-    await this.auditService.log({
-      ...audit,
-      action: 'PRODUCT_CREATED',
-      module: 'PRODUCTS',
-      entityType: 'Product',
-      entityId: created.id,
-      newValue: { name: created.name, slug: created.slug, status: created.status },
-    });
-    return created;
-  }
-
-  async updateProduct(id: string, input: UpdateProductBodyInput, audit: AuditActorContext): Promise<AdminProductDetail> {
+  /** Updates only the local enrichment of a product; ERP-owned fields are never written here. */
+  async updateEnrichment(
+    id: string,
+    input: UpdateProductBodyInput,
+    audit: AuditActorContext,
+  ): Promise<AdminProductDetail> {
     const existing = await this.productsRepository.getProductById(id);
     if (!existing || existing.deletedAt) {
       throw AppError.notFound('Product not found');
     }
-    const previous = { name: existing.name, slug: existing.slug, status: existing.status };
-
-    if (input.brandId !== undefined && input.brandId !== existing.brand.id) {
-      await this.assertBrand(input.brandId);
-    }
     await this.assertReferences(input);
 
-    const nextSlug = input.slug ?? existing.slug;
-    if (nextSlug !== existing.slug) {
-      await this.assertSlugAvailable(nextSlug, id);
-    }
-
-    if (input.variants) {
-      this.assertVariantIdsBelong(existing, input.variants);
-      await this.assertSkusAvailable(
-        input.variants.map((v) => v.sku),
-        id,
-      );
-    }
-
-    const scalars: ProductScalarData = {
-      brandId: input.brandId,
-      name: input.name,
-      slug: nextSlug !== existing.slug ? nextSlug : undefined,
-      shortDescription: input.shortDescription,
-      description: input.description,
+    const scalars: ProductEnrichmentData = {
       howToUse: input.howToUse,
       ingredients: input.ingredients,
       keyIngredient: input.keyIngredient,
-      status: input.status,
       isFeatured: input.isFeatured,
-      ...(input.status === ProductStatus.ACTIVE && existing.publishedAt === null && { publishedAt: new Date() }),
     };
 
-    try {
-      await this.productsRepository.runInTransaction(async (tx) => {
-        if (Object.values(scalars).some((value) => value !== undefined)) {
-          await this.productsRepository.updateProduct(id, scalars, tx);
-        }
-        await this.writeRelations(id, input, tx);
-
-        if (input.variants) {
-          const keepIds: string[] = [];
-          const created: Array<(typeof input.variants)[number] & { id: string }> = [];
-
-          for (const { id: variantId, ...variant } of input.variants) {
-            if (variantId) {
-              keepIds.push(variantId);
-              await this.productsRepository.updateVariant(variantId, variant, tx);
-            } else {
-              const newId = generateUuidV7();
-              keepIds.push(newId);
-              created.push({ ...variant, id: newId });
-            }
-          }
-
-          await this.productsRepository.deactivateVariantsExcept(id, keepIds, tx);
-          await this.productsRepository.createVariants(id, created, tx);
-        }
-      });
-    } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        throw AppError.conflict('A product with the same slug or variant SKU already exists');
+    await this.productsRepository.runInTransaction(async (tx) => {
+      if (Object.values(scalars).some((value) => value !== undefined)) {
+        await this.productsRepository.updateEnrichment(id, scalars, tx);
       }
-      throw error;
-    }
+      if (input.skinTypeIds) await this.productsRepository.replaceSkinTypes(id, input.skinTypeIds, tx);
+      if (input.skinConcernIds) await this.productsRepository.replaceSkinConcerns(id, input.skinConcernIds, tx);
+      if (input.beautyGoalIds) await this.productsRepository.replaceBeautyGoals(id, input.beautyGoalIds, tx);
+      if (input.tags) {
+        await this.productsRepository.replaceTags(
+          id,
+          input.tags.map((name) => ({ id: generateUuidV7(), name, slug: toTagSlug(name) })),
+          tx,
+        );
+      }
+    });
 
     const updated = await this.getProduct(id);
     await this.auditService.log({
@@ -192,85 +92,20 @@ export class AdminProductsService {
       module: 'PRODUCTS',
       entityType: 'Product',
       entityId: updated.id,
-      oldValue: previous,
-      newValue: { name: updated.name, slug: updated.slug, status: updated.status },
+      oldValue: { isFeatured: existing.isFeatured, keyIngredient: existing.keyIngredient },
+      newValue: { isFeatured: updated.isFeatured, keyIngredient: updated.keyIngredient, fields: Object.keys(input) },
     });
     return updated;
-  }
-
-  /** Soft delete: hides the product everywhere while keeping order history intact. */
-  async deleteProduct(id: string, audit: AuditActorContext): Promise<void> {
-    const existing = await this.productsRepository.getProductById(id);
-    if (!existing || existing.deletedAt) {
-      throw AppError.notFound('Product not found');
-    }
-
-    await this.productsRepository.updateProduct(id, {
-      deletedAt: new Date(),
-      status: ProductStatus.ARCHIVED,
-      isFeatured: false,
-    });
-    await this.auditService.log({
-      ...audit,
-      action: 'PRODUCT_DELETED',
-      module: 'PRODUCTS',
-      entityType: 'Product',
-      entityId: id,
-      oldValue: { name: existing.name, status: existing.status },
-      newValue: { status: ProductStatus.ARCHIVED },
-    });
   }
 
   // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------
 
-  private async writeRelations(
-    productId: string,
-    input: Pick<
-      UpdateProductBodyInput,
-      'categoryIds' | 'skinTypeIds' | 'skinConcernIds' | 'beautyGoalIds' | 'images'
-    >,
-    tx: Prisma.TransactionClient,
-  ): Promise<void> {
-    if (input.categoryIds) await this.productsRepository.replaceCategories(productId, input.categoryIds, tx);
-    if (input.skinTypeIds) await this.productsRepository.replaceSkinTypes(productId, input.skinTypeIds, tx);
-    if (input.skinConcernIds) {
-      await this.productsRepository.replaceSkinConcerns(productId, input.skinConcernIds, tx);
-    }
-    if (input.beautyGoalIds) await this.productsRepository.replaceBeautyGoals(productId, input.beautyGoalIds, tx);
-    if (input.images) {
-      await this.productsRepository.replaceImages(productId, this.normalizeImages(input.images), tx);
-    }
-  }
-
-  /** Orders images by position and guarantees exactly one primary image when any exist. */
-  private normalizeImages(images: ImageInput[]): Array<ImageData & { id: string }> {
-    const primaryIndex = Math.max(
-      images.findIndex((image) => image.isPrimary),
-      0,
-    );
-    return images.map((image, index) => ({
-      id: generateUuidV7(),
-      url: image.url,
-      altText: image.altText ?? null,
-      isPrimary: index === primaryIndex,
-      sortOrder: index,
-    }));
-  }
-
-  private async assertBrand(brandId: string): Promise<void> {
-    const brand = await this.productsRepository.findBrand(brandId);
-    if (!brand || brand.deletedAt) {
-      throw AppError.badRequest('Brand not found');
-    }
-  }
-
   private async assertReferences(
-    input: Pick<UpdateProductBodyInput, 'categoryIds' | 'skinTypeIds' | 'skinConcernIds' | 'beautyGoalIds'>,
+    input: Pick<UpdateProductBodyInput, 'skinTypeIds' | 'skinConcernIds' | 'beautyGoalIds'>,
   ): Promise<void> {
     const checks: Array<[string, string[] | undefined, (ids: string[]) => Promise<string[]>]> = [
-      ['categories', input.categoryIds, (ids) => this.productsRepository.findExistingCategoryIds(ids)],
       ['skin types', input.skinTypeIds, (ids) => this.productsRepository.findExistingSkinTypeIds(ids)],
       ['skin concerns', input.skinConcernIds, (ids) => this.productsRepository.findExistingSkinConcernIds(ids)],
       ['beauty goals', input.beautyGoalIds, (ids) => this.productsRepository.findExistingBeautyGoalIds(ids)],
@@ -286,52 +121,33 @@ export class AdminProductsService {
     }
   }
 
-  private async assertSlugAvailable(slug: string, productId?: string): Promise<void> {
-    const owner = await this.productsRepository.findProductBySlug(slug);
-    if (owner && owner.id !== productId) {
-      throw AppError.conflict('A product with this slug already exists');
-    }
-  }
-
-  private async assertSkusAvailable(skus: string[], productId?: string): Promise<void> {
-    const taken = (await this.productsRepository.findVariantsBySkus(skus)).filter(
-      (variant) => variant.productId !== productId,
-    );
-    if (taken.length > 0) {
-      throw AppError.conflict('Some variant SKUs are already in use', { skus: taken.map((v) => v.sku) });
-    }
-  }
-
-  private assertVariantIdsBelong(
-    product: AdminProductDetailRecord,
-    variants: NonNullable<UpdateProductBodyInput['variants']>,
-  ): void {
-    const ownIds = new Set(product.variants.map((v) => v.id));
-    const foreign = variants.flatMap((v) => (v.id && !ownIds.has(v.id) ? [v.id] : []));
-    if (foreign.length > 0) {
-      throw AppError.badRequest('Some variants do not belong to this product', { variantIds: foreign });
-    }
-  }
-
   private toSummary(product: AdminProductSummaryRecord | AdminProductDetailRecord): AdminProductSummary {
-    const activeVariants = product.variants.filter((v) => v.isActive);
-    const prices = activeVariants.map((v) => toNumber(v.price));
+    const pricing = resolveProductPricing(product);
     const primaryImage = product.images.find((image) => 'isPrimary' in image && image.isPrimary) ?? product.images[0];
 
     return {
       id: product.id,
+      erpExternalId: product.erpExternalId,
       name: product.name,
+      nameAr: product.nameAr,
+      nameEn: product.nameEn,
       slug: product.slug,
+      sku: product.sku,
+      barcode: product.barcode,
       status: product.status,
       isFeatured: product.isFeatured,
-      brand: { id: product.brand.id, name: product.brand.name },
+      brand: product.brand ? { id: product.brand.id, name: product.brand.name } : null,
       primaryImage: primaryImage?.url ?? null,
-      variantCount: product.variants.length,
-      skus: product.variants.map((v) => v.sku),
       categories: product.categories.map((c) => ({ id: c.category.id, name: c.category.name })),
-      minPrice: prices.length > 0 ? Math.min(...prices) : null,
-      maxPrice: prices.length > 0 ? Math.max(...prices) : null,
-      totalStock: activeVariants.reduce((sum, v) => sum + (v.inventory?.quantityOnHand ?? 0), 0),
+      price: pricing.price,
+      regularPrice: pricing.regularPrice,
+      salePrice: pricing.salePrice,
+      compareAtPrice: pricing.compareAtPrice,
+      onSale: pricing.onSale,
+      currency: product.currency,
+      availability: toAvailability(product.inventory),
+      erpUpdatedAt: product.erpUpdatedAt,
+      erpSyncedAt: product.erpSyncedAt,
       ratingAvg: toNumber(product.ratingAvg),
       ratingCount: product.ratingCount,
       publishedAt: product.publishedAt,
@@ -346,28 +162,43 @@ export class AdminProductsService {
       ...this.toSummary(product),
       shortDescription: product.shortDescription,
       description: product.description,
+      descriptionAr: product.descriptionAr,
+      descriptionEn: product.descriptionEn,
+      erpPrice: toNullableNumber(product.erpPrice),
+      pricesIncludeVat: product.pricesIncludeVat,
+      vatRate: toNullableNumber(product.vatRate),
+      sizeValue: toNullableNumber(product.sizeValue),
+      sizeUnit: product.sizeUnit,
       howToUse: product.howToUse,
       ingredients: product.ingredients,
       keyIngredient: product.keyIngredient,
+      tags: product.tags.map((t) => t.tag),
       categories: product.categories.map((c) => c.category),
       skinTypes: product.skinTypes.map((s) => s.skinType),
       skinConcerns: product.skinConcerns.map((s) => s.skinConcern),
       beautyGoals: product.beautyGoals.map((g) => g.beautyGoal),
-      variants: product.variants.map((v) => ({
-        id: v.id,
-        sku: v.sku,
-        sizeValue: toNullableNumber(v.sizeValue),
-        sizeUnit: v.sizeUnit,
-        price: toNumber(v.price),
-        compareAtPrice: toNullableNumber(v.compareAtPrice),
-        discountType: v.discountType ?? null,
-        discountValue: toNullableNumber(v.discountValue),
-        discountStartDate: v.discountStartDate ? v.discountStartDate.toISOString() : null,
-        discountEndDate: v.discountEndDate ? v.discountEndDate.toISOString() : null,
-        isActive: v.isActive,
-        quantityOnHand: v.inventory?.quantityOnHand ?? 0,
-      })),
       images: product.images,
+      branches: product.branchStock.map((row) => ({
+        branchId: row.branchId,
+        name: row.branch.name,
+        erpAvailable: row.erpAvailable,
+      })),
     };
   }
+}
+
+function toTagSlug(name: string): string {
+  return slugify(name, TAG_SLUG_MAX) || name.toLowerCase().replace(/\s+/g, '-').slice(0, TAG_SLUG_MAX);
+}
+
+function toAvailability(
+  inventory: { erpAvailable: number; reservedQuantity: number; lowStockThreshold: number } | null,
+): AdminProductAvailability {
+  const erpAvailable = inventory?.erpAvailable ?? 0;
+  const reservedQuantity = inventory?.reservedQuantity ?? 0;
+  const lowStockThreshold = inventory?.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
+  const sellable = Math.max(0, erpAvailable - reservedQuantity);
+  const stockStatus: AdminStockStatus =
+    sellable <= 0 ? 'OUT_OF_STOCK' : sellable <= lowStockThreshold ? 'LOW_STOCK' : 'IN_STOCK';
+  return { erpAvailable, reservedQuantity, sellable, lowStockThreshold, stockStatus };
 }

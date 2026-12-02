@@ -1,15 +1,17 @@
 import { AppError } from '../../common/errors/AppError.js';
-import { resolveVariantPricing } from '../../common/utils/variant-pricing.js';
+import { resolveProductPricing } from '../../common/utils/product-pricing.js';
 import type {
   BrandDetail,
   BrandSummary,
   CategoryDetail,
   CategorySummary,
+  CategoryTreeNode,
   PaginatedResult,
+  ProductCategoryRef,
   ProductDetail,
   ProductListFilters,
   ProductListItem,
-  VariantStockStatus,
+  StockStatus,
 } from './catalog.types.js';
 import { MAX_CART_ITEM_QUANTITY } from '../cart/cart.validation.js';
 import type {
@@ -24,11 +26,28 @@ export class CatalogService {
   constructor(private readonly catalogRepository: CatalogRepository) {}
 
   /**
-   * Retrieves all active categories.
+   * Retrieves the active ERP category hierarchy as a tree of root categories.
    */
-  async listCategories(): Promise<CategorySummary[]> {
+  async listCategories(): Promise<CategoryTreeNode[]> {
     const categories = await this.catalogRepository.getCategories();
-    return categories.map((cat) => this.toCategorySummary(cat));
+    const nodes = new Map<string, CategoryTreeNode>();
+    for (const cat of categories) {
+      nodes.set(cat.id, {
+        ...this.toCategorySummary(cat),
+        parentId: cat.parentId,
+        sortOrder: cat.sortOrder,
+        children: [],
+      });
+    }
+
+    const roots: CategoryTreeNode[] = [];
+    for (const node of nodes.values()) {
+      const parent = node.parentId ? nodes.get(node.parentId) : undefined;
+      // A category whose parent is inactive or missing is promoted to a root so it stays reachable.
+      if (parent) parent.children.push(node);
+      else roots.push(node);
+    }
+    return roots;
   }
 
   /**
@@ -93,7 +112,7 @@ export class CatalogService {
   }
 
   /**
-   * Retrieves an active product by its unique slug including brand, categories, images, and variants.
+   * Retrieves an active product by its unique slug including brand, categories, images, price and stock.
    */
   async getProductBySlug(slug: string): Promise<ProductDetail> {
     const product = await this.catalogRepository.getProductBySlug(slug);
@@ -112,6 +131,8 @@ export class CatalogService {
     return {
       id: cat.id,
       name: cat.name,
+      nameAr: cat.nameAr,
+      nameEn: cat.nameEn,
       slug: cat.slug,
       description: cat.description,
       imageUrl: cat.imageUrl,
@@ -124,32 +145,16 @@ export class CatalogService {
    */
   private toCategoryDetail(cat: CategoryWithRelations): CategoryDetail {
     return {
-      id: cat.id,
+      ...this.toCategorySummary(cat),
       parentId: cat.parentId,
-      name: cat.name,
-      slug: cat.slug,
-      description: cat.description,
-      imageUrl: cat.imageUrl,
       sortOrder: cat.sortOrder,
       isActive: cat.isActive,
-      productCount: cat._count?.productCategories ?? 0,
-      parent: cat.parent
-        ? {
-            id: cat.parent.id,
-            name: cat.parent.name,
-            slug: cat.parent.slug,
-            description: cat.parent.description,
-            imageUrl: cat.parent.imageUrl,
-          }
-        : null,
+      parent: cat.parent ? this.toCategorySummary(cat.parent) : null,
       children: cat.children
-        ? cat.children.map((child) => ({
-            id: child.id,
-            name: child.name,
-            slug: child.slug,
-            description: child.description,
-            imageUrl: child.imageUrl,
-          }))
+        ? cat.children.map((child) => {
+            const { productCount: _ignored, ...summary } = this.toCategorySummary(child);
+            return summary;
+          })
         : [],
     };
   }
@@ -175,39 +180,28 @@ export class CatalogService {
    */
   private toBrandDetail(b: BrandWithRelations): BrandDetail {
     return {
-      id: b.id,
-      name: b.name,
-      slug: b.slug,
-      logoUrl: b.logoUrl,
-      bannerUrl: b.bannerUrl,
-      tagline: b.tagline,
-      description: b.description,
+      ...this.toBrandSummary(b),
       sortOrder: b.sortOrder,
       isActive: b.isActive,
-      productCount: b._count?.products ?? 0,
     };
+  }
+
+  private toCategoryRefs(product: ProductWithRelations): ProductCategoryRef[] {
+    return product.categories.map((pc) => ({
+      id: pc.category.id,
+      name: pc.category.name,
+      nameAr: pc.category.nameAr,
+      nameEn: pc.category.nameEn,
+      slug: pc.category.slug,
+    }));
   }
 
   /**
    * Formats a Product entity into a catalog list item.
    */
   private toProductListItem(product: ProductWithRelations): ProductListItem {
-    const activeVariants = product.variants.filter((v) => v.isActive);
-    let minPrice = 0;
-    let compareAtPrice: number | null = null;
-
-    if (activeVariants.length > 0) {
-      const withPricing = activeVariants.map((v) => ({
-        variant: v,
-        pricing: resolveVariantPricing(v),
-      }));
-      withPricing.sort((a, b) => a.pricing.price - b.pricing.price);
-      const first = withPricing[0];
-      if (first) {
-        minPrice = first.pricing.price;
-        compareAtPrice = first.pricing.compareAtPrice;
-      }
-    }
+    const pricing = resolveProductPricing(product);
+    const sellable = sellableQuantity(product.inventory);
 
     const primaryImage =
       product.images.find((img) => img.isPrimary)?.url ??
@@ -217,25 +211,30 @@ export class CatalogService {
     return {
       id: product.id,
       name: product.name,
+      nameAr: product.nameAr,
+      nameEn: product.nameEn,
       slug: product.slug,
+      sku: product.sku,
+      barcode: product.barcode,
       shortDescription: product.shortDescription,
-      price: minPrice,
-      compareAtPrice,
+      price: pricing.price,
+      regularPrice: pricing.regularPrice,
+      salePrice: pricing.salePrice,
+      compareAtPrice: pricing.compareAtPrice,
+      onSale: pricing.onSale,
+      currency: product.currency,
+      sizeValue: product.sizeValue !== null ? Number(product.sizeValue) : null,
+      sizeUnit: product.sizeUnit,
+      inStock: sellable > 0,
+      availableQuantity: Math.min(sellable, MAX_CART_ITEM_QUANTITY),
       ratingAvg: Number(product.ratingAvg),
       ratingCount: product.ratingCount,
       isFeatured: product.isFeatured,
-      brand: {
-        id: product.brand.id,
-        name: product.brand.name,
-        slug: product.brand.slug,
-      },
-      categories: product.categories.map((pc) => ({
-        id: pc.category.id,
-        name: pc.category.name,
-        slug: pc.category.slug,
-      })),
+      brand: product.brand
+        ? { id: product.brand.id, name: product.brand.name, slug: product.brand.slug }
+        : null,
+      categories: this.toCategoryRefs(product),
       primaryImage,
-      hasMultipleVariants: activeVariants.length > 1,
     };
   }
 
@@ -243,12 +242,20 @@ export class CatalogService {
    * Formats a Product entity into a comprehensive product detail response.
    */
   private toProductDetail(product: ProductDetailWithRelations): ProductDetail {
+    const pricing = resolveProductPricing(product);
+    const sellable = sellableQuantity(product.inventory);
     return {
       id: product.id,
       name: product.name,
+      nameAr: product.nameAr,
+      nameEn: product.nameEn,
       slug: product.slug,
+      sku: product.sku,
+      barcode: product.barcode,
       shortDescription: product.shortDescription,
       description: product.description,
+      descriptionAr: product.descriptionAr,
+      descriptionEn: product.descriptionEn,
       howToUse: product.howToUse,
       ingredients: product.ingredients,
       keyIngredient: product.keyIngredient,
@@ -257,17 +264,26 @@ export class CatalogService {
       ratingAvg: Number(product.ratingAvg),
       ratingCount: product.ratingCount,
       purchaseCount: product.purchaseCount,
-      brand: {
-        id: product.brand.id,
-        name: product.brand.name,
-        slug: product.brand.slug,
-        logoUrl: product.brand.logoUrl,
-      },
-      categories: product.categories.map((pc) => ({
-        id: pc.category.id,
-        name: pc.category.name,
-        slug: pc.category.slug,
-      })),
+      price: pricing.price,
+      regularPrice: pricing.regularPrice,
+      salePrice: pricing.salePrice,
+      compareAtPrice: pricing.compareAtPrice,
+      onSale: pricing.onSale,
+      currency: product.currency,
+      sizeValue: product.sizeValue !== null ? Number(product.sizeValue) : null,
+      sizeUnit: product.sizeUnit,
+      inStock: sellable > 0,
+      stockStatus: toStockStatus(sellable, product.inventory?.lowStockThreshold ?? 0),
+      availableQuantity: Math.min(sellable, MAX_CART_ITEM_QUANTITY),
+      brand: product.brand
+        ? {
+            id: product.brand.id,
+            name: product.brand.name,
+            slug: product.brand.slug,
+            logoUrl: product.brand.logoUrl,
+          }
+        : null,
+      categories: this.toCategoryRefs(product),
       images: product.images.map((img) => ({
         id: img.id,
         url: img.url,
@@ -275,22 +291,6 @@ export class CatalogService {
         isPrimary: img.isPrimary,
         sortOrder: img.sortOrder,
       })),
-      variants: product.variants.map((v) => {
-        const onHand = Math.max(0, v.inventory?.quantityOnHand ?? 0);
-        const lowStockThreshold = v.inventory?.lowStockThreshold ?? 0;
-        const pricing = resolveVariantPricing(v);
-        return {
-          id: v.id,
-          sku: v.sku,
-          sizeValue: v.sizeValue !== null ? Number(v.sizeValue) : null,
-          sizeUnit: v.sizeUnit,
-          price: pricing.price,
-          compareAtPrice: pricing.compareAtPrice,
-          isActive: v.isActive,
-          stockStatus: toStockStatus(onHand, lowStockThreshold),
-          availableQuantity: Math.min(onHand, MAX_CART_ITEM_QUANTITY),
-        };
-      }),
       skinTypes: (product.skinTypes ?? []).map((entry) => entry.skinType),
       skinConcerns: (product.skinConcerns ?? []).map((entry) => entry.skinConcern),
       beautyGoals: (product.beautyGoals ?? []).map((entry) => entry.beautyGoal),
@@ -299,7 +299,15 @@ export class CatalogService {
   }
 }
 
-function toStockStatus(onHand: number, lowStockThreshold: number): VariantStockStatus {
-  if (onHand <= 0) return 'OUT_OF_STOCK';
-  return onHand <= lowStockThreshold ? 'LOW_STOCK' : 'IN_STOCK';
+/** Sellable stock = ERP availability minus local reservations, never negative. */
+function sellableQuantity(
+  inventory: { erpAvailable: number; reservedQuantity: number } | null | undefined,
+): number {
+  if (!inventory) return 0;
+  return Math.max(0, inventory.erpAvailable - inventory.reservedQuantity);
+}
+
+function toStockStatus(sellable: number, lowStockThreshold: number): StockStatus {
+  if (sellable <= 0) return 'OUT_OF_STOCK';
+  return sellable <= lowStockThreshold ? 'LOW_STOCK' : 'IN_STOCK';
 }

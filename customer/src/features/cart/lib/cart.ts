@@ -1,4 +1,4 @@
-import { MAX_QUANTITY_PER_LINE, variantLabel } from "@/features/product/lib/product-detail";
+import { MAX_QUANTITY_PER_LINE, sizeLabel } from "@/features/product/lib/product-detail";
 import { isApiError } from "@/types/api-error";
 import type { Cart, CartItem } from "@/types/cart";
 
@@ -6,9 +6,15 @@ export const CHECKOUT_PATH = "/checkout";
 
 const toCents = (amount: number) => Math.round(amount * 100);
 
-/** Size shown on a cart line; lines without a size read "Standard". */
-export function cartItemSize(item: CartItem): string {
-  return variantLabel(item);
+/** Size shown on a cart line ("30 ml"), or null when INBUCO sent no size. */
+export function cartItemSize(item: CartItem): string | null {
+  return sizeLabel(item);
+}
+
+/** Line name for messages: "Product (30 ml)", or just the product name without a size. */
+export function cartItemLabel(item: CartItem): string {
+  const size = cartItemSize(item);
+  return size ? `${item.product.name} (${size})` : item.product.name;
 }
 
 /** Highest quantity the stepper offers: stock on hand, never above the per-line limit. */
@@ -26,10 +32,8 @@ export function unavailableMessage(item: CartItem): string | null {
   switch (item.unavailableReason) {
     case "PRODUCT_UNAVAILABLE":
       return "This product is no longer available. Remove it to continue.";
-    case "VARIANT_UNAVAILABLE":
-      return "This size is no longer sold. Remove it to continue.";
     case "OUT_OF_STOCK":
-      return "This size has sold out. Remove it to continue.";
+      return "This product has sold out. Remove it to continue.";
     case "INSUFFICIENT_STOCK":
       return item.availableQuantity === 1
         ? "Only 1 is left in stock. Lower the quantity to continue."
@@ -93,7 +97,7 @@ export type CartMutationProblem =
   | { kind: "gone" }
   | { kind: "other" };
 
-/** Classifies a rejected cart mutation: 409 stock, 400 per-line limit, 404 item or size gone. */
+/** Classifies a rejected cart mutation: 409 stock, 400 per-line limit, 404 item or product gone. */
 export function cartMutationProblem(error: unknown): CartMutationProblem {
   if (!isApiError(error)) return { kind: "other" };
   if (error.status === 409) {

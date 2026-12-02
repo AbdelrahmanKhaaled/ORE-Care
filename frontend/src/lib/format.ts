@@ -20,3 +20,9 @@ export function humanizeEnum(value: string | null | undefined): string {
   const words = value.toLowerCase().split("_");
   return words.map((word, index) => (index === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word)).join(" ");
 }
+
+/** "Nov 29, 2026 · 14:05" for ERP timestamps and other moments where the time matters. */
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  return `${formatDate(value)} · ${formatTime(value)}`;
+}

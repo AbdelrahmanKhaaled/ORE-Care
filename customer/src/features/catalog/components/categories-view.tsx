@@ -1,6 +1,7 @@
 "use client";
 
 import { BadgeCheck, LayoutGrid, LockKeyhole, PackageCheck, SearchX, Sparkles } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,9 @@ import { CategoryCard, CategoryCardSkeleton } from "@/features/catalog/component
 import { PageIntro } from "@/features/catalog/components/page-intro";
 import { SearchField } from "@/features/catalog/components/search-field";
 import { useCategories } from "@/features/catalog/hooks/use-catalog";
+import { searchCategories } from "@/features/catalog/lib/category-tree";
+import { categoryHref } from "@/features/catalog/lib/catalog-routes";
+import { displayName } from "@/features/catalog/lib/localized-text";
 
 const CATEGORY_PROMISES = [
   {
@@ -39,8 +43,11 @@ const gridClass = "grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4
 export function CategoriesView() {
   const categories = useCategories();
   const [term, setTerm] = useState("");
-  const needle = term.toLowerCase();
-  const visible = categories.data?.filter((category) => category.name.toLowerCase().includes(needle)) ?? [];
+  const searching = term.trim().length > 0;
+  // Without a search the ERP hierarchy is shown: top-level categories with their subcategories.
+  const matches = searching ? searchCategories(categories.data, term) : [];
+  const roots = categories.data ?? [];
+  const visibleCount = searching ? matches.length : roots.length;
 
   return (
     <>
@@ -114,17 +121,43 @@ export function CategoriesView() {
             />
           ) : categories.data.length === 0 ? (
             <EmptyState icon={LayoutGrid} title="No categories yet" description="Our catalog is being prepared. Please check back soon." />
-          ) : visible.length === 0 ? (
+          ) : visibleCount === 0 ? (
             <EmptyState
               icon={SearchX}
               title="No categories match"
               description={`Nothing matches “${term}”. Try a shorter word.`}
               action={<Button onClick={() => setTerm("")}>Show all categories</Button>}
             />
+          ) : searching ? (
+            <div className={gridClass}>
+              {matches.map(({ category, path }) => (
+                <CategoryCard
+                  key={category.id}
+                  category={category}
+                  parentPath={path.length > 1 ? path.slice(0, -1).join(" › ") : undefined}
+                />
+              ))}
+            </div>
           ) : (
             <div className={gridClass}>
-              {visible.map((category) => (
-                <CategoryCard key={category.id} category={category} />
+              {roots.map((category) => (
+                <div key={category.id} className="flex flex-col gap-2.5">
+                  <CategoryCard category={category} />
+                  {category.children.length > 0 ? (
+                    <ul aria-label={`${displayName(category)} subcategories`} className="flex flex-wrap gap-2 px-1">
+                      {category.children.map((child) => (
+                        <li key={child.id}>
+                          <Link
+                            href={categoryHref(child.slug)}
+                            className="inline-flex rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-soft transition-colors hover:border-brand-200 hover:text-brand-700"
+                          >
+                            {displayName(child)}
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
               ))}
             </div>
           )}

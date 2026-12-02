@@ -3,6 +3,7 @@
 import { SectionHeader } from "@/features/catalog/components/section-header";
 import { useProducts } from "@/features/catalog/hooks/use-catalog";
 import { categoryHref, brandHref } from "@/features/catalog/lib/catalog-routes";
+import { displayName } from "@/features/catalog/lib/localized-text";
 import { ProductRail } from "@/features/home/components/product-rail";
 import { RELATED_PRODUCTS_SIZE, relatedProductsQuery } from "@/features/product/lib/product-detail";
 import type { ProductDetail } from "@/types/catalog";
@@ -18,9 +19,9 @@ export function RelatedProducts({ product }: { product: ProductDetail }) {
     <section aria-labelledby="related-products" className="flex flex-col gap-6">
       <SectionHeader
         id="related-products"
-        overline={category ? `More in ${category.name}` : `More from ${product.brand.name}`}
+        overline={category ? `More in ${displayName(category)}` : product.brand ? `More from ${product.brand.name}` : "More to explore"}
         title="You may also like"
-        seeAllHref={category ? categoryHref(category.slug) : brandHref(product.brand.slug)}
+        seeAllHref={category ? categoryHref(category.slug) : product.brand ? brandHref(product.brand.slug) : "/search"}
       />
       <ProductRail
         products={items}

@@ -7,8 +7,8 @@ import type { PrismaClient } from '@/database/prisma.js';
 import { describeLogestechsError, LogestechsClient, TtlCache } from '@/modules/integrations/logestechs.client.js';
 import { OrderIntegrationService } from '@/modules/integrations/order-integration.service.js';
 import { ProviderHttp } from '@/modules/integrations/provider-http.js';
-import type { OrderDetail } from '@/modules/orders/orders.repository.js';
-import { addToCart, createInMemoryOrdersPrisma, seedAddress, seedUser, seedVariant } from './orders.test-helpers.js';
+import type { InbucoOrderCreatedPayload } from '@/modules/integrations/inbuco.order-payload.js';
+import { addToCart, createInMemoryOrdersPrisma, seedAddress, seedUser, seedProduct } from './orders.test-helpers.js';
 
 const API_KEY = 'logestechs-private-key';
 const BASE = 'https://shipping.invalid/api';
@@ -32,7 +32,11 @@ const provider = {
   ],
 } as Record<string, unknown>;
 
-const validQuote = { originRegionId: 610, destinationRegionId: 610, destinationCityId: 8455, destinationVillageId: 418454 };
+const SHIP_BRANCH = 'b0000000-0000-7000-8000-000000000001';
+/** Test-only provider values for cases the INBUCO collection does not document (configured via env in real use). */
+const VALUES = { codPaymentMethod: 'cod-test', unpaidOrderStatus: 'unpaid-test', pickupOrderType: 'pickup-test' };
+const validQuote = { originBranchId: SHIP_BRANCH, shipmentReference: 'ABCD1234',
+  originRegionId: 610, destinationRegionId: 610, destinationCityId: 8455, destinationVillageId: 418454 };
 
 describe('Logestechs shipping quotes', () => {
   let db: ReturnType<typeof createInMemoryOrdersPrisma>;
@@ -43,7 +47,7 @@ describe('Logestechs shipping quotes', () => {
   let cost: { status: number; body: unknown } | 'timeout';
   let gate: Promise<void> = Promise.resolve();
   const transport = vi.fn<typeof fetch>();
-  const erp = { submitOrder: vi.fn(async (_order: OrderDetail) => {}) };
+  const erp = { submitOrder: vi.fn(async (_payload: InbucoOrderCreatedPayload) => ({ providerStatus: 'PROCESSED' })) };
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
   const quote = (id: string, body: object = validQuote, token = admin.token) =>
     request(app).post(`/api/orders/${id}/shipment-cost`).set(auth(token)).send(body);
@@ -56,17 +60,18 @@ describe('Logestechs shipping quotes', () => {
     const database = db as unknown as PrismaClient;
     const client = new LogestechsClient(new ProviderHttp('Logestechs', BASE, { 'X-API-Key': apiKey }, transport,
       { describeError: describeLogestechsError }));
-    app = createApp({ config: env, appInfo, prisma: database, orderIntegration: new OrderIntegrationService(database, erp), shippingClient: client });
+    app = createApp({ config: env, appInfo, prisma: database, orderIntegration: new OrderIntegrationService(database, erp, VALUES), shippingClient: client });
   };
 
   beforeEach(() => {
     db = createInMemoryOrdersPrisma();
     customer = seedUser(db, 'CUSTOMER'); admin = seedUser(db, 'SUPER_ADMIN');
-    addToCart(db, customer.id, seedVariant(db, { price: '50.00', stock: 10 }), 2);
+    addToCart(db, customer.id, seedProduct(db, { price: '50.00', stock: 10 }), 2);
     addressId = seedAddress(db, customer.id);
+    db.state.branches.push({ id: SHIP_BRANCH, name: 'Main', addressLine: 'Street', isActive: true, deletedAt: null, erpExternalId: 'inbuco-branch-1' });
     cost = { status: 200, body: { cost: 25.5 } };
     gate = Promise.resolve();
-    erp.submitOrder.mockReset(); erp.submitOrder.mockResolvedValue();
+    erp.submitOrder.mockReset(); erp.submitOrder.mockResolvedValue({ providerStatus: 'PROCESSED' });
     transport.mockReset();
     transport.mockImplementation(async (input) => {
       const url = new URL(String(input));
@@ -263,10 +268,12 @@ describe('Logestechs shipping quotes', () => {
       expect(result.status).toBe(200);
       expect(result.body.data.status).toBe('CONFIRMED');
       expect(Number(db.state.orders[0]!.deliveryFee)).toBe(25.5);
-      expect(Number(db.state.orders[0]!.totalAmount)).toBe(125.5);
-      expect(Number(db.state.payments[0]!.amount)).toBe(125.5);
-      expect(Number(erp.submitOrder.mock.calls[0]![0].deliveryFee)).toBe(25.5);
-      expect(db.state.inventories[0]!.quantityOnHand).toBe(8);
+      expect(Number(db.state.orders[0]!.codFee)).toBe(5);
+      expect(Number(db.state.orders[0]!.totalAmount)).toBe(130.5);
+      expect(Number(db.state.payments[0]!.amount)).toBe(130.5);
+      expect(erp.submitOrder.mock.calls[0]![0].order).toMatchObject({ shipping: 25.5, total: 130.5, branch_id: 'inbuco-branch-1' });
+      expect(result.body.data).toMatchObject({ deliveryFee: 25.5, codFee: 5, totalAmount: 130.5 });
+      expect(db.state.inventories[0]!.reservedQuantity).toBe(2);
       // Confirmation does not create a Logestechs shipment.
       expect(costCalls()).toHaveLength(1);
       expect(transport.mock.calls.some(([url]) => String(url).endsWith('/packages'))).toBe(false);
@@ -290,7 +297,7 @@ describe('Logestechs shipping quotes', () => {
 
     it('never lets another order\'s quote back a confirmation', async () => {
       const first = await placeDelivery();
-      addToCart(db, customer.id, db.state.variants[0]!.id, 1);
+      addToCart(db, customer.id, db.state.products[0]!.id, 1);
       const second = await placeDelivery();
       await quote(first);
       expect((await confirm(second)).status).toBe(400);
@@ -298,8 +305,7 @@ describe('Logestechs shipping quotes', () => {
     });
 
     it('lets pickup orders bypass shipping calculation', async () => {
-      const branchId = 'b0000000-0000-7000-8000-000000000001';
-      db.state.branches.push({ id: branchId, name: 'Main', addressLine: 'Street', isActive: true, deletedAt: null });
+      const branchId = SHIP_BRANCH;
       const { body } = await request(app).post('/api/orders').set(auth(customer.token)).send({ fulfillmentType: 'PICKUP' });
       await request(app).put(`/api/orders/${body.data.id}/pickup`).set(auth(admin.token)).send({ branchId });
       expect((await confirm(body.data.id)).status).toBe(200);

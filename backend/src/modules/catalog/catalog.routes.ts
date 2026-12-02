@@ -133,7 +133,7 @@ export function createCatalogRoutes(controller: CatalogController): Router {
    * @openapi
    * /catalog/products/{slug}:
    *   get:
-   *     summary: Get full product details by slug including variants and images
+   *     summary: Get full product details by slug including price, stock and images
    *     tags: [Catalog]
    *     parameters:
    *       - in: path

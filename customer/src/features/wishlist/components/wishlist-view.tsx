@@ -14,10 +14,9 @@ import { CONTINUE_SHOPPING_HREF } from "@/features/cart/components/order-summary
 import { PageIntro } from "@/features/catalog/components/page-intro";
 import { ProductGrid, ProductGridSkeleton } from "@/features/catalog/components/product-grid";
 import { useWishlist } from "@/features/catalog/hooks/use-wishlist";
-import { SelectBox } from "@/features/checkout/components/address-form";
-import { isPurchasable, variantLabel } from "@/features/product/lib/product-detail";
+import { isPurchasable, sizeLabel } from "@/features/product/lib/product-detail";
 import { addToCartProblem, confirmedItems, toProductListItem } from "@/features/wishlist/lib/wishlist";
-import { formatCount, formatPrice } from "@/lib/format";
+import { formatCount } from "@/lib/format";
 import { notifySuccess } from "@/lib/notify";
 import { queryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
@@ -128,27 +127,22 @@ export function WishlistView() {
 
 type Feedback = { tone: "success" | "danger"; text: string } | null;
 
-/** Size choice, stock and Add to Cart for one saved product; sold-out sizes can't be chosen. */
+/** Stock and Add to Cart for one saved product; out-of-stock or retired products cannot be added. */
 export function WishlistCartAction({ item, onAnnounce }: { item: WishlistItem; onAnnounce: (message: string) => void }) {
   const client = useQueryClient();
   const addToCart = useAddToCart();
-  const sizes = item.variants;
-  const [variantId, setVariantId] = useState(sizes.length === 1 ? (sizes[0]?.id ?? "") : "");
-  const [missingSize, setMissingSize] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>(null);
 
-  const selectId = `wishlist-size-${item.productId}`;
   const feedbackId = `wishlist-feedback-${item.productId}`;
-  const selected = sizes.find((variant) => variant.id === variantId) ?? null;
-  const available = sizes.some(isPurchasable);
+  const size = sizeLabel(item);
 
-  if (item.availability === "UNAVAILABLE" || sizes.length === 0) {
+  if (item.availability === "UNAVAILABLE") {
     return <p className="text-xs font-semibold text-muted">No longer available</p>;
   }
 
-  if (!available) {
+  if (item.availability === "OUT_OF_STOCK" || !isPurchasable(item)) {
     return (
-      <Button size="sm" block disabled>
+      <Button size="sm" block disabled aria-label={`Out of stock: ${item.name}`}>
         Out of stock
       </Button>
     );
@@ -156,22 +150,15 @@ export function WishlistCartAction({ item, onAnnounce }: { item: WishlistItem; o
 
   const onAdd = () => {
     if (addToCart.isPending) return;
-    if (!selected) {
-      setMissingSize(true);
-      onAnnounce(`Choose a size for ${item.name} first.`);
-      return;
-    }
-    if (!isPurchasable(selected)) return;
     setFeedback(null);
-    const label = variantLabel(selected, sizes.indexOf(selected));
     addToCart.mutate(
-      { variantId: selected.id, quantity: 1 },
+      { productId: item.productId, quantity: 1 },
       {
         onSuccess: (cart) => {
           const text = `Added to cart · ${formatCount(cart.summary.totalItems, "item")} in your cart`;
           setFeedback({ tone: "success", text });
-          onAnnounce(`${item.name} (${label}) added to your cart. Your cart now has ${formatCount(cart.summary.totalItems, "item")}.`);
-          notifySuccess("Added to your cart", `${item.name} (${label})`);
+          onAnnounce(`${item.name} added to your cart. Your cart now has ${formatCount(cart.summary.totalItems, "item")}.`);
+          notifySuccess("Added to your cart", item.name);
         },
         onError: (error) => {
           const problem = addToCartProblem(error);
@@ -185,35 +172,18 @@ export function WishlistCartAction({ item, onAnnounce }: { item: WishlistItem; o
 
   return (
     <>
-      {sizes.length > 1 ? (
-        <div className="flex flex-col gap-1">
-          <label htmlFor={selectId} className="sr-only">
-            Size for {item.name}
-          </label>
-          <SelectBox
-            id={selectId}
-            value={variantId}
-            onChange={(value) => {
-              setVariantId(value);
-              setMissingSize(false);
-              setFeedback(null);
-            }}
-            invalid={missingSize}
-            describedById={missingSize || feedback ? feedbackId : undefined}
-          >
-            <option value="">Choose a size</option>
-            {sizes.map((variant, index) => (
-              <option key={variant.id} value={variant.id} disabled={!isPurchasable(variant)}>
-                {variantLabel(variant, index)} · {formatPrice(variant.price)}
-                {isPurchasable(variant) ? "" : " · Sold out"}
-              </option>
-            ))}
-          </SelectBox>
-        </div>
-      ) : selected ? (
+      {size || item.stockStatus === "LOW_STOCK" ? (
         <p className="text-xs text-muted">
-          Size <span className="font-semibold text-ink-soft">{variantLabel(selected)}</span>
-          {selected.stockStatus === "LOW_STOCK" ? <span className="font-semibold text-warning"> · Only {selected.availableQuantity} left</span> : null}
+          {size ? (
+            <>
+              Size <span className="font-semibold text-ink-soft">{size}</span>
+            </>
+          ) : null}
+          {item.stockStatus === "LOW_STOCK" ? (
+            <span className="font-semibold text-warning">
+              {size ? " · " : ""}Only {item.availableQuantity} left
+            </span>
+          ) : null}
         </p>
       ) : null}
       <Button
@@ -223,6 +193,7 @@ export function WishlistCartAction({ item, onAnnounce }: { item: WishlistItem; o
         onClick={onAdd}
         aria-disabled={addToCart.isPending || undefined}
         aria-busy={addToCart.isPending || undefined}
+        aria-describedby={feedback ? feedbackId : undefined}
         aria-label={`${addToCart.isPending ? "Adding…" : "Add to cart"}: ${item.name}`}
         className="group h-10 rounded-full px-5 text-xs font-bold sm:text-sm shadow-soft hover:shadow-glow transition-all"
       >
@@ -235,11 +206,7 @@ export function WishlistCartAction({ item, onAnnounce }: { item: WishlistItem; o
           />
         ) : null}
       </Button>
-      {missingSize ? (
-        <p id={feedbackId} role="alert" className="text-xs font-semibold text-danger">
-          Choose a size first
-        </p>
-      ) : feedback ? (
+      {feedback ? (
         <p id={feedbackId} className={cn("text-xs font-semibold", feedback.tone === "success" ? "text-success" : "text-danger")}>
           {feedback.text}
         </p>

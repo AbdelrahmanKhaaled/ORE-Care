@@ -19,7 +19,7 @@ import {
   useClearCart,
   useRemoveCartItem,
 } from "@/features/cart/hooks/use-cart";
-import { CHECKOUT_PATH, cartItemSize, hasInvalidCoupon, invalidItems, isCheckoutReady } from "@/features/cart/lib/cart";
+import { CHECKOUT_PATH, cartItemLabel, hasInvalidCoupon, invalidItems, isCheckoutReady } from "@/features/cart/lib/cart";
 import { formatCount, formatPrice } from "@/lib/format";
 import { notifyError } from "@/lib/notify";
 import { errorMessage } from "@/types/api-error";
@@ -36,7 +36,7 @@ export function CartView() {
   const [announcement, setAnnouncement] = useState("");
 
   const onRemove = (item: CartItem) => {
-    const name = `${item.product.name} (${cartItemSize(item)})`;
+    const name = cartItemLabel(item);
     setAnnouncement(`Removing ${name}…`);
     removeItem.mutate(item.id, {
       onSuccess: () => setAnnouncement(`${name} was removed from your cart.`),

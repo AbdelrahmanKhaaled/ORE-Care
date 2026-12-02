@@ -3,6 +3,9 @@ import { logger } from '@/common/utils/logger.js';
 import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
 import { disconnectPrisma, prisma } from '@/database/prisma.js';
+import { InbucoCatalogClient } from '@/modules/erp/inbuco.client.js';
+import { ErpSyncService } from '@/modules/erp/inbuco.sync.js';
+import { parseReconciliationSchedule, ReconciliationScheduler } from '@/modules/erp/reconciliation.scheduler.js';
 import { RealtimeGateway } from '@/modules/realtime/realtime.gateway.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -22,11 +25,17 @@ function bootstrap(): void {
   });
   realtime.attach(server);
 
+  // Daily INBUCO reconciliation (disabled unless ERP_RECONCILIATION_ENABLED=true).
+  const erpSync = new ErpSyncService({ prisma, source: InbucoCatalogClient.fromEnvironment() });
+  const reconciliation = new ReconciliationScheduler({ schedule: parseReconciliationSchedule(), run: () => erpSync.runReconciliation() });
+  reconciliation.start();
+
   let shuttingDown = false;
   const shutdown = (signal: NodeJS.Signals): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info(`${signal} received, shutting down gracefully`);
+    reconciliation.stop();
 
     const forceExit = setTimeout(() => {
       logger.error('Graceful shutdown timed out, forcing exit');

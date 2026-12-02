@@ -166,6 +166,16 @@ export const PERMISSION_CATALOG: readonly CatalogModule[] = [
     ],
   },
   {
+    code: 'ERP',
+    name: 'ERP synchronisation',
+    description: 'INBUCO catalog, branch and stock synchronisation',
+    sortOrder: 105,
+    permissions: [
+      { code: 'ERP_VIEW', name: 'View ERP Sync', description: 'Read ERP synchronisation status and history' },
+      { code: 'ERP_SYNC', name: 'Run ERP Sync', description: 'Start a manual INBUCO synchronisation' },
+    ],
+  },
+  {
     code: 'AUDIT',
     name: 'Audit',
     description: 'Administrative audit log',
@@ -210,6 +220,8 @@ export const PermissionCode = {
   NOTIFICATIONS_VIEW: 'NOTIFICATIONS_VIEW',
   LOYALTY_VIEW: 'LOYALTY_VIEW',
   AUDIT_VIEW: 'AUDIT_VIEW',
+  ERP_VIEW: 'ERP_VIEW',
+  ERP_SYNC: 'ERP_SYNC',
 } as const;
 
 export type PermissionCode = (typeof PermissionCode)[keyof typeof PermissionCode];

@@ -24,7 +24,7 @@ function renderAt(pathname: string, permissions: Parameters<typeof renderWithPer
 
 describe("<RoutePermissionGate>", () => {
   it("lets SUPER_ADMIN open any page", () => {
-    for (const path of ["/", "/products/create", "/users/abc", "/analytics"]) {
+    for (const path of ["/", "/erp-sync", "/users/abc", "/analytics"]) {
       renderAt(path, { fullAccess: true, codes: new Set() });
       expect(screen.getByText("Protected page")).toBeTruthy();
       cleanup();
@@ -37,7 +37,7 @@ describe("<RoutePermissionGate>", () => {
   });
 
   it("shows access denied when an ADMIN opens a page by URL without the permission", () => {
-    renderAt("/products/create", { fullAccess: false, codes: new Set(["PRODUCTS_VIEW"]) });
+    renderAt("/erp-sync", { fullAccess: false, codes: new Set(["PRODUCTS_VIEW"]) });
 
     expect(screen.queryByText("Protected page")).toBeNull();
     expect(screen.getByText("You don't have access to this page")).toBeTruthy();

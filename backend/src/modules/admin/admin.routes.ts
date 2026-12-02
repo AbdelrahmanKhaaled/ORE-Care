@@ -18,6 +18,7 @@ import { createPermissionsRoutes } from '../permissions/permissions.routes.js';
 import type { UploadsController } from '../uploads/uploads.controller.js';
 import { createUploadsRoutes } from '../uploads/uploads.routes.js';
 import type { AnalyticsController } from './analytics/analytics.controller.js';
+import type { AdminBranchesController } from './branches/branches.controller.js';
 import type { AdminBrandsController } from './brands/brands.controller.js';
 import type { AdminCartsController } from './carts/carts.controller.js';
 import type { AdminCategoriesController } from './categories/categories.controller.js';
@@ -34,51 +35,45 @@ import {
   analyticsQuerySchema,
   brandListQuerySchema,
   categoryListQuerySchema,
-  createBrandSchema,
-  createCategorySchema,
-  createProductSchema,
   idParamSchema,
   inventoryListQuerySchema,
   movementListQuerySchema,
+  productIdParamSchema,
   productListQuerySchema,
   reviewListQuerySchema,
   reviewStatusSchema,
-  stockAdjustmentSchema,
-  updateBrandSchema,
-  updateCategorySchema,
   updateProductSchema,
   userListQuerySchema,
   userStatusSchema,
-  variantIdParamSchema,
 } from './admin.validation.js';
 
 /**
- * Brand and category lists are lookups for the product screens (filters and
- * the product form) and the category parent picker, so product and category
- * editors may read them without the brand/category view permission. Detail
- * and write endpoints keep their own codes.
+ * Brand and category lists are lookups for the product screens (filters), so
+ * product viewers/editors may read them without the brand/category view
+ * permission. Detail endpoints keep their own codes. Brands and categories are
+ * owned by INBUCO, so there are no write endpoints.
  */
 const BRAND_LOOKUP_CODES = [
   PermissionCode.BRANDS_VIEW,
   PermissionCode.PRODUCTS_VIEW,
-  PermissionCode.PRODUCTS_CREATE,
   PermissionCode.PRODUCTS_UPDATE,
 ] as const;
 
 const CATEGORY_LOOKUP_CODES = [
   PermissionCode.CATEGORIES_VIEW,
-  PermissionCode.CATEGORIES_CREATE,
-  PermissionCode.CATEGORIES_UPDATE,
   PermissionCode.PRODUCTS_VIEW,
-  PermissionCode.PRODUCTS_CREATE,
   PermissionCode.PRODUCTS_UPDATE,
 ] as const;
+
+/** ERP branches feed the branch dropdowns of the order and inventory screens. */
+const BRANCH_READ_CODES = [PermissionCode.ORDERS_VIEW, PermissionCode.INVENTORY_VIEW] as const;
 
 export interface AdminControllers {
   dashboard: DashboardController;
   products: AdminProductsController;
   categories: AdminCategoriesController;
   brands: AdminBrandsController;
+  branches: AdminBranchesController;
   orders: AdminOrdersController;
   users: AdminUsersController;
   inventory: AdminInventoryController;
@@ -113,6 +108,7 @@ export function createAdminRoutes(
     products,
     categories,
     brands,
+    branches,
     orders,
     users,
     inventory,
@@ -192,51 +188,24 @@ export function createAdminRoutes(
    * @openapi
    * /admin/products:
    *   get:
-   *     summary: List products (all statuses)
+   *     summary: List ERP products (all statuses) with price and availability
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
    *     parameters:
    *       - { in: query, name: page, schema: { type: integer, default: 1 } }
    *       - { in: query, name: limit, schema: { type: integer, default: 20, maximum: 100 } }
-   *       - { in: query, name: search, schema: { type: string } }
-   *       - { in: query, name: status, schema: { type: string, enum: [DRAFT, ACTIVE, ARCHIVED] } }
+   *       - { in: query, name: search, schema: { type: string }, description: 'Name (Arabic/English), SKU, barcode, slug or ERP id' }
+   *       - { in: query, name: status, schema: { type: string, enum: [ACTIVE, ARCHIVED] } }
    *       - { in: query, name: brandId, schema: { type: string, format: uuid } }
    *       - { in: query, name: categoryId, schema: { type: string, format: uuid } }
    *       - { in: query, name: includeDeleted, schema: { type: boolean, default: false } }
    *     responses:
    *       200:
    *         description: Paginated products
-   *   post:
-   *     summary: Create a product with variants, images and skin attributes
-   *     tags: [Admin]
-   *     security:
-   *       - BearerAuth: []
-   *     requestBody:
-   *       required: true
-   *       content:
-   *         application/json:
-   *           schema:
-   *             type: object
-   *             required: [brandId, name, variants]
-   *     responses:
-   *       201:
-   *         description: Product created
-   *       400:
-   *         description: Referenced brand/category/skin attribute not found
-   *       409:
-   *         description: Slug or SKU already in use
-   *       422:
-   *         description: Validation error
-   */
-  router.get('/products', permit(PermissionCode.PRODUCTS_VIEW), validate({ query: productListQuerySchema }), products.list);
-  router.post('/products', permit(PermissionCode.PRODUCTS_CREATE), validate({ body: createProductSchema }), products.create);
-
-  /**
-   * @openapi
    * /admin/products/{id}:
    *   get:
-   *     summary: Get product details
+   *     summary: Get product details (ERP fields, local enrichment, branch stock)
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
@@ -248,7 +217,8 @@ export function createAdminRoutes(
    *       404:
    *         description: Product not found
    *   patch:
-   *     summary: Update product, status, variants (upsert by id) or images (replace)
+   *     summary: Update the local enrichment of a product (howToUse, ingredients, keyIngredient, isFeatured, tags, skinTypeIds, skinConcernIds, beautyGoalIds)
+   *     description: ERP-owned fields (name, sku, barcode, price, brand, categories, images, status) are rejected with 422.
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
@@ -259,29 +229,17 @@ export function createAdminRoutes(
    *         description: Product updated
    *       404:
    *         description: Product not found
-   *       409:
-   *         description: Slug or SKU already in use
-   *   delete:
-   *     summary: Soft-delete (archive) a product
-   *     tags: [Admin]
-   *     security:
-   *       - BearerAuth: []
-   *     parameters:
-   *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
-   *     responses:
-   *       200:
-   *         description: Product deleted
-   *       404:
-   *         description: Product not found
+   *       422:
+   *         description: Validation error or ERP-owned field supplied
    */
+  router.get('/products', permit(PermissionCode.PRODUCTS_VIEW), validate({ query: productListQuerySchema }), products.list);
   router.get('/products/:id', permit(PermissionCode.PRODUCTS_VIEW), validate({ params: idParamSchema }), products.getById);
   router.patch(
     '/products/:id',
     permit(PermissionCode.PRODUCTS_UPDATE),
     validate({ params: idParamSchema, body: updateProductSchema }),
-    products.update,
+    products.updateEnrichment,
   );
-  router.delete('/products/:id', permit(PermissionCode.PRODUCTS_DELETE), validate({ params: idParamSchema }), products.remove);
 
   // ---------------------------------------------------------------------------
   // Categories
@@ -291,7 +249,7 @@ export function createAdminRoutes(
    * @openapi
    * /admin/categories:
    *   get:
-   *     summary: List categories
+   *     summary: List ERP categories (hierarchy via parentId, read-only)
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
@@ -302,19 +260,9 @@ export function createAdminRoutes(
    *     responses:
    *       200:
    *         description: Paginated categories
-   *   post:
-   *     summary: Create a category
-   *     tags: [Admin]
-   *     security:
-   *       - BearerAuth: []
-   *     responses:
-   *       201:
-   *         description: Category created
-   *       409:
-   *         description: Slug or name already in use
    * /admin/categories/{id}:
    *   get:
-   *     summary: Get a category
+   *     summary: Get a category with its parent and counts
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
@@ -325,41 +273,9 @@ export function createAdminRoutes(
    *         description: Category
    *       404:
    *         description: Category not found
-   *   patch:
-   *     summary: Update a category
-   *     tags: [Admin]
-   *     security:
-   *       - BearerAuth: []
-   *     parameters:
-   *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
-   *     responses:
-   *       200:
-   *         description: Category updated
-   *       400:
-   *         description: Parent not found or would create a cycle
-   *   delete:
-   *     summary: Soft-delete a category
-   *     tags: [Admin]
-   *     security:
-   *       - BearerAuth: []
-   *     parameters:
-   *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
-   *     responses:
-   *       200:
-   *         description: Category deleted
-   *       409:
-   *         description: Category has sub-categories
    */
   router.get('/categories', permit(CATEGORY_LOOKUP_CODES), validate({ query: categoryListQuerySchema }), categories.list);
-  router.post('/categories', permit(PermissionCode.CATEGORIES_CREATE), validate({ body: createCategorySchema }), categories.create);
   router.get('/categories/:id', permit(PermissionCode.CATEGORIES_VIEW), validate({ params: idParamSchema }), categories.getById);
-  router.patch(
-    '/categories/:id',
-    permit(PermissionCode.CATEGORIES_UPDATE),
-    validate({ params: idParamSchema, body: updateCategorySchema }),
-    categories.update,
-  );
-  router.delete('/categories/:id', permit(PermissionCode.CATEGORIES_DELETE), validate({ params: idParamSchema }), categories.remove);
 
   // ---------------------------------------------------------------------------
   // Brands
@@ -369,23 +285,13 @@ export function createAdminRoutes(
    * @openapi
    * /admin/brands:
    *   get:
-   *     summary: List brands
+   *     summary: List brands with product counts (derived from ERP products, read-only)
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
    *     responses:
    *       200:
    *         description: Paginated brands
-   *   post:
-   *     summary: Create a brand
-   *     tags: [Admin]
-   *     security:
-   *       - BearerAuth: []
-   *     responses:
-   *       201:
-   *         description: Brand created
-   *       409:
-   *         description: Name or slug already in use
    * /admin/brands/{id}:
    *   get:
    *     summary: Get a brand
@@ -399,39 +305,29 @@ export function createAdminRoutes(
    *         description: Brand
    *       404:
    *         description: Brand not found
-   *   patch:
-   *     summary: Update a brand
-   *     tags: [Admin]
-   *     security:
-   *       - BearerAuth: []
-   *     parameters:
-   *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
-   *     responses:
-   *       200:
-   *         description: Brand updated
-   *   delete:
-   *     summary: Soft-delete a brand
-   *     tags: [Admin]
-   *     security:
-   *       - BearerAuth: []
-   *     parameters:
-   *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
-   *     responses:
-   *       200:
-   *         description: Brand deleted
-   *       409:
-   *         description: Brand still has products
    */
   router.get('/brands', permit(BRAND_LOOKUP_CODES), validate({ query: brandListQuerySchema }), brands.list);
-  router.post('/brands', permit(PermissionCode.BRANDS_CREATE), validate({ body: createBrandSchema }), brands.create);
   router.get('/brands/:id', permit(PermissionCode.BRANDS_VIEW), validate({ params: idParamSchema }), brands.getById);
-  router.patch(
-    '/brands/:id',
-    permit(PermissionCode.BRANDS_UPDATE),
-    validate({ params: idParamSchema, body: updateBrandSchema }),
-    brands.update,
-  );
-  router.delete('/brands/:id', permit(PermissionCode.BRANDS_DELETE), validate({ params: idParamSchema }), brands.remove);
+
+  // ---------------------------------------------------------------------------
+  // Branches
+  // ---------------------------------------------------------------------------
+
+  /**
+   * @openapi
+   * /admin/branches:
+   *   get:
+   *     summary: List ERP branches (read-only)
+   *     tags: [Admin]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: "Array of { id, erpExternalId, code, name, nameAr, nameEn, isDefault, address, district, city, phone, latitude, longitude, isActive, erpSyncedAt }"
+   *       403:
+   *         description: Missing ORDERS_VIEW or INVENTORY_VIEW
+   */
+  router.get('/branches', permit(BRANCH_READ_CODES), branches.list);
 
   // ---------------------------------------------------------------------------
   // Abandoned carts
@@ -446,7 +342,7 @@ export function createAdminRoutes(
    *       A cart is abandoned 1 hour after its last product addition (adding an item or adding more of it,
    *       including reorders) while it still has items and belongs to a non-deleted customer. Quantity edits,
    *       removals and coupons do not restart the timer; checkout empties the cart, so ordered carts drop out.
-   *       Values use today's prices after product discounts.
+   *       Values use today's ERP prices.
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
@@ -630,58 +526,37 @@ export function createAdminRoutes(
    * @openapi
    * /admin/inventory:
    *   get:
-   *     summary: List variant stock levels
+   *     summary: List product stock levels (ERP availability, reservations, sellable, branch stock)
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
    *     parameters:
-   *       - { in: query, name: search, schema: { type: string }, description: SKU or product name }
-   *       - { in: query, name: lowStock, schema: { type: boolean }, description: At or below threshold, including empty }
+   *       - { in: query, name: search, schema: { type: string }, description: 'Name, SKU or barcode' }
+   *       - { in: query, name: lowStock, schema: { type: boolean }, description: Sellable at or below threshold, including empty }
    *       - { in: query, name: stockStatus, schema: { type: string, enum: [low, out] }, description: "low = 1..threshold, out = 0" }
    *     responses:
    *       200:
    *         description: Paginated inventory
-   * /admin/inventory/{variantId}/movements:
+   * /admin/inventory/{productId}/movements:
    *   get:
-   *     summary: Stock movement history of a variant
+   *     summary: Reservation movement history of a product (SALE / ORDER_CANCELLED)
    *     tags: [Admin]
    *     security:
    *       - BearerAuth: []
    *     parameters:
-   *       - { in: path, name: variantId, required: true, schema: { type: string, format: uuid } }
+   *       - { in: path, name: productId, required: true, schema: { type: string, format: uuid } }
    *     responses:
    *       200:
-   *         description: Variant stock summary plus paginated movements with performer names
+   *         description: Product stock summary plus paginated movements with performer names
    *       404:
-   *         description: Variant not found
-   * /admin/inventory/{variantId}/adjust:
-   *   patch:
-   *     summary: Manually adjust stock (RESTOCK, ADJUSTMENT, RETURN)
-   *     tags: [Admin]
-   *     security:
-   *       - BearerAuth: []
-   *     parameters:
-   *       - { in: path, name: variantId, required: true, schema: { type: string, format: uuid } }
-   *     responses:
-   *       200:
-   *         description: Stock adjusted
-   *       400:
-   *         description: Negative stock or inactive variant
-   *       404:
-   *         description: Variant not found
+   *         description: Product not found
    */
   router.get('/inventory', permit(PermissionCode.INVENTORY_VIEW), validate({ query: inventoryListQuerySchema }), inventory.list);
   router.get(
-    '/inventory/:variantId/movements',
+    '/inventory/:productId/movements',
     permit(PermissionCode.INVENTORY_VIEW),
-    validate({ params: variantIdParamSchema, query: movementListQuerySchema }),
+    validate({ params: productIdParamSchema, query: movementListQuerySchema }),
     inventory.getMovements,
-  );
-  router.patch(
-    '/inventory/:variantId/adjust',
-    permit(PermissionCode.INVENTORY_ADJUST),
-    validate({ params: variantIdParamSchema, body: stockAdjustmentSchema }),
-    inventory.adjust,
   );
 
   // ---------------------------------------------------------------------------

@@ -82,6 +82,12 @@ export function OrderItemsCard({ order }: { order: OrderDetail }) {
             {order.deliveryFee > 0 ? formatMoney(order.deliveryFee, order.currency) : "Free"}
           </dd>
         </div>
+        {order.codFee && order.codFee > 0 ? (
+          <div className="flex justify-between text-muted-foreground">
+            <dt>Cash-on-delivery fee</dt>
+            <dd className="tabular-nums text-foreground">{formatMoney(order.codFee, order.currency)}</dd>
+          </div>
+        ) : null}
         <div className="flex justify-between border-t border-dashed border-border pt-2 text-sm font-bold text-foreground">
           <dt>Total</dt>
           <dd className="tabular-nums">{formatMoney(order.totalAmount, order.currency)}</dd>

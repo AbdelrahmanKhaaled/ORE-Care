@@ -1,0 +1,677 @@
+{
+  "info": {
+    "_postman_id": "ea5465d4-6031-4a2f-8534-9876f8b52260",
+    "name": "INBUCO - Own website store",
+    "description": "1) Read: the website reads what the company published (x-api-key).\n2) Orders -> INBUCO: the website sends its orders to the store webhook.\n3) Notifications <- INBUCO: what INBUCO POSTs to your notifications address - send them to your own endpoint to test it.\nFill the collection variables first.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "41528386"
+  },
+  "item": [
+    {
+      "name": "1. Read (Storefront API)",
+      "item": [
+        {
+          "name": "Store",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/storefront/store",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "storefront",
+                "store"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "200",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": ""
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": \"6f2c...\",\n  \"name\": \"My website\",\n  \"currency\": \"SAR\",\n  \"pricesIncludeVat\": true\n}"
+            }
+          ]
+        },
+        {
+          "name": "Branches",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/storefront/branches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "storefront",
+                "branches"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "200 - not paged, the default branch first",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": ""
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": \"b7a2...\",\n    \"code\": \"BR-01\",\n    \"nameAr\": \"Main branch (Arabic name)\",\n    \"nameEn\": \"Main branch\",\n    \"isDefault\": true,\n    \"address\": \"...\",\n    \"district\": \"...\",\n    \"city\": \"Riyadh\",\n    \"phone\": \"0110000000\",\n    \"latitude\": 24.7136,\n    \"longitude\": 46.6753\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Products (all, page by page)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/storefront/products?page=1&pageSize=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "storefront",
+                "products"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "100",
+                  "description": "1-200"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "200",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": ""
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"data\": [\n    {\n      \"id\": \"7d1c...\",\n      \"sku\": \"P1\",\n      \"barcode\": \"6281234567890\",\n      \"nameAr\": \"Moisturising Cream (Arabic name)\",\n      \"nameEn\": \"Moisturising Cream\",\n      \"descriptionAr\": null,\n      \"descriptionEn\": null,\n      \"brand\": \"BRAND\",\n      \"categoryId\": \"a41e...\",\n      \"imageUrl\": null,\n      \"price\": 115,\n      \"currency\": \"SAR\",\n      \"pricesIncludeVat\": true,\n      \"vatRate\": 15,\n      \"available\": 12,\n      \"branches\": [{ \"branchId\": \"b7a2...\", \"available\": 12 }],\n      \"active\": true,\n      \"updatedAt\": \"2026-11-08T09:00:00.000Z\"\n    }\n  ],\n  \"page\": 1,\n  \"pageSize\": 100,\n  \"total\": 1,\n  \"serverTime\": \"2026-11-08T10:00:00.000Z\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Products changed since",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/storefront/products?updatedSince={{updatedSince}}&page=1&pageSize=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "storefront",
+                "products"
+              ],
+              "query": [
+                {
+                  "key": "updatedSince",
+                  "value": "{{updatedSince}}",
+                  "description": "serverTime of your previous answer"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "100"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "200 - a stopped / deleted product comes back once with active:false",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": ""
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"data\": [\n    { \"id\": \"7d1c...\", \"sku\": \"P1\", \"nameAr\": \"Moisturising Cream (Arabic name)\", \"price\": 115, \"available\": 0, \"branches\": [{ \"branchId\": \"b7a2...\", \"available\": 0 }], \"active\": false, \"updatedAt\": \"2026-11-08T09:59:00.000Z\" }\n  ],\n  \"page\": 1,\n  \"pageSize\": 100,\n  \"total\": 1,\n  \"serverTime\": \"2026-11-08T10:05:00.000Z\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Stock and prices",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/storefront/stock?page=1&pageSize=200",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "storefront",
+                "stock"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "200"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "200",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": ""
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"data\": [\n    { \"id\": \"7d1c...\", \"sku\": \"P1\", \"price\": 115, \"available\": 12, \"branches\": [{ \"branchId\": \"b7a2...\", \"available\": 12 }], \"active\": true }\n  ],\n  \"page\": 1,\n  \"pageSize\": 200,\n  \"total\": 1,\n  \"serverTime\": \"2026-11-08T10:00:00.000Z\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Categories",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/storefront/categories",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "storefront",
+                "categories"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "200",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": ""
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"data\": [\n    { \"id\": \"a41e...\", \"code\": \"C01\", \"nameAr\": \"Skin care (Arabic name)\", \"nameEn\": \"Skin care\", \"parentId\": null, \"active\": true, \"updatedAt\": \"2026-11-01T08:00:00.000Z\" }\n  ],\n  \"page\": 1,\n  \"pageSize\": 1,\n  \"total\": 1,\n  \"serverTime\": \"2026-11-08T10:00:00.000Z\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Orders -> INBUCO (webhook)",
+      "item": [
+        {
+          "name": "order.created",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-token",
+                "value": "{{webhookSecret}}",
+                "description": "or x-signature = HMAC-SHA256(raw body, secret) in hex"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"order.created\",\n  \"order\": {\n    \"id\": \"WEB-10045\",\n    \"number\": \"WEB-10045\",\n    \"status\": \"paid\",\n    \"currency\": \"SAR\",\n    \"total\": 253,\n    \"customer\": { \"name\": \"Buyer name\", \"email\": \"buyer@example.com\", \"phone\": \"0500000000\" },\n    \"items\": [\n      { \"product_id\": \"7d1c...\", \"sku\": \"P1\", \"name\": \"Moisturising Cream\", \"quantity\": 2, \"price\": 115 }\n    ],\n    \"shipping\": 23,\n    \"discount\": 0,\n    \"order_type\": \"delivery\",\n    \"branch_id\": \"b7a2...\",\n    \"payment_method\": \"online\",\n    \"payment_status\": \"paid\",\n    \"created_at\": \"2026-11-08T10:20:00+03:00\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ecommerce/webhooks/{{connectionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ecommerce",
+                "webhooks",
+                "{{connectionId}}"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "200 - taken",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": ""
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{ \"received\": true, \"status\": \"PROCESSED\" }"
+            },
+            {
+              "name": "200 - not taken (reason)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": ""
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{ \"received\": true, \"status\": \"FAILED\", \"reason\": \"(Arabic reason: the branch is not one of this store's branches - pick it in the store settings or correct branch_id)\" }"
+            }
+          ]
+        },
+        {
+          "name": "order.cancelled",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-token",
+                "value": "{{webhookSecret}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"order.cancelled\",\n  \"order\": { \"id\": \"WEB-10045\" }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ecommerce/webhooks/{{connectionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ecommerce",
+                "webhooks",
+                "{{connectionId}}"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "200",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": ""
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{ \"received\": true, \"status\": \"PROCESSED\" }"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Notifications <- INBUCO (send to your endpoint to test it)",
+      "item": [
+        {
+          "name": "product.updated",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "product.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{notifyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"product.updated\",\n  \"storeId\": \"{{connectionId}}\",\n  \"sentAt\": \"2026-11-08T10:01:00.000Z\",\n  \"data\": [\n    {\n      \"id\": \"7d1c...\", \"sku\": \"P1\", \"barcode\": \"6281234567890\",\n      \"nameAr\": \"Moisturising Cream (Arabic name)\", \"nameEn\": \"Moisturising Cream\",\n      \"descriptionAr\": null, \"descriptionEn\": null, \"brand\": \"BRAND\", \"categoryId\": \"a41e...\", \"imageUrl\": null,\n      \"price\": 109, \"currency\": \"SAR\", \"pricesIncludeVat\": true, \"vatRate\": 15,\n      \"available\": 12, \"branches\": [{ \"branchId\": \"b7a2...\", \"available\": 12 }],\n      \"active\": true, \"updatedAt\": \"2026-11-08T10:00:30.000Z\"\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "category.updated (the WHOLE list - replace yours)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "category.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{notifyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"category.updated\",\n  \"storeId\": \"{{connectionId}}\",\n  \"sentAt\": \"2026-11-08T10:01:00.000Z\",\n  \"data\": [\n    { \"id\": \"a41e...\", \"code\": \"C01\", \"nameAr\": \"Skin care (Arabic name)\", \"nameEn\": \"Skin care\", \"parentId\": null, \"active\": true, \"updatedAt\": \"2026-11-08T10:00:00.000Z\" }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "stock.updated",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "stock.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{notifyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"stock.updated\",\n  \"storeId\": \"{{connectionId}}\",\n  \"sentAt\": \"2026-11-08T10:02:00.000Z\",\n  \"data\": [\n    { \"id\": \"7d1c...\", \"sku\": \"P1\", \"price\": 109, \"available\": 11, \"branches\": [{ \"branchId\": \"b7a2...\", \"available\": 11 }], \"active\": true }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "order.confirmed (create the shipment now)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "order.confirmed"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{notifyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"order.confirmed\",\n  \"storeId\": \"{{connectionId}}\",\n  \"sentAt\": \"2026-11-08T10:30:00.000Z\",\n  \"data\": [\n    {\n      \"orderId\": \"WEB-10045\",\n      \"orderNumber\": \"WEB-10045\",\n      \"branchId\": \"b7a2...\",\n      \"invoice\": { \"id\": \"3e9a...\", \"number\": \"INV-00001\", \"date\": \"2026-11-08\", \"total\": 253, \"vatAmount\": 33, \"qrCode\": \"AQ...\" }\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "order.cancelled (the company rejected it)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "order.cancelled"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{notifyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"order.cancelled\",\n  \"storeId\": \"{{connectionId}}\",\n  \"sentAt\": \"2026-11-08T10:30:00.000Z\",\n  \"data\": [\n    { \"orderId\": \"WEB-10046\", \"orderNumber\": \"WEB-10046\", \"reason\": \"out of stock\" }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// What INBUCO does before every notification: x-signature = HMAC-SHA256 of the raw body with the webhook secret, hex.",
+              "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+              "const signature = CryptoJS.HmacSHA256(raw, pm.collectionVariables.get('webhookSecret')).toString(CryptoJS.enc.Hex);",
+              "pm.request.headers.upsert({ key: 'x-signature', value: signature });"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://app.inbuco.net"
+    },
+    {
+      "key": "apiKey",
+      "value": "ibk_..."
+    },
+    {
+      "key": "connectionId",
+      "value": "<connectionId from the store page>"
+    },
+    {
+      "key": "webhookSecret",
+      "value": "<webhook secret from the store page>"
+    },
+    {
+      "key": "notifyUrl",
+      "value": "https://your-site.example/inbuco/notifications"
+    },
+    {
+      "key": "notifyKey",
+      "value": "<the key you created for your notifications endpoint>"
+    },
+    {
+      "key": "updatedSince",
+      "value": "2026-11-08T10:00:00.000Z"
+    }
+  ]
+}

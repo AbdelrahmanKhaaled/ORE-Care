@@ -126,16 +126,15 @@ export async function ensurePendingOrders(superAdmin: Api, minimum: number, phon
     expect(address, `customer ${phone} needs a saved address to place orders`).toBeTruthy();
 
     const stock = (await superAdmin.data("/admin/inventory?limit=100")).items as Array<{
-      variantId: string;
-      isActive: boolean;
-      quantityOnHand: number;
-      product: { status: string };
+      productId: string;
+      status: string;
+      sellable: number;
     }>;
-    const variant = stock.find((v) => v.isActive && v.product.status === "ACTIVE" && v.quantityOnHand >= 10);
-    expect(variant, "an active variant with stock to order").toBeTruthy();
+    const product = stock.find((row) => row.status === "ACTIVE" && row.sellable >= 10);
+    expect(product, "an active product with sellable stock to order").toBeTruthy();
 
     for (; missing > 0; missing--) {
-      expect((await customer.post("/cart/items", { variantId: variant!.variantId, quantity: 1 })).status).toBeLessThan(300);
+      expect((await customer.post("/cart/items", { productId: product!.productId, quantity: 1 })).status).toBeLessThan(300);
       const order = await customer.post("/orders", { addressId: address!.id, notes: "E2E pending order" });
       expect(order.status, `place order: ${order.body.message ?? ""}`).toBeLessThan(300);
     }

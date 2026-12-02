@@ -5,14 +5,17 @@ import Link from "next/link";
 import { Droplets, Moon, Plus, ShieldCheck, Sparkles, Sun, Target } from "lucide-react";
 import { useId, useState } from "react";
 
-import { categoryHref } from "@/features/catalog/lib/catalog-routes";
+import { searchHref } from "@/features/catalog/lib/catalog-routes";
 import { cn } from "@/lib/utils";
 
+/**
+ * Routine guidance, not catalog data: each step searches the live INBUCO catalog for its product type,
+ * so no product names, brands or prices are hard-coded here.
+ */
 interface RoutineStep {
   name: string;
-  brandSize: string;
-  price: string;
-  categorySlug: string;
+  tip: string;
+  search: string;
   imageUrl: string;
 }
 
@@ -21,68 +24,20 @@ const ROUTINES: Record<"morning" | "evening", { label: string; icon: typeof Sun;
     label: "Morning Routine",
     icon: Sun,
     steps: [
-      {
-        name: "Gentle Cleanser",
-        brandSize: "CeraVe • 100ml",
-        price: "$18.00",
-        categorySlug: "cleansers",
-        imageUrl: "/images/routine-prod-1.webp",
-      },
-      {
-        name: "Hydrating Toner",
-        brandSize: "The Ordinary • 100ml",
-        price: "$24.00",
-        categorySlug: "serums",
-        imageUrl: "/images/routine-prod-2.webp",
-      },
-      {
-        name: "Daily Moisturizer",
-        brandSize: "VICHY • 50ml",
-        price: "$38.00",
-        categorySlug: "moisturizers",
-        imageUrl: "/images/routine-prod-3.webp",
-      },
-      {
-        name: "UV Protect SPF 50",
-        brandSize: "La Roche-Posay • 50ml",
-        price: "$32.00",
-        categorySlug: "sunscreen",
-        imageUrl: "/images/routine-prod-4.webp",
-      },
+      { name: "Cleanse", tip: "A gentle cleanser to start fresh", search: "cleanser", imageUrl: "/images/routine-prod-1.webp" },
+      { name: "Tone", tip: "Rebalance and prep your skin", search: "toner", imageUrl: "/images/routine-prod-2.webp" },
+      { name: "Moisturize", tip: "Lock in daytime hydration", search: "moisturizer", imageUrl: "/images/routine-prod-3.webp" },
+      { name: "Protect", tip: "Broad-spectrum sunscreen, every day", search: "sunscreen", imageUrl: "/images/routine-prod-4.webp" },
     ],
   },
   evening: {
     label: "Evening Routine",
     icon: Moon,
     steps: [
-      {
-        name: "Deep Cleanser",
-        brandSize: "CeraVe • 150ml",
-        price: "$20.00",
-        categorySlug: "cleansers",
-        imageUrl: "/images/routine-prod-1.webp",
-      },
-      {
-        name: "Targeted Treatment",
-        brandSize: "The Ordinary • 30ml",
-        price: "$16.00",
-        categorySlug: "treatments",
-        imageUrl: "/images/routine-prod-2.webp",
-      },
-      {
-        name: "Repair Serum",
-        brandSize: "COSRX • 50ml",
-        price: "$26.00",
-        categorySlug: "serums",
-        imageUrl: "/images/routine-prod-3.webp",
-      },
-      {
-        name: "Night Moisturizer",
-        brandSize: "VICHY • 50ml",
-        price: "$42.00",
-        categorySlug: "moisturizers",
-        imageUrl: "/images/routine-prod-3.webp",
-      },
+      { name: "Cleanse", tip: "Remove sunscreen and the day", search: "cleanser", imageUrl: "/images/routine-prod-1.webp" },
+      { name: "Treat", tip: "Targeted actives for your concerns", search: "treatment", imageUrl: "/images/routine-prod-2.webp" },
+      { name: "Serum", tip: "Repair and replenish overnight", search: "serum", imageUrl: "/images/routine-prod-3.webp" },
+      { name: "Night Moisturizer", tip: "Rich hydration while you sleep", search: "night cream", imageUrl: "/images/routine-prod-3.webp" },
     ],
   },
 };
@@ -166,31 +121,27 @@ export function HomeRoutine() {
             aria-labelledby={`${baseId}-${period}`}
             className="flex flex-col gap-3 mt-1"
           >
-            {routine.steps.map((step) => (
+            {routine.steps.map((step, index) => (
               <li key={step.name}>
                 <Link
-                  href={categoryHref(step.categorySlug)}
+                  href={searchHref({ search: step.search })}
                   className="group flex items-center gap-3.5 rounded-2xl p-2 transition-colors hover:bg-canvas"
                 >
                   <div className="relative size-14 shrink-0 overflow-hidden rounded-xl bg-white border border-line/60 p-1 shadow-2xs">
                     <Image
                       src={step.imageUrl}
-                      alt={step.name}
+                      alt=""
                       fill
                       sizes="56px"
                       className="object-contain p-1"
                     />
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col justify-center">
+                    <span className="text-[11px] font-bold text-muted">Step {index + 1}</span>
                     <span className="truncate text-xs sm:text-sm font-extrabold text-ink group-hover:text-brand-600 transition-colors">
                       {step.name}
                     </span>
-                    <span className="text-[11px] text-muted">
-                      {step.brandSize}
-                    </span>
-                    <span className="text-xs font-bold text-ink mt-0.5">
-                      {step.price}
-                    </span>
+                    <span className="text-[11px] text-muted">{step.tip}</span>
                   </div>
                   <span
                     aria-hidden="true"

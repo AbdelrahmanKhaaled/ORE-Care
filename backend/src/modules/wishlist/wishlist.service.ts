@@ -1,4 +1,5 @@
 import { AppError } from '../../common/errors/AppError.js';
+import { resolveProductPricing } from '../../common/utils/product-pricing.js';
 import { ProductStatus } from '../../generated/prisma/enums.js';
 import { MAX_CART_ITEM_QUANTITY } from '../cart/cart.validation.js';
 import type { WishlistItemDetail, WishlistRepository } from './wishlist.repository.js';
@@ -7,7 +8,6 @@ import type {
   WishlistAvailability,
   WishlistItemResponse,
   WishlistResponse,
-  WishlistVariantResponse,
 } from './wishlist.types.js';
 
 export class WishlistService {
@@ -68,60 +68,45 @@ export class WishlistService {
 
   private toWishlistItemResponse(item: WishlistItemDetail): WishlistItemResponse {
     const { product } = item;
-    const cheapest = product.variants.reduce<(typeof product.variants)[number] | undefined>(
-      (lowest, variant) => (!lowest || Number(variant.price) < Number(lowest.price) ? variant : lowest),
-      undefined,
-    );
-    const purchasable = product.status === ProductStatus.ACTIVE;
+    const pricing = resolveProductPricing(product);
+    const purchasable = product.status === ProductStatus.ACTIVE && product.deletedAt === null;
+    const sellable = Math.max(0, (product.inventory?.erpAvailable ?? 0) - (product.inventory?.reservedQuantity ?? 0));
+    const lowStockThreshold = product.inventory?.lowStockThreshold ?? 0;
 
     return {
       productId: item.productId,
       name: product.name,
+      nameAr: product.nameAr,
+      nameEn: product.nameEn,
       slug: product.slug,
       shortDescription: product.shortDescription,
       isFeatured: product.isFeatured,
-      brand: {
-        id: product.brand.id,
-        name: product.brand.name,
-        slug: product.brand.slug,
-      },
+      sku: product.sku,
+      brand: product.brand ? { id: product.brand.id, name: product.brand.name, slug: product.brand.slug } : null,
       primaryImage: product.images[0]?.url ?? null,
-      minPrice: cheapest ? Number(cheapest.price) : null,
-      compareAtPrice: cheapest?.compareAtPrice ? Number(cheapest.compareAtPrice) : null,
+      sizeValue: product.sizeValue !== null ? Number(product.sizeValue) : null,
+      sizeUnit: product.sizeUnit,
+      price: pricing.price,
+      regularPrice: pricing.regularPrice,
+      salePrice: pricing.salePrice,
+      compareAtPrice: pricing.compareAtPrice,
+      onSale: pricing.onSale,
+      currency: product.currency,
       ratingAvg: Number(product.ratingAvg),
       ratingCount: product.ratingCount,
-      hasMultipleVariants: product.variants.length > 1,
-      variants: purchasable ? product.variants.map((variant) => this.toVariantResponse(variant)) : [],
-      availability: this.resolveAvailability(item),
+      stockStatus: sellable <= 0 ? 'OUT_OF_STOCK' : sellable <= lowStockThreshold ? 'LOW_STOCK' : 'IN_STOCK',
+      inStock: purchasable && sellable > 0,
+      availableQuantity: purchasable ? Math.min(sellable, MAX_CART_ITEM_QUANTITY) : 0,
+      availability: this.resolveAvailability(purchasable, sellable),
       addedAt: item.createdAt,
     };
   }
 
-  private toVariantResponse(variant: WishlistItemDetail['product']['variants'][number]): WishlistVariantResponse {
-    const onHand = Math.max(0, variant.inventory?.quantityOnHand ?? 0);
-    const lowStockThreshold = variant.inventory?.lowStockThreshold ?? 0;
-    return {
-      id: variant.id,
-      sku: variant.sku,
-      sizeValue: variant.sizeValue !== null ? Number(variant.sizeValue) : null,
-      sizeUnit: variant.sizeUnit,
-      price: Number(variant.price),
-      compareAtPrice: variant.compareAtPrice !== null ? Number(variant.compareAtPrice) : null,
-      isActive: true,
-      stockStatus: onHand <= 0 ? 'OUT_OF_STOCK' : onHand <= lowStockThreshold ? 'LOW_STOCK' : 'IN_STOCK',
-      availableQuantity: Math.min(onHand, MAX_CART_ITEM_QUANTITY),
-    };
-  }
-
-  private resolveAvailability(item: WishlistItemDetail): WishlistAvailability {
-    const { product } = item;
-
-    if (product.status !== ProductStatus.ACTIVE || product.variants.length === 0) {
+  private resolveAvailability(purchasable: boolean, sellable: number): WishlistAvailability {
+    if (!purchasable) {
       return 'UNAVAILABLE';
     }
-
-    const hasStock = product.variants.some((variant) => (variant.inventory?.quantityOnHand ?? 0) > 0);
-    return hasStock ? 'IN_STOCK' : 'OUT_OF_STOCK';
+    return sellable > 0 ? 'IN_STOCK' : 'OUT_OF_STOCK';
   }
 }
 

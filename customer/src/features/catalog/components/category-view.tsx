@@ -11,6 +11,7 @@ import { PageIntro } from "@/features/catalog/components/page-intro";
 import { ProductBrowser } from "@/features/catalog/components/product-browser";
 import { useBrands, useCategory } from "@/features/catalog/hooks/use-catalog";
 import { categoryHref } from "@/features/catalog/lib/catalog-routes";
+import { displayName } from "@/features/catalog/lib/localized-text";
 import { isNotFoundError } from "@/features/catalog/lib/catalog-errors";
 import type { Crumb } from "@/features/catalog/components/breadcrumbs";
 
@@ -85,7 +86,7 @@ export function CategoryView({ slug }: { slug: string }) {
                   <Sparkles className="size-3" />
                   Curated Category
                 </span>
-                <p className="text-base sm:text-lg font-bold text-ink">{detail?.name ?? "Skincare Category"}</p>
+                <p className="text-base sm:text-lg font-bold text-ink">{detail?.name ?? "Category"}</p>
                 <p className="text-xs text-muted">Dermatologist-tested formulas for visible results</p>
               </div>
             </div>
@@ -110,7 +111,7 @@ export function CategoryView({ slug }: { slug: string }) {
           categoryLabel="Subcategories"
           categoryOptions={
             children.length > 0
-              ? [{ value: null, label: "All" }, ...children.map((child) => ({ value: child.slug, label: child.name }))]
+              ? [{ value: null, label: "All" }, ...children.map((child) => ({ value: child.slug, label: displayName(child) }))]
               : undefined
           }
           brandOptions={[{ value: null, label: "All brands" }, ...(brands.data ?? []).map((brand) => ({ value: brand.slug, label: brand.name }))]}

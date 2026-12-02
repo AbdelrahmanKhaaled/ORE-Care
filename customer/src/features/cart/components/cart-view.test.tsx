@@ -114,6 +114,20 @@ describe("CartView populated cart", () => {
     expect(headerBadge(3)).toHaveLength(2);
   });
 
+  it("renders a product line (productId) without a brand, SKU or size", async () => {
+    const plain = cartItem({ productId: "prod-9", brand: null, sku: null, sizeValue: null, sizeUnit: null });
+    cartService.getCart.mockResolvedValue(cartOf([plain]));
+    renderCart();
+
+    const scoped = within(await main().findByRole("article", { name: "Hydrating Cleanser" }));
+    expect(scoped.queryByText("CeraVe")).toBeNull();
+    expect(scoped.queryByText(/SKU/)).toBeNull();
+    expect(scoped.queryByText("ml", { exact: false })).toBeNull();
+    expect((scoped.getByLabelText("Quantity of Hydrating Cleanser") as HTMLInputElement).value).toBe("2");
+    expect(scoped.getByRole("button", { name: "Remove Hydrating Cleanser from cart" })).toBeTruthy();
+    expect(checkoutButton()).toBeTruthy();
+  });
+
   it("updates the quantity on the server and refreshes totals and badges", async () => {
     const pending = deferred<Cart>();
     cartService.updateCartItem.mockReturnValue(pending.promise);
@@ -301,7 +315,7 @@ describe("CartView unavailable items and checkout", () => {
     fireEvent.click(checkoutButton());
     expect(await main().findByText("Some items changed since you opened your cart. Review the highlighted items before checkout.")).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
-    expect(within(line("Hydrating Cleanser")).getByText("This size has sold out. Remove it to continue.")).toBeTruthy();
+    expect(within(line("Hydrating Cleanser")).getByText("This product has sold out. Remove it to continue.")).toBeTruthy();
     expect(checkoutButton().hasAttribute("disabled")).toBe(true);
   });
 });

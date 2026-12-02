@@ -16,11 +16,11 @@ Business decisions:
 
 - **Payment:** Cash On Delivery only. No online payments, gateways or Stripe.
 - **Fulfillment:** Home delivery (`fulfillmentType = DELIVERY`). Branch pickup is not part of this module.
-- **Inventory:** Stock is **validated** when the order is placed but **deducted only when an admin confirms** the order, which creates `SALE` inventory movements.
+- **Inventory:** INBUCO owns stock. When the order is placed the quantities are **reserved** locally (`SALE` movements raise `Inventory.reservedQuantity`; `409` if a line exceeds the sellable stock). Cancelling the order releases them (`ORDER_CANCELLED`). Confirming an order does not move stock again.
 - **Delivery fee:** Always `0` for now. Delivery pricing belongs to the future Shipping module; the `deliveryFee` field is already on the order.
 - **Currency:** `EGP`.
 
-Prisma models used (no schema changes): `Order`, `OrderItem`, `OrderDelivery` (address snapshot), `OrderStatusHistory`, `Payment`, `Cart`, `CartItem`, `ProductVariant`, `Product`, `ProductImage`, `Brand`, `Address`, `Area`, `City`, `Inventory`, `InventoryMovement`.
+Prisma models used (no schema changes): `Order`, `OrderItem`, `OrderDelivery` (address snapshot), `OrderStatusHistory`, `Payment`, `Cart`, `CartItem`, `Product`, `ProductImage`, `Brand`, `Branch`, `ProductBranchStock`, `Address`, `Area`, `City`, `Inventory`, `InventoryMovement`.
 
 ---
 
@@ -31,7 +31,7 @@ Customer cart
     │  POST /api/orders
     ▼
 PENDING ──────────────► CANCELLED        (customer: DELETE /api/orders/:id)
-    │  PATCH /:id/confirm  (admin; SALE stock deduction)
+    │  PATCH /:id/confirm  (admin; ERP submission, no further stock change)
     ▼
 CONFIRMED
     │  PATCH /:id/status { "status": "PREPARING" }
@@ -54,7 +54,7 @@ The existing Prisma enum `OrderStatus` is used as-is:
 | Status | Used by this module | Meaning |
 |---|---|---|
 | `PENDING` | ✅ | Placed by customer, awaiting admin confirmation |
-| `CONFIRMED` | ✅ | Confirmed by admin; stock deducted |
+| `CONFIRMED` | ✅ | Confirmed by admin; stock stays reserved |
 | `PREPARING` | ✅ | Being packed (the "processing" step) |
 | `OUT_FOR_DELIVERY` | ✅ | Handed to courier (the "shipped" step) |
 | `DELIVERED` | ✅ | Delivered and cash collected |
@@ -73,7 +73,7 @@ Every transition is recorded in `OrderStatusHistory` (`fromStatus`, `toStatus`, 
 | `PREPARING` | `OUT_FOR_DELIVERY` |
 | `OUT_FOR_DELIVERY` | `DELIVERED` |
 
-Any other transition returns `409 CONFLICT`. `PENDING → CONFIRMED` must use `PATCH /:id/confirm`, because confirmation deducts stock. Status values not in the enum return `422`.
+Any other transition returns `409 CONFLICT`. `PENDING → CONFIRMED` must use `PATCH /:id/confirm`, because confirmation submits the order to INBUCO. Status values not in the enum return `422`.
 
 ---
 
@@ -82,21 +82,18 @@ Any other transition returns `409 CONFLICT`. `PENDING → CONFIRMED` must use `P
 | Event | Payment record |
 |---|---|
 | Order placed | `Payment` created: `method = CASH_ON_DELIVERY`, `status = PENDING`, `amount = totalAmount` |
-| Customer cancels (PENDING) | `status → CANCELLED` |
+| Customer cancels (PENDING) | `status → CANCELLED`; reserved stock is released |
 | Order reaches `DELIVERED` | `status → PAID`, `paidAt = now`, `collectedBy = admin ID` |
 
 ---
 
-## 5. Inventory Deduction Rules
+## 5. Inventory Reservation Rules
 
-1. **Order creation:** stock is checked (`quantity ≤ Inventory.quantityOnHand`) but **not deducted**, and no `InventoryMovement` is created.
-2. **Confirmation:** inside **one database transaction**:
-   1. The order is moved `PENDING → CONFIRMED`. The update is conditional on the current status, so two concurrent confirmations cannot both deduct stock.
-   2. For every order item, the Inventory module (`InventoryService.applyStockMovement`) decrements `quantityOnHand` and creates an `InventoryMovement` with `type = SALE`, `orderId`, `performedBy = admin ID`, `note = "Order <orderNumber> confirmed"`.
-   3. A status history row is written.
-   
-   If **any** item has insufficient stock, or its variant was deactivated or deleted, the whole confirmation is rolled back: the order stays `PENDING` and no stock changes.
-3. **Customer cancellation (PENDING):** no inventory movement, since nothing was deducted.
+1. **Order creation:** inside the order transaction, every line is reserved through the Inventory module (`InventoryService.applyStockMovement`, `type = SALE`, `performedBy = customer ID`, `note = "Order <orderNumber> placed"`). The cart check (`quantity ≤ erpAvailable − reservedQuantity`) runs first; a concurrent oversell fails the whole order with `409` and leaves the cart untouched. Nothing is persisted if any write fails.
+2. **Confirmation:** moves `PENDING → CONFIRMED` and submits the order to INBUCO. Stock is **not** changed again. For pickup orders with an assigned branch, the branch must still hold enough ERP branch stock (`409` otherwise; products without branch stock rows are not checked).
+3. **Cancellation (PENDING, customer or admin):** each line's reservation is released (`ORDER_CANCELLED` movement, floored at zero).
+4. **ERP stock never restores a reservation.** The synchronisation only SETs `Inventory.erpAvailable`; reservations are released only by cancellation until INBUCO confirmation handling arrives in phase 2.
+5. **Pickup branch (`PUT /api/orders/:id/pickup`, admin):** the branch must be an active INBUCO branch. When the products have `ProductBranchStock` rows, the branch must have at least the ordered quantity of every such product (`409` with `The selected branch does not have enough stock of <product>`).
 
 ---
 
@@ -109,7 +106,7 @@ Any other transition returns `409 CONFLICT`. `PENDING → CONFIRMED` must use `P
 | `GET` | `/api/orders/:id` | Owner or admin | Order details |
 | `DELETE` | `/api/orders/:id` | Owner | Cancel own PENDING order |
 | `GET` | `/api/orders/admin/all` | Admin | List all orders |
-| `PATCH` | `/api/orders/:id/confirm` | Admin | Confirm order & deduct stock |
+| `PATCH` | `/api/orders/:id/confirm` | Admin | Confirm order (submit to INBUCO) |
 | `PATCH` | `/api/orders/:id/status` | Admin | Advance fulfillment status |
 
 ---
@@ -134,11 +131,11 @@ Content-Type: application/json
 | `addressId` | Required UUID; must belong to the user; area and city must be active and deliverable |
 | `notes` | Optional, 1–500 characters |
 
-Validation performed on every cart item: the product exists, is `ACTIVE` and not deleted; the variant is active; the price is greater than 0; and the quantity is within current stock.
+Validation performed on every cart item: the product exists, is `ACTIVE` and not deleted; the ERP price is greater than 0; and the quantity is within the sellable stock (`erpAvailable − reservedQuantity`).
 
 On success (single transaction): creates `Order` (PENDING), `OrderItem` snapshots, `OrderDelivery` address snapshot, `Payment` (COD, PENDING), and a status history row, then removes the ordered lines from the cart.
 
-**Order item snapshots** keep historical data even if the product changes later: `productName`, `brandName`, `sku`, `sizeLabel` (e.g. `"30 ML"`), `keyIngredient`, `imageUrl`, `unitPrice`, `originalUnitPrice`, `quantity`, `lineTotal`.
+**Order item snapshots** keep historical data even if the product changes later: `productName`, `brandName` (empty string when the product has no brand), `sku` (the product SKU, or the first 64 characters of its INBUCO id when it has none), `sizeLabel` (e.g. `"30 ML"`), `keyIngredient`, `imageUrl`, `unitPrice`, `originalUnitPrice`, `quantity`, `lineTotal`.
 
 #### Response (`201 Created`)
 
@@ -174,7 +171,6 @@ On success (single transaction): creates `Order` (PENDING), `OrderItem` snapshot
       {
         "id": "01923f10-0000-7000-8000-00000000i001",
         "productId": "01923e30-0000-7000-8000-00000000p001",
-        "variantId": "01923e38-1234-7abc-8901-abcdef012345",
         "productName": "Hydrating Serum",
         "brandName": "ORÈ Labs",
         "sku": "ORE-SER-30ML",
@@ -278,11 +274,11 @@ No body. Returns the updated order with `status: "CONFIRMED"`.
 
 | Status | When |
 |---|---|
-| `200` | Confirmed; stock deducted; SALE movements created |
+| `200` | Confirmed |
 | `404` | Order not found |
 | `409` | Order is not `PENDING` |
-| `409` | `Insufficient stock for SKU <sku>` with `details: { sku, available, requested }` |
-| `409` | `Product variant for SKU <sku> is no longer available` |
+| `409` | `Product for SKU <sku> no longer exists` — the product was removed after the order was placed |
+| `409` | `The selected branch does not have enough stock of <product>` — pickup order whose assigned branch lacks ERP branch stock |
 
 ### 7.7 Update Status — Admin (`PATCH /api/orders/:id/status`)
 

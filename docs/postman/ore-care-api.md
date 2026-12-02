@@ -142,7 +142,7 @@ Dashboard
 ├── Brands           List · Create · Details · Update · Delete
 ├── Banners          List · Create · Details · Update · Reorder · Delete
 ├── Uploads          Image
-├── Inventory        List · Movements · Adjust · Variant Adjust · Variant Movements
+├── Inventory        List · Movements · Product Movements
 ├── Orders           List · Details · Status · All · Confirm · Advance
 ├── Abandoned Carts  List · Details
 ├── Users            List · Details · Status · Create Admin
@@ -188,8 +188,7 @@ The orders and inventory modules also expose staff endpoints outside `/admin`:
 | Orders › All | `GET /orders/admin/all` |
 | Orders › Confirm | `PATCH /orders/:id/confirm` |
 | Orders › Advance | `PATCH /orders/:id/status` |
-| Inventory › Variant Adjust | `PATCH /inventory/variants/:variantId/adjust` |
-| Inventory › Variant Movements | `GET /inventory/variants/:variantId/movements` |
+| Inventory › Product Movements | `GET /inventory/products/:productId/movements` |
 
 ---
 
@@ -202,9 +201,9 @@ Browse Categories          Categories › List / Details
 ↓
 Browse Products            Products › List (?category= / ?brand= / sort) · Search
 ↓
-Product Details            Products › Details (variants, stock status) · Reviews › List / Summary
+Product Details            Products › Details (price, stock status) · Reviews › List / Summary
 ↓
-Add to Cart                Cart › Add  { variantId, quantity }
+Add to Cart                Cart › Add  { productId, quantity }
 ↓
 Cart                       Cart › View (availability, totals) · Update · Remove
 ↓

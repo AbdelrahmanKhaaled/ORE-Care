@@ -1,6 +1,6 @@
 import { AppError } from '../../common/errors/AppError.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
-import { resolveVariantPricing } from '../../common/utils/variant-pricing.js';
+import { resolveProductPricing } from '../../common/utils/product-pricing.js';
 import type { CouponsService } from '../coupons/coupons.service.js';
 import type { InventoryService } from '../inventory/inventory.service.js';
 import { fromCents, stockOf, subtotalCentsOf, toCents, unavailableReasonOf } from './cart-lines.js';
@@ -36,12 +36,12 @@ export class CartService {
   }
 
   /**
-   * Adds a variant to the cart, or increases its quantity if it is already there.
+   * Adds a product to the cart, or increases its quantity if it is already there.
    */
   async addItem(userId: string, input: AddCartItemInput): Promise<CartResponse> {
-    const available = await this.getAvailableStock(input.variantId);
+    const available = await this.getAvailableStock(input.productId);
     const cart = await this.getOrCreateCart(userId);
-    const existingItem = await this.cartRepository.getCartItemByVariantId(cart.id, input.variantId);
+    const existingItem = await this.cartRepository.getCartItemByProductId(cart.id, input.productId);
 
     const requestedQuantity = (existingItem?.quantity ?? 0) + input.quantity;
 
@@ -59,7 +59,7 @@ export class CartService {
     } else {
       await this.cartRepository.addCartItem(
         cart.id,
-        { id: generateUuidV7(), variantId: input.variantId, quantity: requestedQuantity },
+        { id: generateUuidV7(), productId: input.productId, quantity: requestedQuantity },
         this.now(),
       );
     }
@@ -69,31 +69,31 @@ export class CartService {
 
   /**
    * Adds several lines at once (e.g. a reorder) without failing on the first problem: each line
-   * is capped by stock and the per-item limit, and unavailable variants are skipped. Prices are
-   * always the variant's current price, as for any cart item.
+   * is capped by stock and the per-item limit, and unavailable products are skipped. Prices are
+   * always the product's current price, as for any cart item.
    */
   async addLines(
     userId: string,
     lines: ReadonlyArray<CartLineRequest>,
   ): Promise<{ cart: CartResponse; outcomes: Map<string, CartLineOutcome> }> {
     const requested = new Map<string, number>();
-    for (const line of lines) requested.set(line.variantId, (requested.get(line.variantId) ?? 0) + line.quantity);
+    for (const line of lines) requested.set(line.productId, (requested.get(line.productId) ?? 0) + line.quantity);
 
     const cart = await this.getOrCreateCart(userId);
     const outcomes = new Map<string, CartLineOutcome>();
-    for (const [variantId, quantity] of requested) {
+    for (const [productId, quantity] of requested) {
       let available: number;
       try {
-        available = await this.getAvailableStock(variantId);
+        available = await this.getAvailableStock(productId);
       } catch (error) {
         if (error instanceof AppError && error.statusCode === 404) {
-          outcomes.set(variantId, { added: 0, reason: 'UNAVAILABLE' });
+          outcomes.set(productId, { added: 0, reason: 'UNAVAILABLE' });
           continue;
         }
         throw error;
       }
 
-      const existingItem = await this.cartRepository.getCartItemByVariantId(cart.id, variantId);
+      const existingItem = await this.cartRepository.getCartItemByProductId(cart.id, productId);
       const current = existingItem?.quantity ?? 0;
       const target = Math.min(current + quantity, MAX_CART_ITEM_QUANTITY, Math.max(available, current));
       const added = target - current;
@@ -101,10 +101,10 @@ export class CartService {
         if (existingItem) {
           await this.cartRepository.increaseCartItemQuantity(cart.id, existingItem.id, target, this.now());
         } else {
-          await this.cartRepository.addCartItem(cart.id, { id: generateUuidV7(), variantId, quantity: target }, this.now());
+          await this.cartRepository.addCartItem(cart.id, { id: generateUuidV7(), productId, quantity: target }, this.now());
         }
       }
-      outcomes.set(variantId, { added, reason: added < quantity ? 'OUT_OF_STOCK' : null });
+      outcomes.set(productId, { added, reason: added < quantity ? 'OUT_OF_STOCK' : null });
     }
 
     return { cart: await this.loadCart(cart), outcomes };
@@ -125,7 +125,7 @@ export class CartService {
       return this.getCart(userId);
     }
 
-    const available = await this.getAvailableStock(item.variantId);
+    const available = await this.getAvailableStock(item.productId);
     this.assertSufficientStock(input.quantity, available);
 
     await this.cartRepository.updateCartItemQuantity(item.id, input.quantity);
@@ -202,16 +202,16 @@ export class CartService {
   }
 
   /**
-   * Delegates to the Inventory module, which enforces that the variant exists, is active,
-   * and belongs to an ACTIVE, non-deleted product.
+   * Delegates to the Inventory module, which enforces that the product exists, is ACTIVE and not
+   * deleted, and returns its sellable stock (ERP stock minus local reservations).
    */
-  private async getAvailableStock(variantId: string): Promise<number> {
+  private async getAvailableStock(productId: string): Promise<number> {
     try {
-      const inventory = await this.inventoryService.getVariantInventory(variantId);
+      const inventory = await this.inventoryService.getProductInventory(productId);
       return inventory.quantityOnHand;
     } catch (error) {
       if (error instanceof AppError && error.statusCode === 404) {
-        throw AppError.notFound('Product variant is not available');
+        throw AppError.notFound('Product is not available');
       }
       throw error;
     }
@@ -246,25 +246,24 @@ export class CartService {
   }
 
   private toCartItemResponse(item: CartItemDetail): CartItemResponse {
-    const { variant } = item;
-    const { product } = variant;
-    const pricing = resolveVariantPricing(variant);
+    const { product } = item;
+    const pricing = resolveProductPricing(product);
     const unitPriceCents = toCents(pricing.price);
     const stock = stockOf(item);
     const unavailableReason = unavailableReasonOf(item);
 
     return {
       id: item.id,
-      variantId: item.variantId,
-      sku: variant.sku,
-      sizeValue: variant.sizeValue !== null ? Number(variant.sizeValue) : null,
-      sizeUnit: variant.sizeUnit,
+      productId: item.productId,
+      sku: product.sku,
+      sizeValue: product.sizeValue !== null ? Number(product.sizeValue) : null,
+      sizeUnit: product.sizeUnit,
       product: {
         id: product.id,
         name: product.name,
         slug: product.slug,
       },
-      brand: { id: product.brand.id, name: product.brand.name, slug: product.brand.slug },
+      brand: product.brand ? { id: product.brand.id, name: product.brand.name, slug: product.brand.slug } : null,
       availableQuantity: Math.min(stock, MAX_CART_ITEM_QUANTITY),
       unavailableReason,
       image: product.images[0]?.url ?? null,

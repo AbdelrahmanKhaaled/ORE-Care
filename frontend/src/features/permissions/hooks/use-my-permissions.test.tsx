@@ -27,7 +27,7 @@ function Page() {
       <Can permission="products.view">
         <span>Products link</span>
       </Can>
-      <Can permission="products.create">
+      <Can permission="products.update">
         <button type="button">Create product</button>
       </Can>
     </>
@@ -42,7 +42,7 @@ describe("permission refresh", () => {
     expect(screen.getByText("Products link")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Create product" })).toBeNull();
 
-    act(() => seedMyPermissions(client, ["PRODUCTS_CREATE"], "v2"));
+    act(() => seedMyPermissions(client, ["PRODUCTS_UPDATE"], "v2"));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Create product" })).toBeTruthy());
     expect(screen.queryByText("Products link")).toBeNull();

@@ -64,7 +64,16 @@ const CANCEL_ACTION: OrderStatusAction = {
   tone: "danger",
 };
 
-/** Backend rules: only PENDING orders can be cancelled; later statuses advance one step at a time. */
+/** Cancelling an order INBUCO already confirmed: INBUCO is asked first; the order is cancelled only if INBUCO accepts. */
+const ERP_CANCEL_ACTION: OrderStatusAction = {
+  ...CANCEL_ACTION,
+  confirmDescription: "INBUCO is asked to cancel the order first. It is cancelled here only when INBUCO accepts; the pending payment, loyalty points, coupon and stock reservation are then released. This cannot be undone.",
+};
+
+/**
+ * Backend rules: PENDING orders can be cancelled; CONFIRMED and PREPARING orders (already with INBUCO) are cancelled
+ * through INBUCO; later statuses advance one step at a time and cannot be cancelled.
+ */
 export function getOrderActions(status: OrderStatus, fulfillmentType?: "DELIVERY" | "PICKUP"): OrderStatusAction[] {
   const next: OrderStatusAction | undefined = fulfillmentType === "PICKUP" && status === "PREPARING"
     ? { ...NEXT_STEP.PREPARING!, target: "READY_FOR_PICKUP", label: "Ready for pickup", confirmTitle: "Ready for pickup?", confirmLabel: "Mark ready", confirmDescription: "The customer may collect the order from the selected branch." }
@@ -73,6 +82,7 @@ export function getOrderActions(status: OrderStatus, fulfillmentType?: "DELIVERY
       : NEXT_STEP[status];
   const actions = next ? [next] : [];
   if (status === "PENDING") actions.push(CANCEL_ACTION);
+  if (status === "CONFIRMED" || status === "PREPARING") actions.push(ERP_CANCEL_ACTION);
   return actions;
 }
 

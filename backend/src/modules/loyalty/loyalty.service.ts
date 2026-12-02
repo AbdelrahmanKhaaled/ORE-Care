@@ -168,7 +168,7 @@ export class LoyaltyService {
    */
   async reverseOrder(
     order: { id: string; userId: string; orderNumber: string },
-    actorId: string,
+    actorId: string | null,
     tx: LoyaltyDbClient,
   ): Promise<void> {
     const entries = await this.loyaltyRepository.findOrderEntries(order.id, tx);
@@ -262,7 +262,7 @@ export class LoyaltyService {
   private async reverseEntry(
     order: { id: string; userId: string; orderNumber: string },
     entry: OrderLedgerEntry,
-    actorId: string,
+    actorId: string | null,
     tx: LoyaltyDbClient,
   ): Promise<void> {
     const delta = -entry.pointsDelta;
@@ -307,7 +307,7 @@ export class LoyaltyService {
       description: string;
       idempotencyKey: string;
       reversedTransactionId?: string;
-      createdBy: string;
+      createdBy: string | null;
     },
     tx: LoyaltyDbClient,
   ): Promise<void> {

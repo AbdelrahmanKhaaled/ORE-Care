@@ -11,3 +11,4 @@ export * from "./coupons.api";
 export * from "./permissions.api";
 export * from "./audit.api";
 export * from "./catalog.api";
+export * from "./erp.api";

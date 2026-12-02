@@ -59,12 +59,12 @@ async function optimistic(client: QueryClient, update: (cart: Cart) => Cart) {
   return { previous };
 }
 
-/** Adds a variant to the cart. */
+/** Adds a product to the cart (lines are per product; INBUCO products have no variants). */
 export function useAddToCart() {
   const client = useQueryClient();
   return useMutation({
     mutationKey: cartMutationKey,
-    mutationFn: (input: { variantId: string; quantity: number }) => addCartItem(input),
+    mutationFn: (input: { productId: string; quantity: number }) => addCartItem(input),
     onSuccess: (cart) => applyServerCart(client, cart),
   });
 }

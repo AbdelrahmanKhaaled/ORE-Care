@@ -1,14 +1,10 @@
 "use client";
 
 import type { ReactNode } from "react";
-import Link from "next/link";
-import { ChevronRightIcon, PencilIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { SlideOver } from "@/design-system/components/modals";
-import { buttonVariants } from "@/design-system/components/buttons";
-import { Can } from "@/components/shared/can";
-import { PermissionLink } from "@/components/shared/permission-link";
 import { ImagePreview } from "@/components/shared/image-url-field";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatDateTime } from "@/lib/format";
 import type { CategoryItem } from "@/types/admin";
 import { useAllCategories } from "../hooks/use-categories";
 import { getCategoryPath } from "../utils/category-tree";
@@ -35,16 +31,6 @@ export function CategoryDetailSheet({ category, onClose }: { category: CategoryI
       onClose={onClose}
       title={category?.name ?? "Category"}
       description={category ? `/${category.slug}` : undefined}
-      footer={
-        category ? (
-          <Can permission="categories.update">
-            <Link href={`/categories/${category.id}`} className={buttonVariants({ variant: "primary", size: "sm" })}>
-              <PencilIcon className="size-3.5" aria-hidden="true" />
-              Edit category
-            </Link>
-          </Can>
-        ) : undefined
-      }
     >
       {category ? (
         <div className="flex flex-col gap-6 text-xs">
@@ -81,15 +67,11 @@ export function CategoryDetailSheet({ category, onClose }: { category: CategoryI
             ) : (
               <ul className="flex flex-wrap gap-1.5">
                 {children.map((child) => (
-                  <li key={child.id}>
-                    <PermissionLink
-                      permission="categories.update"
-                      href={`/categories/${child.id}`}
-                      className="inline-flex rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary/40 hover:text-primary"
-                      fallbackClassName="inline-flex rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-foreground"
-                    >
-                      {child.name}
-                    </PermissionLink>
+                  <li
+                    key={child.id}
+                    className="inline-flex rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-foreground"
+                  >
+                    {child.name}
                   </li>
                 ))}
               </ul>
@@ -98,6 +80,18 @@ export function CategoryDetailSheet({ category, onClose }: { category: CategoryI
 
           <Section title="Record">
             <dl className="grid grid-cols-2 gap-2 text-[11px]">
+              <dt className="text-muted-foreground">ERP id</dt>
+              <dd className="break-all font-mono text-foreground">{category.erpExternalId ?? "Local only"}</dd>
+              <dt className="text-muted-foreground">ERP code</dt>
+              <dd className="font-mono text-foreground">{category.erpCode ?? "—"}</dd>
+              <dt className="text-muted-foreground">Name (English)</dt>
+              <dd className="text-foreground">{category.nameEn ?? "—"}</dd>
+              <dt className="text-muted-foreground">Name (Arabic)</dt>
+              <dd dir="rtl" className="text-start text-foreground">{category.nameAr ?? "—"}</dd>
+              <dt className="text-muted-foreground">Slug</dt>
+              <dd className="truncate font-mono text-foreground">{category.slug}</dd>
+              <dt className="text-muted-foreground">ERP updated</dt>
+              <dd className="text-foreground">{formatDateTime(category.erpUpdatedAt)}</dd>
               <dt className="text-muted-foreground">Display order</dt>
               <dd className="text-foreground">{category.sortOrder}</dd>
               <dt className="text-muted-foreground">Created</dt>

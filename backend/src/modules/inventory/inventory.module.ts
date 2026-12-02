@@ -3,7 +3,6 @@ import type { RequestHandler, Router } from 'express';
 import { createAuthMiddleware } from '../../common/middlewares/auth.middleware.js';
 import { createPermissionGuard } from '../../common/middlewares/permission.middleware.js';
 import type { PrismaClient } from '../../database/prisma.js';
-import { createAuditModule } from '../audit/audit.module.js';
 import type { AuditService } from '../audit/audit.service.js';
 import { PermissionsRepository } from '../permissions/permissions.repository.js';
 import { InventoryController } from './inventory.controller.js';
@@ -14,6 +13,7 @@ import { InventoryService } from './inventory.service.js';
 export interface InventoryModuleDependencies {
   database: PrismaClient;
   authMiddleware?: RequestHandler;
+  /** Unused: inventory routes are read-only and write no audit entries. Accepted for call-site compatibility. */
   auditService?: AuditService;
 }
 
@@ -27,14 +27,10 @@ export interface InventoryModule {
 /**
  * Initializes and wires the Inventory Feature Module.
  */
-export function createInventoryModule({
-  database,
-  authMiddleware,
-  auditService,
-}: InventoryModuleDependencies): InventoryModule {
+export function createInventoryModule({ database, authMiddleware }: InventoryModuleDependencies): InventoryModule {
   const repository = new InventoryRepository(database);
   const service = new InventoryService(repository);
-  const controller = new InventoryController(service, auditService ?? createAuditModule(database).service);
+  const controller = new InventoryController(service);
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });
   const permit = createPermissionGuard(new PermissionsRepository(database));

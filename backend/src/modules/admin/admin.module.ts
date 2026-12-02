@@ -25,6 +25,9 @@ import { createAdminRoutes, type AdminControllers } from './admin.routes.js';
 import { AnalyticsController } from './analytics/analytics.controller.js';
 import { AnalyticsRepository } from './analytics/analytics.repository.js';
 import { AnalyticsService } from './analytics/analytics.service.js';
+import { AdminBranchesController } from './branches/branches.controller.js';
+import { AdminBranchesRepository } from './branches/branches.repository.js';
+import { AdminBranchesService } from './branches/branches.service.js';
 import { AdminBrandsController } from './brands/brands.controller.js';
 import { AdminBrandsRepository } from './brands/brands.repository.js';
 import { AdminBrandsService } from './brands/brands.service.js';
@@ -72,6 +75,7 @@ export interface AdminServices {
   products: AdminProductsService;
   categories: AdminCategoriesService;
   brands: AdminBrandsService;
+  branches: AdminBranchesService;
   orders: AdminOrdersService;
   users: AdminUsersService;
   inventory: AdminInventoryService;
@@ -106,11 +110,12 @@ export function createAdminModule({
   const services: AdminServices = {
     dashboard: new DashboardService(new DashboardRepository(database), ordersService),
     products: new AdminProductsService(new AdminProductsRepository(database), auditService),
-    categories: new AdminCategoriesService(new AdminCategoriesRepository(database), auditService),
-    brands: new AdminBrandsService(new AdminBrandsRepository(database), auditService),
+    categories: new AdminCategoriesService(new AdminCategoriesRepository(database)),
+    brands: new AdminBrandsService(new AdminBrandsRepository(database)),
+    branches: new AdminBranchesService(new AdminBranchesRepository(database)),
     orders: new AdminOrdersService(new AdminOrdersRepository(database), ordersService, auditService),
     users: new AdminUsersService(new AdminUsersRepository(database), auditService),
-    inventory: new AdminInventoryService(new AdminInventoryRepository(database), inventoryService, auditService),
+    inventory: new AdminInventoryService(new AdminInventoryRepository(database), inventoryService),
     reviews: new AdminReviewsService(new AdminReviewsRepository(database), reviewsService, auditService),
     analytics: new AnalyticsService(new AnalyticsRepository(database)),
     carts: new AdminCartsService(new AdminCartsRepository(database), couponsService),
@@ -121,6 +126,7 @@ export function createAdminModule({
     products: new AdminProductsController(services.products),
     categories: new AdminCategoriesController(services.categories),
     brands: new AdminBrandsController(services.brands),
+    branches: new AdminBranchesController(services.branches),
     orders: new AdminOrdersController(services.orders),
     users: new AdminUsersController(services.users),
     inventory: new AdminInventoryController(services.inventory),

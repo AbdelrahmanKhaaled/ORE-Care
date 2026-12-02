@@ -12,11 +12,11 @@ afterEach(cleanup);
 function Actions() {
   return (
     <>
-      <Can permission="products.create">
-        <button type="button">Create product</button>
+      <Can permission="erp.sync">
+        <button type="button">Run ERP sync</button>
       </Can>
-      <Can permission="products.delete" fallback={<span>No delete</span>}>
-        <button type="button">Delete product</button>
+      <Can permission="products.update" fallback={<span>No edit</span>}>
+        <button type="button">Edit product</button>
       </Can>
       <Can permission="orders.update">
         <button type="button">Update order</button>
@@ -32,18 +32,18 @@ describe("<Can> with real permissions", () => {
   it("shows every action to SUPER_ADMIN", () => {
     renderWithPermissions(<Actions />, { fullAccess: true, codes: new Set() });
 
-    for (const name of ["Create product", "Delete product", "Update order", "Manage permissions"]) {
+    for (const name of ["Run ERP sync", "Edit product", "Update order", "Manage permissions"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
   });
 
   it("shows an ADMIN only the actions they are assigned", () => {
-    renderWithPermissions(<Actions />, { fullAccess: false, codes: new Set(["PRODUCTS_CREATE", "ORDERS_UPDATE_STATUS"]) });
+    renderWithPermissions(<Actions />, { fullAccess: false, codes: new Set(["ERP_SYNC", "ORDERS_UPDATE_STATUS"]) });
 
-    expect(screen.getByRole("button", { name: "Create product" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run ERP sync" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Update order" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Delete product" })).toBeNull();
-    expect(screen.getByText("No delete")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit product" })).toBeNull();
+    expect(screen.getByText("No edit")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Manage permissions" })).toBeNull();
   });
 
@@ -51,6 +51,6 @@ describe("<Can> with real permissions", () => {
     renderWithPermissions(<Actions />, null);
 
     expect(screen.queryAllByRole("button")).toHaveLength(0);
-    expect(screen.getByText("No delete")).toBeTruthy();
+    expect(screen.getByText("No edit")).toBeTruthy();
   });
 });

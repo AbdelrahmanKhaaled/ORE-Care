@@ -1,13 +1,12 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+import { API_URL, inStockProducts } from "./support/catalog";
 
 /**
- * Runs against the real backend and seeded data (seeded password Customer@123456).
+ * Runs against the real backend (seeded password Customer@123456) and the catalog synced from INBUCO.
  * Test data: the profile is restored, and addresses, wishlist and cart are emptied afterwards.
  */
 const CUSTOMER_PASSWORD = "Customer@123456";
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
-const CLEANSER_SLUG = "cerave-foaming-facial-cleanser";
-const SERUM_SLUG = "the-ordinary-hyaluronic-acid-2-b5";
 
 test.describe.configure({ mode: "serial" });
 
@@ -48,18 +47,6 @@ interface Profile {
   email: string | null;
   gender: string | null;
   dateOfBirth: string | null;
-}
-
-interface CatalogProduct {
-  id: string;
-  name: string;
-  variants: { id: string; sizeValue: number }[];
-}
-
-async function catalogProduct(request: APIRequestContext, slug: string): Promise<CatalogProduct> {
-  const response = await request.get(`${API_URL}/catalog/products/${slug}`);
-  expect(response.ok(), `seeded product ${slug} must exist`).toBe(true);
-  return ((await response.json()) as { data: CatalogProduct }).data;
 }
 
 async function clearAddresses(page: Page) {
@@ -194,8 +181,9 @@ test.describe("account", () => {
   test("a customer removes a saved product and adds another to the cart from the wishlist", async ({ page, request }, testInfo) => {
     await signIn(page, accountCustomerPhone(testInfo.project.name));
     await clearWishlistAndCart(page);
-    const cleanser = await catalogProduct(request, CLEANSER_SLUG);
-    const serum = await catalogProduct(request, SERUM_SLUG);
+    const products = await inStockProducts(request, 2);
+    const cleanser = products[0]!;
+    const serum = products[1]!;
     await api(page, "POST", "/wishlist/items", { productId: cleanser.id });
     await api(page, "POST", "/wishlist/items", { productId: serum.id });
 
@@ -205,23 +193,19 @@ test.describe("account", () => {
       const grid = page.getByRole("list", { name: "Saved products" });
       await expect(grid.getByRole("listitem")).toHaveCount(2);
 
+      // The wishlist API returns the backend name, which is what the wishlist cards show.
       await page.getByRole("button", { name: `Remove ${serum.name} from wishlist` }).click();
       await expect(grid.getByRole("listitem")).toHaveCount(1);
       await expect(page.getByRole("heading", { name: serum.name })).toHaveCount(0);
 
       const card = grid.getByRole("listitem").filter({ has: page.getByRole("heading", { name: cleanser.name }) });
-      const sizes = [...cleanser.variants].sort((a, b) => a.sizeValue - b.sizeValue);
-      const size = card.getByLabel(`Size for ${cleanser.name}`);
-      if (sizes.length > 1) {
-        await card.getByRole("button", { name: `Add to cart: ${cleanser.name}` }).click();
-        await expect(card.getByText("Choose a size first")).toBeVisible();
-        await size.selectOption(sizes[0]!.id);
-      }
+      // Products have no sizes: one tap adds the product itself.
+      await expect(card.getByRole("combobox")).toHaveCount(0);
       await card.getByRole("button", { name: `Add to cart: ${cleanser.name}` }).click();
       await expect(card.getByText("Added to cart · 1 item in your cart")).toBeVisible();
 
-      const cart = await api<{ items: { variantId: string; quantity: number }[] }>(page, "GET", "/cart");
-      expect(cart.items).toEqual([expect.objectContaining({ quantity: 1, variantId: sizes[0]!.id })]);
+      const cart = await api<{ items: { productId: string; quantity: number }[] }>(page, "GET", "/cart");
+      expect(cart.items).toEqual([expect.objectContaining({ quantity: 1, productId: cleanser.id })]);
       const wishlist = await api<{ items: { productId: string }[] }>(page, "GET", "/wishlist");
       expect(wishlist.items.map((item) => item.productId)).toEqual([cleanser.id]);
 

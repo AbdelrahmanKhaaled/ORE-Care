@@ -10,14 +10,15 @@ interface State {
   branches: Row[];
   pickups: Row[];
   erpSubmissions: Row[];
+  webhookEvents: Row[];
   shipments: Row[];
   returns: Row[];
   loyaltyAccounts: Row[];
   loyaltyTransactions: Row[];
   users: Row[];
   products: Row[];
-  variants: Row[];
   inventories: Row[];
+  branchStocks: Row[];
   movements: Row[];
   carts: Row[];
   cartItems: Row[];
@@ -120,13 +121,13 @@ const uniqueViolation = (constraint: string) =>
 
 export function createInMemoryOrdersPrisma() {
   const state: State = {
-    branches: [], pickups: [], erpSubmissions: [], shipments: [], returns: [],
+    branches: [], pickups: [], erpSubmissions: [], webhookEvents: [], shipments: [], returns: [],
     loyaltyAccounts: [],
     loyaltyTransactions: [],
     users: [],
     products: [],
-    variants: [],
     inventories: [],
+    branchStocks: [],
     movements: [],
     carts: [],
     cartItems: [],
@@ -165,35 +166,29 @@ export function createInMemoryOrdersPrisma() {
       .filter((i) => i.cartId === cartId)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .map((item) => {
-        const variant = byId(state.variants, item.variantId) as Row;
-        const product = byId(state.products, variant.productId) as Row;
-        const inventory = state.inventories.find((inv) => inv.variantId === variant.id);
+        const product = byId(state.products, item.productId) as Row;
+        const inventory = state.inventories.find((inv) => inv.productId === product.id);
         return {
           id: item.id,
-          variantId: item.variantId,
+          productId: item.productId,
           quantity: item.quantity,
-          variant: {
-            id: variant.id,
-            sku: variant.sku,
-            sizeValue: variant.sizeValue,
-            sizeUnit: variant.sizeUnit,
-            price: variant.price,
-            compareAtPrice: variant.compareAtPrice,
-            discountType: variant.discountType ?? null,
-            discountValue: variant.discountValue ?? null,
-            discountStartDate: variant.discountStartDate ?? null,
-            discountEndDate: variant.discountEndDate ?? null,
-            isActive: variant.isActive,
-            inventory: inventory ? { quantityOnHand: inventory.quantityOnHand } : null,
-            product: {
-              id: product.id,
-              name: product.name,
-              slug: `slug-${product.id.slice(-6)}`,
-              status: product.status,
-              deletedAt: product.deletedAt,
-              brand: { id: 'brand-1', name: product.brandName, slug: 'ore-labs' },
-              images: [{ url: product.imageUrl }],
-            },
+          product: {
+            id: product.id,
+            name: product.name,
+            slug: `slug-${product.id.slice(-6)}`,
+            sku: product.sku,
+            sizeValue: product.sizeValue,
+            sizeUnit: product.sizeUnit,
+            regularPrice: product.regularPrice,
+            salePrice: product.salePrice ?? null,
+            compareAtPrice: product.compareAtPrice ?? null,
+            status: product.status,
+            deletedAt: product.deletedAt,
+            inventory: inventory
+              ? { erpAvailable: inventory.erpAvailable, reservedQuantity: inventory.reservedQuantity }
+              : null,
+            brand: product.brandName === null ? null : { id: 'brand-1', name: product.brandName, slug: 'ore-labs' },
+            images: [{ url: product.imageUrl }],
           },
         };
       });
@@ -225,6 +220,7 @@ export function createInMemoryOrdersPrisma() {
       }));
 
   const toOrderDetail = (order: Row) => ({
+    codFee: '0.00',
     loyaltyPointsRedeemed: 0,
     loyaltyDiscountAmount: '0.00',
     couponId: null,
@@ -247,8 +243,10 @@ export function createInMemoryOrdersPrisma() {
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((i): Row => {
         const review = state.productReviews.find((r) => r.orderItemId === i.id);
+        const product = i.productId ? state.products.find((p) => p.id === i.productId) : undefined;
         return {
           ...i,
+          product: product ? { erpExternalId: product.erpExternalId } : null,
           productReview: review ? { rating: review.rating, comment: review.comment, createdAt: review.createdAt } : null,
         };
       }),
@@ -378,6 +376,7 @@ export function createInMemoryOrdersPrisma() {
     orderPickup: simpleStore(state.pickups, { estimatedReadyAt: null, readyAt: null, pickedUpAt: null }),
     erpOrderSubmission: simpleStore(state.erpSubmissions, { status: "PENDING", attempts: 0, lastError: null, acceptedAt: null }),
     shipment: simpleStore(state.shipments),
+    erpWebhookEvent: simpleStore(state.webhookEvents, { attempts: 1, processedAt: null, error: null, result: null }),
     auditLogs,
     auditControl,
     adminAuditLog: {
@@ -431,8 +430,8 @@ export function createInMemoryOrdersPrisma() {
           ? state.cartItems.find((i) => i.id === items.update.where.id && i.cartId === cart.id)
           : undefined;
         if (items?.update && !target) throw Object.assign(new Error('Record to update not found'), { code: 'P2025' });
-        if (items?.create && state.cartItems.some((i) => i.cartId === cart.id && i.variantId === items.create.variantId)) {
-          throw uniqueViolation('uq_cart_items_cart_variant');
+        if (items?.create && state.cartItems.some((i) => i.cartId === cart.id && i.productId === items.create.productId)) {
+          throw uniqueViolation('uq_cart_items_cart_product');
         }
         if (items?.create) {
           state.cartItems.push({ createdAt: new Date(Date.now() + state.cartItems.length), ...items.create, cartId: cart.id });
@@ -471,24 +470,29 @@ export function createInMemoryOrdersPrisma() {
             .filter((i) => i.cartId === cart.id)
             .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
             .map((item) => {
-              const variant = byId(state.variants, item.variantId) as Row;
-              const product = byId(state.products, variant.productId) as Row;
-              const inventory = state.inventories.find((inv) => inv.variantId === variant.id);
+              const product = byId(state.products, item.productId) as Row;
+              const inventory = state.inventories.find((inv) => inv.productId === product.id);
               return {
                 id: item.id,
                 quantity: item.quantity,
-                variant: {
-                  ...variant,
-                  inventory: inventory ? { quantityOnHand: inventory.quantityOnHand } : null,
-                  product: {
-                    id: product.id,
-                    name: product.name,
-                    status: product.status,
-                    deletedAt: product.deletedAt,
-                    keyIngredient: product.keyIngredient,
-                    brand: { name: product.brandName },
-                    images: [{ url: product.imageUrl }],
-                  },
+                product: {
+                  id: product.id,
+                  name: product.name,
+                  sku: product.sku,
+                  erpExternalId: product.erpExternalId,
+                  sizeValue: product.sizeValue,
+                  sizeUnit: product.sizeUnit,
+                  regularPrice: product.regularPrice,
+                  salePrice: product.salePrice ?? null,
+                  compareAtPrice: product.compareAtPrice ?? null,
+                  status: product.status,
+                  deletedAt: product.deletedAt,
+                  keyIngredient: product.keyIngredient,
+                  inventory: inventory
+                    ? { erpAvailable: inventory.erpAvailable, reservedQuantity: inventory.reservedQuantity }
+                    : null,
+                  brand: product.brandName === null ? null : { name: product.brandName },
+                  images: [{ url: product.imageUrl }],
                 },
               };
             }),
@@ -502,8 +506,8 @@ export function createInMemoryOrdersPrisma() {
           const cart = item ? byId(state.carts, item.cartId) : undefined;
           return item ? { ...item, cart: { userId: cart?.userId } } : null;
         }
-        const { cartId, variantId } = where.cartId_variantId;
-        const item = state.cartItems.find((i) => i.cartId === cartId && i.variantId === variantId);
+        const { cartId, productId } = where.cartId_productId;
+        const item = state.cartItems.find((i) => i.cartId === cartId && i.productId === productId);
         return item ? { id: item.id, quantity: item.quantity } : null;
       }),
       delete: vi.fn(async ({ where }) => {
@@ -644,6 +648,11 @@ export function createInMemoryOrdersPrisma() {
       }),
     },
     product: {
+      findUnique: vi.fn(async ({ where }) => {
+        const product = byId(state.products, where.id);
+        if (!product) return null;
+        return { id: product.id, status: product.status, deletedAt: product.deletedAt };
+      }),
       update: vi.fn(async ({ where, data }) => {
         const product = byId(state.products, where.id) as Row;
         Object.assign(product, data);
@@ -704,36 +713,43 @@ export function createInMemoryOrdersPrisma() {
         return { count: rows.length };
       }),
     },
-    productVariant: {
-      findUnique: vi.fn(async ({ where }) => {
-        const variant = byId(state.variants, where.id);
-        if (!variant) return null;
-        const product = byId(state.products, variant.productId) as Row;
-        return {
-          id: variant.id,
-          productId: variant.productId,
-          isActive: variant.isActive,
-          product: { id: product.id, status: product.status, deletedAt: product.deletedAt },
-        };
-      }),
-    },
     inventory: {
       findUnique: vi.fn(async ({ where }) => {
-        const inv = state.inventories.find((i) => i.variantId === where.variantId);
+        const inv = state.inventories.find((i) => i.productId === where.productId);
         return inv ? { ...inv } : null;
       }),
+      findMany: vi.fn(async ({ where }) =>
+        state.inventories.filter((i) => where.productId.in.includes(i.productId)).map((i) => ({ ...i })),
+      ),
       create: vi.fn(async ({ data }) => {
-        const inv = { lowStockThreshold: 5, updatedAt: new Date(), ...data };
+        const inv = { erpAvailable: 0, reservedQuantity: 0, lowStockThreshold: 5, updatedAt: new Date(), ...data };
         state.inventories.push(inv);
         return { ...inv };
       }),
+      /** Reservation guard: only `reservedQuantity` may be written, never `erpAvailable`. */
       updateMany: vi.fn(async ({ where, data }) => {
+        if ('erpAvailable' in data) throw new Error('Application code must never write erpAvailable');
         const inv = state.inventories.find(
-          (i) => i.variantId === where.variantId && i.quantityOnHand === where.quantityOnHand,
+          (i) => i.productId === where.productId && i.reservedQuantity === where.reservedQuantity,
         );
         if (!inv) return { count: 0 };
-        inv.quantityOnHand = data.quantityOnHand;
+        inv.reservedQuantity = data.reservedQuantity;
         return { count: 1 };
+      }),
+    },
+    productBranchStock: {
+      findMany: vi.fn(async ({ where, distinct }) => {
+        const rows = state.branchStocks.filter(
+          (r) =>
+            (where.productId === undefined ||
+              (typeof where.productId === 'string' ? r.productId === where.productId : where.productId.in.includes(r.productId))) &&
+            (where.branchId === undefined || r.branchId === where.branchId),
+        );
+        if (distinct) return [...new Set(rows.map((r) => r.productId))].map((productId) => ({ productId }));
+        return rows.map((r) => ({
+          ...r,
+          branch: { name: (state.branches.find((b) => b.id === r.branchId) as Row | undefined)?.name ?? '' },
+        }));
       }),
     },
     inventoryMovement: {
@@ -742,6 +758,12 @@ export function createInMemoryOrdersPrisma() {
         state.movements.push(movement);
         return { ...movement };
       }),
+      findMany: vi.fn(async ({ where = {} }: { where?: Row } = {}) =>
+        state.movements.filter((m) => (where.orderId === undefined || m.orderId === where.orderId)
+          && (where.productId === undefined || m.productId === where.productId)).map((m) => ({ ...m }))),
+      count: vi.fn(async ({ where = {} }: { where?: Row } = {}) =>
+        state.movements.filter((m) => (where.orderId === undefined || m.orderId === where.orderId)
+          && (where.productId === undefined || m.productId === where.productId)).length),
     },
     loyaltyAccount: {
       findUnique: vi.fn(async ({ where }) => {
@@ -923,51 +945,65 @@ export function seedUser(db: MockPrisma, role: Role, fullName = `${role} User`) 
   return { id, token: generateAccessToken({ userId: id, phoneE164, email: null, role }) };
 }
 
-export function seedVariant(
+export function seedProduct(
   db: MockPrisma,
   options: {
     price?: string;
+    salePrice?: string | null;
     compareAtPrice?: string | null;
+    /** ERP stock (`Inventory.erpAvailable`). */
     stock?: number;
+    /** Local reservations (`Inventory.reservedQuantity`). */
+    reserved?: number;
     name?: string;
+    sku?: string | null;
+    brandName?: string | null;
     productStatus?: string;
-    variantActive?: boolean;
   } = {},
 ) {
   const {
     price = '250.50',
+    salePrice = null,
     compareAtPrice = null,
     stock = 10,
+    reserved = 0,
     name = 'Hydrating Serum',
     productStatus = 'ACTIVE',
-    variantActive = true,
+    brandName = 'ORÈ Labs',
   } = options;
   const productId = generateUuidV7();
-  const variantId = generateUuidV7();
+  const sku = options.sku === undefined ? `SKU-${productId.slice(-8)}` : options.sku;
   db.state.products.push({
     id: productId,
+    erpExternalId: `erp-${productId}`,
     name,
+    sku,
     status: productStatus,
     deletedAt: null,
     keyIngredient: 'Hyaluronic Acid',
-    brandName: 'ORÈ Labs',
+    brandName,
     imageUrl: `https://cdn.example.com/${productId}.jpg`,
-  });
-  db.state.variants.push({
-    id: variantId,
-    productId,
-    sku: `SKU-${variantId.slice(-8)}`,
     sizeValue: 30,
     sizeUnit: 'ML',
-    price,
+    regularPrice: price,
+    salePrice,
     compareAtPrice,
-    isActive: variantActive,
+    currency: 'SAR',
   });
-  db.state.inventories.push({ variantId, quantityOnHand: stock, lowStockThreshold: 5 });
-  return variantId;
+  db.state.inventories.push({
+    productId,
+    erpAvailable: stock,
+    reservedQuantity: reserved,
+    lowStockThreshold: 5,
+  });
+  return productId;
 }
 
-export function addToCart(db: MockPrisma, userId: string, variantId: string, quantity: number) {
+export function seedBranchStock(db: MockPrisma, productId: string, branchId: string, erpAvailable: number) {
+  db.state.branchStocks.push({ productId, branchId, erpAvailable });
+}
+
+export function addToCart(db: MockPrisma, userId: string, productId: string, quantity: number) {
   let cart = db.state.carts.find((c) => c.userId === userId);
   if (!cart) {
     cart = { id: generateUuidV7(), userId, couponId: null };
@@ -976,7 +1012,7 @@ export function addToCart(db: MockPrisma, userId: string, variantId: string, qua
   db.state.cartItems.push({
     id: generateUuidV7(),
     cartId: cart.id,
-    variantId,
+    productId,
     quantity,
     createdAt: new Date(Date.now() + db.state.cartItems.length),
   });

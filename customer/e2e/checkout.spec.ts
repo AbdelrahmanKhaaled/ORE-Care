@@ -1,13 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { API_URL, projectProduct, type CatalogProduct } from "./support/catalog";
+
 /**
- * Runs against the real backend and seeded data (seeded password Customer@123456).
- * Cairo / Nasr City is a seeded deliverable area; the cleanser is seeded in stock.
+ * Runs against the real backend (seeded password Customer@123456) and the catalog synced from INBUCO.
+ * Cairo / Nasr City is a seeded deliverable area; each project orders its own in-stock product.
  * Each run places a real cash-on-delivery order, which reserves one unit of stock.
  */
 const CUSTOMER_PASSWORD = "Customer@123456";
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
-const PRODUCT_SLUG = "cerave-foaming-facial-cleanser";
 
 test.describe.configure({ mode: "serial" });
 
@@ -41,17 +41,15 @@ async function api<T = unknown>(page: Page, method: "GET" | "DELETE" | "POST", p
   ) as Promise<T>;
 }
 
-async function resetCustomer(page: Page, request: Page["request"]) {
+/** Removes saved addresses and leaves exactly one unit of the project's product in the cart. */
+async function resetCustomer(page: Page, request: Page["request"], projectName: string): Promise<CatalogProduct> {
   const addresses = await api<{ id: string }[]>(page, "GET", "/users/addresses");
   for (const address of addresses) await api(page, "DELETE", `/users/addresses/${address.id}`);
 
   await api(page, "DELETE", "/cart/clear");
-  const detail = (await (await request.get(`${API_URL}/catalog/products/${PRODUCT_SLUG}`)).json()) as {
-    data: { variants: { id: string; sizeValue: number }[] };
-  };
-  const [small] = [...detail.data.variants].sort((a, b) => a.sizeValue - b.sizeValue);
-  if (!small) throw new Error("Seeded product needs a size");
-  await api(page, "POST", "/cart/items", { variantId: small.id, quantity: 1 });
+  const product = await projectProduct(request, projectName);
+  await api(page, "POST", "/cart/items", { productId: product.id, quantity: 1 });
+  return product;
 }
 
 const cartLink = (page: Page, count: number) =>
@@ -71,7 +69,7 @@ test.describe("checkout", () => {
     await signIn(page, checkoutCustomerPhone(testInfo.project.name));
     await expect(page).toHaveURL(/\/account$/);
     await page.waitForLoadState("networkidle");
-    await resetCustomer(page, request);
+    const product = await resetCustomer(page, request, testInfo.project.name);
 
     await page.goto("/cart");
     await expect(cartLink(page, 1)).toBeAttached();
@@ -102,7 +100,7 @@ test.describe("checkout", () => {
     await summary(page).getByRole("button", { name: /Continue/ }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Review your order" })).toBeVisible();
     const main = page.getByRole("main");
-    await expect(main.getByText("CeraVe", { exact: true })).toBeVisible();
+    if (product.brand) await expect(main.getByText(product.brand.name, { exact: true })).toBeVisible();
     await expect(main.getByText("Qty: 1")).toBeVisible();
     await expect(main.getByText("Abbas El Akkad, Building 15")).toBeVisible();
     await expect(main.getByRole("radio", { name: /Cash on delivery/ })).toBeChecked();
@@ -122,7 +120,7 @@ test.describe("checkout", () => {
 
     await page.getByRole("button", { name: /View order/ }).click();
     const details = page.getByRole("region", { name: "Order details" });
-    await expect(details.getByText(/CeraVe · .* · Qty 1/)).toBeVisible();
+    await expect(details.getByText(/Qty 1$/)).toBeVisible();
     await expect(details.getByText("Notes: Please call on arrival")).toBeVisible();
     await expect(page.getByRole("link", { name: "Continue shopping" })).toHaveAttribute("href", "/categories");
 

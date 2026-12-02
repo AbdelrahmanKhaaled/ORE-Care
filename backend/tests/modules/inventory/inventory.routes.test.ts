@@ -28,22 +28,17 @@ interface ProductFixture {
   deletedAt: Date | null;
 }
 
-interface VariantFixture {
-  id: string;
-  productId: string;
-  isActive: boolean;
-}
-
 interface InventoryFixture {
-  variantId: string;
-  quantityOnHand: number;
+  productId: string;
+  erpAvailable: number;
+  reservedQuantity: number;
   lowStockThreshold: number;
   updatedAt: Date;
 }
 
 interface MovementFixture {
   id: string;
-  variantId: string;
+  productId: string;
   type: string;
   quantityDelta: number;
   quantityAfter: number;
@@ -53,15 +48,25 @@ interface MovementFixture {
   createdAt: Date;
 }
 
+interface BranchFixture {
+  id: string;
+  name: string;
+}
+
+interface BranchStockFixture {
+  productId: string;
+  branchId: string;
+  erpAvailable: number;
+}
+
 function createInMemoryInventoryPrisma() {
   const users: UserFixture[] = [];
   const products: ProductFixture[] = [];
-  const variants: VariantFixture[] = [];
   const inventories: InventoryFixture[] = [];
   const movements: MovementFixture[] = [];
+  const branches: BranchFixture[] = [];
+  const branchStocks: BranchStockFixture[] = [];
   const grants: Array<{ userId: string; code: string }> = [];
-  const auditLogs: Array<Record<string, unknown>> = [];
-  const auditControl = { fail: false };
 
   const mockPrisma = {
     $queryRaw: vi.fn().mockResolvedValue([{ 1: 1 }]),
@@ -85,32 +90,25 @@ function createInMemoryInventoryPrisma() {
         grants.some((g) => g.userId === where.userId && g.code === where.permission.code) ? { id: 'grant' } : null,
       ),
     },
-    productVariant: {
+    product: {
       findUnique: vi.fn(async ({ where }) => {
-        const variant = variants.find((v) => v.id === where.id);
-        if (!variant) return null;
-        const product = products.find((p) => p.id === variant.productId);
-        if (!product) return null;
-        return {
-          id: variant.id,
-          productId: variant.productId,
-          isActive: variant.isActive,
-          product: { id: product.id, status: product.status, deletedAt: product.deletedAt },
-        };
+        const product = products.find((p) => p.id === where.id);
+        return product ? { id: product.id, status: product.status, deletedAt: product.deletedAt } : null;
       }),
     },
     inventory: {
       findUnique: vi.fn(async ({ where }) => {
-        const inv = inventories.find((i) => i.variantId === where.variantId);
+        const inv = inventories.find((i) => i.productId === where.productId);
         return inv ? { ...inv } : null;
       }),
       findMany: vi.fn(async ({ where }) =>
-        inventories.filter((i) => where.variantId.in.includes(i.variantId)).map((i) => ({ ...i })),
+        inventories.filter((i) => where.productId.in.includes(i.productId)).map((i) => ({ ...i })),
       ),
       create: vi.fn(async ({ data }) => {
         const inv = {
-          variantId: data.variantId,
-          quantityOnHand: data.quantityOnHand ?? 0,
+          productId: data.productId,
+          erpAvailable: data.erpAvailable ?? 0,
+          reservedQuantity: data.reservedQuantity ?? 0,
           lowStockThreshold: data.lowStockThreshold ?? 5,
           updatedAt: new Date(),
         };
@@ -118,10 +116,12 @@ function createInMemoryInventoryPrisma() {
         return { ...inv };
       }),
       updateMany: vi.fn(async ({ where, data }) => {
+        // Application code may only write the local reservation, never the ERP quantity.
+        expect(Object.keys(data)).toEqual(['reservedQuantity']);
         let count = 0;
         for (const inv of inventories) {
-          if (inv.variantId === where.variantId && inv.quantityOnHand === where.quantityOnHand) {
-            inv.quantityOnHand = data.quantityOnHand;
+          if (inv.productId === where.productId && inv.reservedQuantity === where.reservedQuantity) {
+            inv.reservedQuantity = data.reservedQuantity;
             inv.updatedAt = new Date();
             count++;
           }
@@ -137,20 +137,27 @@ function createInMemoryInventoryPrisma() {
       }),
       findMany: vi.fn(async ({ where, skip = 0, take }) => {
         const matched = movements
-          .filter((m) => m.variantId === where.variantId)
+          .filter((m) => m.productId === where.productId)
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
         return matched.slice(skip, take !== undefined ? skip + take : undefined);
       }),
-      count: vi.fn(async ({ where }) => movements.filter((m) => m.variantId === where.variantId).length),
+      count: vi.fn(async ({ where }) => movements.filter((m) => m.productId === where.productId).length),
     },
-    adminAuditLog: {
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
-        if (auditControl.fail) throw new Error('audit store unavailable');
-        auditLogs.push(data);
-        return data;
+    productBranchStock: {
+      findMany: vi.fn(async ({ where, distinct }) => {
+        const matched = branchStocks.filter(
+          (r) =>
+            (where.productId === undefined ||
+              (typeof where.productId === 'string' ? r.productId === where.productId : where.productId.in.includes(r.productId))) &&
+            (where.branchId === undefined || r.branchId === where.branchId),
+        );
+        if (distinct) return [...new Set(matched.map((r) => r.productId))].map((productId) => ({ productId }));
+        return matched
+          .map((r) => ({ ...r, branch: { name: branches.find((b) => b.id === r.branchId)?.name ?? '' } }))
+          .sort((a, b) => a.branch.name.localeCompare(b.branch.name));
       }),
     },
-    fixtures: { users, products, variants, inventories, movements, grants, auditLogs, auditControl },
+    fixtures: { users, products, inventories, movements, branches, branchStocks, grants },
   };
 
   return mockPrisma;
@@ -174,28 +181,28 @@ function seedUser(mockPrisma: MockPrisma, role: Role) {
   return { id, token };
 }
 
-function seedVariant(
+function seedProduct(
   mockPrisma: MockPrisma,
   options: {
-    quantity?: number | null;
-    variantActive?: boolean;
+    /** ERP stock; `null` seeds no inventory row. */
+    erpAvailable?: number | null;
+    reserved?: number;
     productStatus?: 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
   } = {},
 ) {
-  const { quantity = 10, variantActive = true, productStatus = 'ACTIVE' } = options;
+  const { erpAvailable = 10, reserved = 0, productStatus = 'ACTIVE' } = options;
   const productId = generateUuidV7();
-  const variantId = generateUuidV7();
   mockPrisma.fixtures.products.push({ id: productId, status: productStatus, deletedAt: null });
-  mockPrisma.fixtures.variants.push({ id: variantId, productId, isActive: variantActive });
-  if (quantity !== null) {
+  if (erpAvailable !== null) {
     mockPrisma.fixtures.inventories.push({
-      variantId,
-      quantityOnHand: quantity,
+      productId,
+      erpAvailable,
+      reservedQuantity: reserved,
       lowStockThreshold: 5,
       updatedAt: new Date(),
     });
   }
-  return variantId;
+  return productId;
 }
 
 describe('Inventory Module Integration Tests', () => {
@@ -204,10 +211,14 @@ describe('Inventory Module Integration Tests', () => {
   let customer: { id: string; token: string };
   let admin: { id: string; token: string };
   let superAdmin: { id: string; token: string };
-  let variantId: string;
+  let productId: string;
 
-  const quantityOf = (id: string) =>
-    mockPrisma.fixtures.inventories.find((i) => i.variantId === id)?.quantityOnHand;
+  const inventoryOf = (id: string) => mockPrisma.fixtures.inventories.find((i) => i.productId === id);
+  const sellableOf = (id: string) => {
+    const inv = inventoryOf(id);
+    return inv ? inv.erpAvailable - inv.reservedQuantity : undefined;
+  };
+  const getService = () => createInventoryModule({ database: mockPrisma as unknown as PrismaClient }).service;
 
   beforeEach(() => {
     mockPrisma = createInMemoryInventoryPrisma();
@@ -215,27 +226,24 @@ describe('Inventory Module Integration Tests', () => {
 
     customer = seedUser(mockPrisma, 'CUSTOMER');
     admin = seedUser(mockPrisma, 'ADMIN');
-    mockPrisma.fixtures.grants.push(
-      { userId: admin.id, code: 'INVENTORY_VIEW' },
-      { userId: admin.id, code: 'INVENTORY_ADJUST' },
-    );
+    mockPrisma.fixtures.grants.push({ userId: admin.id, code: 'INVENTORY_VIEW' });
     superAdmin = seedUser(mockPrisma, 'SUPER_ADMIN');
-    variantId = seedVariant(mockPrisma, { quantity: 10 });
+    productId = seedProduct(mockPrisma, { erpAvailable: 10 });
   });
 
   // ===========================================================================
-  // 1. AVAILABILITY (GET /api/inventory/variants/:variantId)
+  // 1. AVAILABILITY (GET /api/inventory/products/:productId)
   // ===========================================================================
-  describe('GET /api/inventory/variants/:variantId', () => {
-    it('returns inventory of an existing active variant', async () => {
+  describe('GET /api/inventory/products/:productId', () => {
+    it('returns the sellable stock of an active product', async () => {
       const res = await request(app)
-        .get(`/api/inventory/variants/${variantId}`)
+        .get(`/api/inventory/products/${productId}`)
         .set('Authorization', `Bearer ${customer.token}`);
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data).toEqual({
-        variantId,
+        productId,
         quantityOnHand: 10,
         lowStockThreshold: 5,
         inStock: true,
@@ -244,502 +252,410 @@ describe('Inventory Module Integration Tests', () => {
 
     it('is also reachable under the configured API prefix', async () => {
       const res = await request(app)
-        .get(`${env.API_PREFIX}/inventory/variants/${variantId}`)
+        .get(`${env.API_PREFIX}/inventory/products/${productId}`)
         .set('Authorization', `Bearer ${customer.token}`);
 
       expect(res.status).toBe(200);
-      expect(res.body.data.variantId).toBe(variantId);
+      expect(res.body.data.productId).toBe(productId);
     });
 
-    it('reports out of stock when quantity is zero', async () => {
-      const emptyVariantId = seedVariant(mockPrisma, { quantity: 0 });
+    it('subtracts local reservations from the ERP stock', async () => {
+      const reservedId = seedProduct(mockPrisma, { erpAvailable: 10, reserved: 4 });
       const res = await request(app)
-        .get(`/api/inventory/variants/${emptyVariantId}`)
+        .get(`/api/inventory/products/${reservedId}`)
+        .set('Authorization', `Bearer ${customer.token}`);
+
+      expect(res.body.data).toMatchObject({ quantityOnHand: 6, inStock: true });
+    });
+
+    it('never reports a negative quantity when reservations exceed the ERP stock', async () => {
+      const oversold = seedProduct(mockPrisma, { erpAvailable: 2, reserved: 5 });
+      const res = await request(app)
+        .get(`/api/inventory/products/${oversold}`)
+        .set('Authorization', `Bearer ${customer.token}`);
+
+      expect(res.body.data).toMatchObject({ quantityOnHand: 0, inStock: false });
+    });
+
+    it('reports out of stock when the ERP quantity is zero', async () => {
+      const emptyId = seedProduct(mockPrisma, { erpAvailable: 0 });
+      const res = await request(app)
+        .get(`/api/inventory/products/${emptyId}`)
         .set('Authorization', `Bearer ${customer.token}`);
 
       expect(res.status).toBe(200);
-      expect(res.body.data.quantityOnHand).toBe(0);
-      expect(res.body.data.inStock).toBe(false);
+      expect(res.body.data).toMatchObject({ quantityOnHand: 0, inStock: false });
     });
 
-    it('returns zero stock for an active variant without an inventory record', async () => {
-      const noRecordVariantId = seedVariant(mockPrisma, { quantity: null });
+    it('returns zero stock for an active product without an inventory record', async () => {
+      const noRecordId = seedProduct(mockPrisma, { erpAvailable: null });
       const res = await request(app)
-        .get(`/api/inventory/variants/${noRecordVariantId}`)
+        .get(`/api/inventory/products/${noRecordId}`)
         .set('Authorization', `Bearer ${customer.token}`);
 
       expect(res.status).toBe(200);
-      expect(res.body.data).toEqual({
-        variantId: noRecordVariantId,
-        quantityOnHand: 0,
-        lowStockThreshold: 5,
-        inStock: false,
-      });
+      expect(res.body.data).toEqual({ productId: noRecordId, quantityOnHand: 0, lowStockThreshold: 5, inStock: false });
     });
 
-    it('returns 404 for a non-existent variant', async () => {
+    it('returns 404 for a non-existent product', async () => {
       const res = await request(app)
-        .get(`/api/inventory/variants/${generateUuidV7()}`)
+        .get(`/api/inventory/products/${generateUuidV7()}`)
         .set('Authorization', `Bearer ${customer.token}`);
 
       expect(res.status).toBe(404);
-      expect(res.body.code).toBe('NOT_FOUND');
     });
 
-    it('returns 422 for a malformed variant ID', async () => {
+    it('returns 422 for a malformed product ID', async () => {
       const res = await request(app)
-        .get('/api/inventory/variants/not-a-uuid')
+        .get('/api/inventory/products/not-a-uuid')
         .set('Authorization', `Bearer ${customer.token}`);
 
       expect(res.status).toBe(422);
       expect(res.body.code).toBe('VALIDATION_ERROR');
     });
 
-    it('hides stock of an inactive variant with 404', async () => {
-      const inactiveVariantId = seedVariant(mockPrisma, { variantActive: false });
+    it.each(['DRAFT', 'ARCHIVED'] as const)('hides stock of a %s (not ACTIVE) product with 404', async (status) => {
+      const hiddenId = seedProduct(mockPrisma, { productStatus: status });
       const res = await request(app)
-        .get(`/api/inventory/variants/${inactiveVariantId}`)
+        .get(`/api/inventory/products/${hiddenId}`)
         .set('Authorization', `Bearer ${customer.token}`);
 
       expect(res.status).toBe(404);
       expect(res.body.data).toBeUndefined();
     });
-
-    it('hides stock of a variant whose product is not published', async () => {
-      const draftVariantId = seedVariant(mockPrisma, { productStatus: 'DRAFT' });
-      const res = await request(app)
-        .get(`/api/inventory/variants/${draftVariantId}`)
-        .set('Authorization', `Bearer ${admin.token}`);
-
-      expect(res.status).toBe(404);
-    });
   });
 
   // ===========================================================================
-  // 2. STOCK ADJUSTMENT (PATCH /api/inventory/variants/:variantId/adjust)
+  // 2. REMOVED MANUAL STOCK ROUTES (ERP owns stock)
   // ===========================================================================
-  describe('PATCH /api/inventory/variants/:variantId/adjust', () => {
-    const adjust = (id: string, token: string, body: Record<string, unknown>) =>
-      request(app)
-        .patch(`/api/inventory/variants/${id}/adjust`)
-        .set('Authorization', `Bearer ${token}`)
-        .send(body);
-
-    it('RESTOCK increases quantity', async () => {
-      const res = await adjust(variantId, admin.token, {
-        quantity: 15,
-        movementType: 'RESTOCK',
-        note: 'Supplier delivery',
-      });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data.inventory.quantityOnHand).toBe(25);
-      expect(res.body.data.inventory.inStock).toBe(true);
-      expect(res.body.data.movement).toMatchObject({
-        variantId,
-        type: 'RESTOCK',
-        quantityDelta: 15,
-        quantityAfter: 25,
-        performedBy: admin.id,
-        note: 'Supplier delivery',
-        orderId: null,
-      });
-      expect(quantityOf(variantId)).toBe(25);
-    });
-
-    it('RETURN increases quantity', async () => {
-      const res = await adjust(variantId, admin.token, { quantity: 2, movementType: 'RETURN' });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data.inventory.quantityOnHand).toBe(12);
-      expect(res.body.data.movement.quantityDelta).toBe(2);
-      expect(res.body.data.movement.type).toBe('RETURN');
-    });
-
-    it('ADJUSTMENT applies a signed correction (decrease)', async () => {
-      const res = await adjust(variantId, admin.token, {
-        quantity: -4,
-        movementType: 'ADJUSTMENT',
-        note: 'Damaged units',
-      });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data.inventory.quantityOnHand).toBe(6);
-      expect(res.body.data.movement.quantityDelta).toBe(-4);
-      expect(res.body.data.movement.quantityAfter).toBe(6);
-    });
-
-    it('ADJUSTMENT applies a signed correction (increase)', async () => {
-      const res = await adjust(variantId, admin.token, { quantity: 3, movementType: 'ADJUSTMENT' });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data.inventory.quantityOnHand).toBe(13);
-    });
-
-    it('prevents stock from becoming negative', async () => {
-      const res = await adjust(variantId, admin.token, { quantity: -11, movementType: 'ADJUSTMENT' });
-
-      expect(res.status).toBe(400);
-      expect(res.body.code).toBe('BAD_REQUEST');
-      expect(quantityOf(variantId)).toBe(10);
-      expect(mockPrisma.fixtures.movements).toHaveLength(0);
-    });
-
-    it('creates the inventory record on first restock of a variant without one', async () => {
-      const noRecordVariantId = seedVariant(mockPrisma, { quantity: null });
-      const res = await adjust(noRecordVariantId, admin.token, { quantity: 7, movementType: 'RESTOCK' });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data.inventory.quantityOnHand).toBe(7);
-      expect(quantityOf(noRecordVariantId)).toBe(7);
-    });
-
-    it('allows restocking a variant of a draft product before launch', async () => {
-      const draftVariantId = seedVariant(mockPrisma, { quantity: 0, productStatus: 'DRAFT' });
-      const res = await adjust(draftVariantId, admin.token, { quantity: 5, movementType: 'RESTOCK' });
-
-      expect(res.status).toBe(200);
-      expect(quantityOf(draftVariantId)).toBe(5);
-    });
-
-    it('rejects stock changes on an inactive variant', async () => {
-      const inactiveVariantId = seedVariant(mockPrisma, { variantActive: false });
-      const res = await adjust(inactiveVariantId, admin.token, { quantity: 5, movementType: 'RESTOCK' });
-
-      expect(res.status).toBe(400);
-      expect(quantityOf(inactiveVariantId)).toBe(10);
-      expect(mockPrisma.fixtures.movements).toHaveLength(0);
-    });
-
-    it('returns 404 when adjusting a non-existent variant', async () => {
-      const res = await adjust(generateUuidV7(), admin.token, { quantity: 5, movementType: 'RESTOCK' });
-
-      expect(res.status).toBe(404);
-    });
-
+  describe('manual stock adjustment', () => {
     it.each([
-      [{ quantity: 0, movementType: 'RESTOCK' }],
-      [{ quantity: -5, movementType: 'RESTOCK' }],
-      [{ quantity: -1, movementType: 'RETURN' }],
-      [{ quantity: 1.5, movementType: 'RESTOCK' }],
-      [{ quantity: '5', movementType: 'RESTOCK' }],
-      [{ quantity: 5, movementType: 'SALE' }],
-      [{ quantity: 5, movementType: 'ORDER_CANCELLED' }],
-      [{ quantity: 5 }],
-      [{ quantity: 5, movementType: 'RESTOCK', note: 'x'.repeat(256) }],
-    ])('rejects invalid payload %j with 422', async (body) => {
-      const res = await adjust(variantId, admin.token, body);
+      ['PATCH', '/api/inventory/products/:id/adjust'],
+      ['PATCH', '/api/inventory/variants/:id/adjust'],
+      ['GET', '/api/inventory/variants/:id'],
+    ])('no longer exposes %s %s', async (method, path) => {
+      const url = path.replace(':id', productId);
+      const call = method === 'GET' ? request(app).get(url) : request(app).patch(url).send({ quantity: 5, movementType: 'RESTOCK' });
 
-      expect(res.status).toBe(422);
-      expect(res.body.code).toBe('VALIDATION_ERROR');
-      expect(quantityOf(variantId)).toBe(10);
+      const res = await call.set('Authorization', `Bearer ${superAdmin.token}`);
+
+      expect(res.status).toBe(404);
+      expect(inventoryOf(productId)).toMatchObject({ erpAvailable: 10, reservedQuantity: 0 });
+      expect(mockPrisma.fixtures.movements).toHaveLength(0);
+    });
+
+    it.each(['RESTOCK', 'ADJUSTMENT', 'RETURN'] as const)('the service rejects a %s movement', async (type) => {
+      await expect(
+        getService().applyStockMovement({ productId, type: type as never, quantity: 5 }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      expect(inventoryOf(productId)?.erpAvailable).toBe(10);
+      expect(mockPrisma.fixtures.movements).toHaveLength(0);
     });
   });
 
   // ===========================================================================
-  // 3. INTERNAL STOCK MOVEMENTS (SALE / ORDER_CANCELLED via service)
+  // 3. RESERVATIONS (SALE / ORDER_CANCELLED via service)
   // ===========================================================================
   describe('InventoryService.applyStockMovement', () => {
-    const getService = () =>
-      createInventoryModule({ database: mockPrisma as unknown as PrismaClient }).service;
-
-    it('SALE decreases quantity', async () => {
+    it('SALE reserves stock and leaves the ERP quantity untouched', async () => {
       const result = await getService().applyStockMovement({
-        variantId,
+        productId,
         type: 'SALE',
         quantity: 3,
         performedBy: admin.id,
       });
 
       expect(result.inventory.quantityOnHand).toBe(7);
-      expect(result.movement.quantityDelta).toBe(-3);
-      expect(result.movement.type).toBe('SALE');
-      expect(quantityOf(variantId)).toBe(7);
+      expect(result.stock).toMatchObject({ erpAvailable: 10, reservedQuantity: 3, sellable: 7 });
+      expect(result.movement).toMatchObject({ type: 'SALE', quantityDelta: -3, quantityAfter: 7 });
+      expect(inventoryOf(productId)).toMatchObject({ erpAvailable: 10, reservedQuantity: 3 });
     });
 
-    it('SALE cannot sell more than available stock', async () => {
+    it('SALE cannot reserve more than the sellable stock (409)', async () => {
       await expect(
-        getService().applyStockMovement({ variantId, type: 'SALE', quantity: 11 }),
+        getService().applyStockMovement({ productId, type: 'SALE', quantity: 11 }),
       ).rejects.toMatchObject({ statusCode: 409, code: 'CONFLICT' });
 
-      expect(quantityOf(variantId)).toBe(10);
+      expect(inventoryOf(productId)?.reservedQuantity).toBe(0);
       expect(mockPrisma.fixtures.movements).toHaveLength(0);
     });
 
-    it('SALE can sell exactly the available stock', async () => {
-      const result = await getService().applyStockMovement({ variantId, type: 'SALE', quantity: 10 });
+    it('SALE counts existing reservations against the sellable stock', async () => {
+      const service = getService();
+      await service.applyStockMovement({ productId, type: 'SALE', quantity: 6 });
+
+      await expect(service.applyStockMovement({ productId, type: 'SALE', quantity: 5 })).rejects.toMatchObject({
+        statusCode: 409,
+        details: { available: 4, requested: 5 },
+      });
+    });
+
+    it('SALE can reserve exactly the sellable stock', async () => {
+      const result = await getService().applyStockMovement({ productId, type: 'SALE', quantity: 10 });
 
       expect(result.inventory.quantityOnHand).toBe(0);
       expect(result.inventory.inStock).toBe(false);
     });
 
-    it('ORDER_CANCELLED restores quantity after a sale', async () => {
+    it('SALE on a product without an inventory record fails with 409 (nothing sellable)', async () => {
+      const noRecordId = seedProduct(mockPrisma, { erpAvailable: null });
+
+      await expect(getService().applyStockMovement({ productId: noRecordId, type: 'SALE', quantity: 1 })).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      expect(mockPrisma.fixtures.movements).toHaveLength(0);
+    });
+
+    it('SALE is refused for an inactive product', async () => {
+      const archivedId = seedProduct(mockPrisma, { productStatus: 'ARCHIVED' });
+
+      await expect(getService().applyStockMovement({ productId: archivedId, type: 'SALE', quantity: 1 })).rejects.toMatchObject({
+        statusCode: 400,
+      });
+    });
+
+    it('ORDER_CANCELLED releases the reservation', async () => {
       const service = getService();
-      await service.applyStockMovement({ variantId, type: 'SALE', quantity: 4 });
+      await service.applyStockMovement({ productId, type: 'SALE', quantity: 4 });
       const result = await service.applyStockMovement({
-        variantId,
+        productId,
         type: 'ORDER_CANCELLED',
         quantity: 4,
         note: 'Order cancelled by customer',
       });
 
       expect(result.inventory.quantityOnHand).toBe(10);
-      expect(result.movement.type).toBe('ORDER_CANCELLED');
-      expect(result.movement.quantityDelta).toBe(4);
+      expect(result.movement).toMatchObject({ type: 'ORDER_CANCELLED', quantityDelta: 4 });
       expect(mockPrisma.fixtures.movements).toHaveLength(2);
+      expect(inventoryOf(productId)?.reservedQuantity).toBe(0);
     });
 
-    it('rejects non-positive quantity for non-adjustment movements', async () => {
-      await expect(
-        getService().applyStockMovement({ variantId, type: 'SALE', quantity: -2 }),
-      ).rejects.toMatchObject({ statusCode: 400 });
+    it('ORDER_CANCELLED never takes the reservation below zero', async () => {
+      const result = await getService().applyStockMovement({ productId, type: 'ORDER_CANCELLED', quantity: 4 });
+
+      expect(inventoryOf(productId)?.reservedQuantity).toBe(0);
+      expect(result.movement.quantityDelta).toBe(0);
+    });
+
+    it('ORDER_CANCELLED is allowed for an inactive product', async () => {
+      const archivedId = seedProduct(mockPrisma, { erpAvailable: 5, reserved: 2, productStatus: 'ARCHIVED' });
+
+      await getService().applyStockMovement({ productId: archivedId, type: 'ORDER_CANCELLED', quantity: 2 });
+
+      expect(inventoryOf(archivedId)?.reservedQuantity).toBe(0);
+    });
+
+    it('a changed ERP quantity never restores a reservation', async () => {
+      const service = getService();
+      await service.applyStockMovement({ productId, type: 'SALE', quantity: 4 });
+
+      // The synchronisation SETs erpAvailable only; the local reservation stays until it is released.
+      inventoryOf(productId)!.erpAvailable = 10;
+      expect(sellableOf(productId)).toBe(6);
+      inventoryOf(productId)!.erpAvailable = 20;
+      expect(sellableOf(productId)).toBe(16);
+      expect(inventoryOf(productId)?.reservedQuantity).toBe(4);
+    });
+
+    it.each([0, -2, 1.5])('rejects the non-positive or fractional quantity %s', async (quantity) => {
+      await expect(getService().applyStockMovement({ productId, type: 'SALE', quantity })).rejects.toMatchObject({
+        statusCode: 400,
+      });
     });
 
     it('rejects the update when inventory changed concurrently', async () => {
       mockPrisma.inventory.updateMany.mockResolvedValueOnce({ count: 0 });
 
-      await expect(
-        getService().applyStockMovement({ variantId, type: 'RESTOCK', quantity: 1 }),
-      ).rejects.toMatchObject({ statusCode: 409 });
+      await expect(getService().applyStockMovement({ productId, type: 'SALE', quantity: 1 })).rejects.toMatchObject({
+        statusCode: 409,
+      });
       expect(mockPrisma.fixtures.movements).toHaveLength(0);
+    });
+
+    it('returns 404 for a non-existent product', async () => {
+      await expect(
+        getService().applyStockMovement({ productId: generateUuidV7(), type: 'SALE', quantity: 1 }),
+      ).rejects.toMatchObject({ statusCode: 404 });
     });
   });
 
   // ===========================================================================
-  // 4. SECURITY
+  // 4. BRANCH STOCK
+  // ===========================================================================
+  describe('InventoryService.getBranchStock', () => {
+    it('returns the ERP stock rows of a product with branch names', async () => {
+      const { branches, branchStocks } = mockPrisma.fixtures;
+      const b1 = generateUuidV7();
+      const b2 = generateUuidV7();
+      branches.push({ id: b1, name: 'Riyadh' }, { id: b2, name: 'Jeddah' });
+      branchStocks.push(
+        { productId, branchId: b1, erpAvailable: 6 },
+        { productId, branchId: b2, erpAvailable: 4 },
+        { productId: generateUuidV7(), branchId: b1, erpAvailable: 99 },
+      );
+
+      await expect(getService().getBranchStock(productId)).resolves.toEqual([
+        { branchId: b2, name: 'Jeddah', erpAvailable: 4 },
+        { branchId: b1, name: 'Riyadh', erpAvailable: 6 },
+      ]);
+    });
+
+    it('returns an empty list for a product without branch rows', async () => {
+      await expect(getService().getBranchStock(productId)).resolves.toEqual([]);
+    });
+  });
+
+  describe('InventoryService.assertBranchCanFulfil', () => {
+    const lines = () => [{ productId, quantity: 3, label: 'Serum' }];
+
+    it('skips products that have no ERP branch rows', async () => {
+      await expect(getService().assertBranchCanFulfil(generateUuidV7(), lines())).resolves.toBeUndefined();
+    });
+
+    it('passes when the branch has enough stock', async () => {
+      const branchId = generateUuidV7();
+      mockPrisma.fixtures.branchStocks.push({ productId, branchId, erpAvailable: 3 });
+
+      await expect(getService().assertBranchCanFulfil(branchId, lines())).resolves.toBeUndefined();
+    });
+
+    it('fails with 409 when the branch is short or has no row while other branches do', async () => {
+      const branchId = generateUuidV7();
+      const otherBranch = generateUuidV7();
+      mockPrisma.fixtures.branchStocks.push({ productId, branchId, erpAvailable: 2 }, { productId, branchId: otherBranch, erpAvailable: 50 });
+
+      await expect(getService().assertBranchCanFulfil(branchId, lines())).rejects.toMatchObject({
+        statusCode: 409,
+        details: { available: 2, requested: 3 },
+      });
+      await expect(getService().assertBranchCanFulfil(generateUuidV7(), lines())).rejects.toMatchObject({
+        statusCode: 409,
+        details: { available: 0, requested: 3 },
+      });
+    });
+
+    it('sums duplicate lines of the same product', async () => {
+      const branchId = generateUuidV7();
+      mockPrisma.fixtures.branchStocks.push({ productId, branchId, erpAvailable: 5 });
+
+      await expect(
+        getService().assertBranchCanFulfil(branchId, [
+          { productId, quantity: 3 },
+          { productId, quantity: 3 },
+        ]),
+      ).rejects.toMatchObject({ statusCode: 409 });
+    });
+  });
+
+  // ===========================================================================
+  // 5. SECURITY
   // ===========================================================================
   describe('Security', () => {
     it('rejects requests without authentication with 401', async () => {
       const responses = await Promise.all([
-        request(app).get(`/api/inventory/variants/${variantId}`),
-        request(app)
-          .patch(`/api/inventory/variants/${variantId}/adjust`)
-          .send({ quantity: 5, movementType: 'RESTOCK' }),
-        request(app).get(`/api/inventory/variants/${variantId}/movements`),
+        request(app).get(`/api/inventory/products/${productId}`),
+        request(app).get(`/api/inventory/products/${productId}/movements`),
       ]);
 
       for (const res of responses) {
         expect(res.status).toBe(401);
-        expect(res.body.code).toBe('UNAUTHORIZED');
       }
-      expect(quantityOf(variantId)).toBe(10);
     });
 
     it('rejects an invalid token with 401', async () => {
       const res = await request(app)
-        .get(`/api/inventory/variants/${variantId}`)
-        .set('Authorization', 'Bearer invalid.token.value');
+        .get(`/api/inventory/products/${productId}`)
+        .set('Authorization', 'Bearer not-a-valid-token');
 
       expect(res.status).toBe(401);
     });
 
-    it('prevents CUSTOMER from adjusting stock with 403', async () => {
-      const res = await request(app)
-        .patch(`/api/inventory/variants/${variantId}/adjust`)
-        .set('Authorization', `Bearer ${customer.token}`)
-        .send({ quantity: 100, movementType: 'RESTOCK' });
-
-      expect(res.status).toBe(403);
-      expect(res.body.code).toBe('FORBIDDEN');
-      expect(quantityOf(variantId)).toBe(10);
-      expect(mockPrisma.fixtures.movements).toHaveLength(0);
-    });
-
     it('prevents CUSTOMER from viewing movement history with 403', async () => {
       const res = await request(app)
-        .get(`/api/inventory/variants/${variantId}/movements`)
+        .get(`/api/inventory/products/${productId}/movements`)
         .set('Authorization', `Bearer ${customer.token}`);
 
       expect(res.status).toBe(403);
     });
 
-    it('allows ADMIN to adjust stock', async () => {
-      const res = await request(app)
-        .patch(`/api/inventory/variants/${variantId}/adjust`)
-        .set('Authorization', `Bearer ${admin.token}`)
-        .send({ quantity: 1, movementType: 'RESTOCK' });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data.movement.performedBy).toBe(admin.id);
-    });
-
-    it('rejects an ADMIN without inventory permissions with 403 and leaves stock untouched', async () => {
+    it('rejects an ADMIN without inventory permissions with 403', async () => {
       const restricted = seedUser(mockPrisma, 'ADMIN');
-
-      const [adjust, movements] = await Promise.all([
-        request(app)
-          .patch(`/api/inventory/variants/${variantId}/adjust`)
-          .set('Authorization', `Bearer ${restricted.token}`)
-          .send({ quantity: 5, movementType: 'RESTOCK' }),
-        request(app)
-          .get(`/api/inventory/variants/${variantId}/movements`)
-          .set('Authorization', `Bearer ${restricted.token}`),
-      ]);
-
-      expect(adjust.status).toBe(403);
-      expect(movements.status).toBe(403);
-      expect(quantityOf(variantId)).toBe(10);
-      expect(mockPrisma.fixtures.movements).toHaveLength(0);
-    });
-
-    it('requires INVENTORY_ADJUST to adjust even when INVENTORY_VIEW is granted', async () => {
-      const viewer = seedUser(mockPrisma, 'ADMIN');
-      mockPrisma.fixtures.grants.push({ userId: viewer.id, code: 'INVENTORY_VIEW' });
-
-      const movements = await request(app)
-        .get(`/api/inventory/variants/${variantId}/movements`)
-        .set('Authorization', `Bearer ${viewer.token}`);
-      const adjust = await request(app)
-        .patch(`/api/inventory/variants/${variantId}/adjust`)
-        .set('Authorization', `Bearer ${viewer.token}`)
-        .send({ quantity: 5, movementType: 'RESTOCK' });
-
-      expect(movements.status).toBe(200);
-      expect(adjust.status).toBe(403);
-      expect(quantityOf(variantId)).toBe(10);
-    });
-
-    it('allows SUPER_ADMIN to adjust stock', async () => {
       const res = await request(app)
-        .patch(`/api/inventory/variants/${variantId}/adjust`)
-        .set('Authorization', `Bearer ${superAdmin.token}`)
-        .send({ quantity: 1, movementType: 'RESTOCK' });
+        .get(`/api/inventory/products/${productId}/movements`)
+        .set('Authorization', `Bearer ${restricted.token}`);
+
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('FORBIDDEN');
+    });
+
+    it('allows SUPER_ADMIN to view movement history', async () => {
+      const res = await request(app)
+        .get(`/api/inventory/products/${productId}/movements`)
+        .set('Authorization', `Bearer ${superAdmin.token}`);
 
       expect(res.status).toBe(200);
-      expect(res.body.data.movement.performedBy).toBe(superAdmin.id);
     });
 
     it('does not expose internal fields in responses', async () => {
       const res = await request(app)
-        .get(`/api/inventory/variants/${variantId}`)
+        .get(`/api/inventory/products/${productId}`)
         .set('Authorization', `Bearer ${customer.token}`);
 
-      expect(Object.keys(res.body.data).sort()).toEqual(
-        ['inStock', 'lowStockThreshold', 'quantityOnHand', 'variantId'].sort(),
-      );
-    });
-  });
-
-  describe('Audit trail', () => {
-    const adjust = (body: Record<string, unknown>, token = admin.token) =>
-      request(app)
-        .patch(`/api/inventory/variants/${variantId}/adjust`)
-        .set('Authorization', `Bearer ${token}`)
-        .set('User-Agent', 'inventory-audit-test')
-        .send(body);
-
-    it('records a STOCK_ADJUSTMENT by the authenticated admin', async () => {
-      const res = await adjust({ quantity: 5, movementType: 'RESTOCK', adminId: superAdmin.id });
-
-      expect(res.status).toBe(200);
-      expect(mockPrisma.fixtures.auditLogs).toHaveLength(1);
-      expect(mockPrisma.fixtures.auditLogs[0]).toMatchObject({
-        admin: { connect: { id: admin.id } },
-        action: 'STOCK_ADJUSTMENT',
-        module: 'INVENTORY',
-        entityType: 'ProductVariant',
-        entityId: variantId,
-        oldValue: { quantityOnHand: 10 },
-        newValue: { quantityOnHand: 15, movementType: 'RESTOCK', quantityDelta: 5 },
-        userAgent: 'inventory-audit-test',
-      });
-    });
-
-    it('records the proxy-resolved client IP, not a spoofed X-Forwarded-For entry', async () => {
-      const res = await request(app)
-        .patch(`/api/inventory/variants/${variantId}/adjust`)
-        .set('Authorization', `Bearer ${admin.token}`)
-        .set('X-Forwarded-For', '203.0.113.66, 198.51.100.7')
-        .send({ quantity: 1, movementType: 'RESTOCK' });
-
-      expect(res.status).toBe(200);
-      expect(mockPrisma.fixtures.auditLogs[0]?.ipAddress).toBe('198.51.100.7');
-    });
-
-    it('does not audit a rejected adjustment', async () => {
-      const res = await adjust({ quantity: -50, movementType: 'ADJUSTMENT' });
-
-      expect(res.status).toBeGreaterThanOrEqual(400);
-      expect(quantityOf(variantId)).toBe(10);
-      expect(mockPrisma.fixtures.auditLogs).toHaveLength(0);
-    });
-
-    it('keeps the adjustment when the audit write fails', async () => {
-      mockPrisma.fixtures.auditControl.fail = true;
-      const res = await adjust({ quantity: 3, movementType: 'RESTOCK' });
-
-      expect(res.status).toBe(200);
-      expect(quantityOf(variantId)).toBe(13);
-      expect(mockPrisma.fixtures.movements).toHaveLength(1);
-      expect(mockPrisma.fixtures.auditLogs).toHaveLength(0);
+      expect(res.body.data.erpAvailable).toBeUndefined();
+      expect(res.body.data.reservedQuantity).toBeUndefined();
+      expect(res.body.data.updatedAt).toBeUndefined();
     });
   });
 
   // ===========================================================================
-  // 5. DATABASE TRANSACTION & MOVEMENT HISTORY
+  // 6. TRANSACTIONS & MOVEMENT HISTORY
   // ===========================================================================
   describe('Transaction & movement history', () => {
-    it('updates inventory and creates movement inside a single transaction', async () => {
-      const res = await request(app)
-        .patch(`/api/inventory/variants/${variantId}/adjust`)
-        .set('Authorization', `Bearer ${admin.token}`)
-        .send({ quantity: 5, movementType: 'RESTOCK', note: 'Batch #42' });
+    it('updates the reservation and creates the movement inside a single transaction', async () => {
+      await getService().applyStockMovement({ productId, type: 'SALE', quantity: 2 });
 
-      expect(res.status).toBe(200);
       expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
-      expect(mockPrisma.inventory.updateMany).toHaveBeenCalledWith({
-        where: { variantId, quantityOnHand: 10 },
-        data: { quantityOnHand: 15 },
-      });
-      expect(quantityOf(variantId)).toBe(15);
-
+      expect(inventoryOf(productId)?.reservedQuantity).toBe(2);
       expect(mockPrisma.fixtures.movements).toHaveLength(1);
-      expect(mockPrisma.fixtures.movements[0]).toMatchObject({
-        variantId,
-        type: 'RESTOCK',
-        quantityDelta: 5,
-        quantityAfter: 15,
-        performedBy: admin.id,
-        note: 'Batch #42',
-      });
     });
 
-    it('rolls back the inventory update when movement creation fails', async () => {
+    it('joins the caller transaction when one is supplied', async () => {
+      await getService().applyStockMovement({ productId, type: 'SALE', quantity: 2 }, mockPrisma as never);
+
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+      expect(inventoryOf(productId)?.reservedQuantity).toBe(2);
+    });
+
+    it('rolls back the reservation when movement creation fails', async () => {
       mockPrisma.inventoryMovement.create.mockRejectedValueOnce(new Error('DB write failed'));
 
-      const res = await request(app)
-        .patch(`/api/inventory/variants/${variantId}/adjust`)
-        .set('Authorization', `Bearer ${admin.token}`)
-        .send({ quantity: 5, movementType: 'RESTOCK' });
+      await expect(getService().applyStockMovement({ productId, type: 'SALE', quantity: 2 })).rejects.toThrow('DB write failed');
 
-      expect(res.status).toBe(500);
-      expect(quantityOf(variantId)).toBe(10);
+      expect(inventoryOf(productId)?.reservedQuantity).toBe(0);
       expect(mockPrisma.fixtures.movements).toHaveLength(0);
     });
 
     it('returns paginated movement history newest first for admins', async () => {
-      for (const quantity of [1, 2, 3]) {
-        await request(app)
-          .patch(`/api/inventory/variants/${variantId}/adjust`)
-          .set('Authorization', `Bearer ${admin.token}`)
-          .send({ quantity, movementType: 'RESTOCK' });
-      }
+      const service = getService();
+      await service.applyStockMovement({ productId, type: 'SALE', quantity: 1 });
+      await service.applyStockMovement({ productId, type: 'SALE', quantity: 2 });
+      await service.applyStockMovement({ productId, type: 'ORDER_CANCELLED', quantity: 3 });
 
       const res = await request(app)
-        .get(`/api/inventory/variants/${variantId}/movements?page=1&limit=2`)
-        .set('Authorization', `Bearer ${superAdmin.token}`);
+        .get(`/api/inventory/products/${productId}/movements?page=1&limit=2`)
+        .set('Authorization', `Bearer ${admin.token}`);
 
       expect(res.status).toBe(200);
       expect(res.body.data.items).toHaveLength(2);
-      expect(res.body.data.items[0].quantityDelta).toBe(3);
-      expect(res.body.data.items[0].quantityAfter).toBe(16);
-      expect(res.body.data.items[1].quantityDelta).toBe(2);
+      expect(res.body.data.items[0]).toMatchObject({ productId, type: 'ORDER_CANCELLED' });
+      expect(res.body.data.items[0].variantId).toBeUndefined();
       expect(res.body.data.pagination).toEqual({ page: 1, limit: 2, total: 3, totalPages: 2 });
     });
 
-    it('returns 404 for movement history of a non-existent variant', async () => {
+    it('returns 404 for movement history of a non-existent product', async () => {
       const res = await request(app)
-        .get(`/api/inventory/variants/${generateUuidV7()}/movements`)
+        .get(`/api/inventory/products/${generateUuidV7()}/movements`)
         .set('Authorization', `Bearer ${admin.token}`);
 
       expect(res.status).toBe(404);

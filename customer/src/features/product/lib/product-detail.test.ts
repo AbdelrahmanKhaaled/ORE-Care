@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
 
 import { brandHref, categoryHref, productHref } from "@/features/catalog/lib/catalog-routes";
+import { categoryFilterOptions, flattenCategoryTree, searchCategories } from "@/features/catalog/lib/category-tree";
+import { arabicDescription, arabicName, displayDescription, displayName } from "@/features/catalog/lib/localized-text";
+import { effectiveCompareAtPrice } from "@/features/catalog/lib/pricing";
 import {
   clampQuantity,
-  initialVariantId,
   insufficientStock,
-  isProductAvailable,
   isPurchasable,
   maxQuantityFor,
   orderedImages,
-  priceSummary,
   relatedProductsQuery,
-  variantLabel,
+  sizeLabel,
 } from "@/features/product/lib/product-detail";
-import { productDetail, variant } from "@/test/catalog-fixtures";
+import { categories, product, productDetail, SOLD_OUT } from "@/test/catalog-fixtures";
 import { ApiError } from "@/types/api-error";
 
 describe("catalog routes", () => {
@@ -24,50 +24,81 @@ describe("catalog routes", () => {
   });
 });
 
-describe("variants", () => {
-  it("labels sizes with their unit and falls back for sizeless variants", () => {
-    expect(variantLabel(variant())).toBe("236 ml");
-    expect(variantLabel(variant({ sizeValue: 1.7, sizeUnit: "OZ" }))).toBe("1.7 oz");
-    expect(variantLabel(variant({ sizeValue: 50, sizeUnit: "G" }))).toBe("50 g");
-    expect(variantLabel(variant({ sizeValue: null, sizeUnit: null }))).toBe("Standard");
-    expect(variantLabel(variant({ sizeValue: null, sizeUnit: null }), 2)).toBe("Option 3");
+describe("product size and availability", () => {
+  it("labels the ERP size with its unit, or nothing without a size", () => {
+    expect(sizeLabel(productDetail())).toBe("236 ml");
+    expect(sizeLabel({ sizeValue: 1.7, sizeUnit: "OZ" })).toBe("1.7 oz");
+    expect(sizeLabel({ sizeValue: 50, sizeUnit: "G" })).toBe("50 g");
+    expect(sizeLabel({ sizeValue: null, sizeUnit: null })).toBeNull();
   });
 
-  it("treats out-of-stock or empty variants as not purchasable", () => {
-    expect(isPurchasable(variant())).toBe(true);
-    expect(isPurchasable(variant({ stockStatus: "LOW_STOCK", availableQuantity: 1 }))).toBe(true);
-    expect(isPurchasable(variant({ stockStatus: "OUT_OF_STOCK", availableQuantity: 0 }))).toBe(false);
-    expect(isPurchasable(variant({ availableQuantity: 0 }))).toBe(false);
-    expect(isPurchasable(variant({ isActive: false }))).toBe(false);
+  it("only treats products with sellable stock as purchasable", () => {
+    expect(isPurchasable(productDetail())).toBe(true);
+    expect(isPurchasable(productDetail({ stockStatus: "LOW_STOCK", availableQuantity: 1 }))).toBe(true);
+    expect(isPurchasable(productDetail({ ...SOLD_OUT, stockStatus: "OUT_OF_STOCK" }))).toBe(false);
+    expect(isPurchasable(product({ inStock: true, availableQuantity: 0 }))).toBe(false);
+  });
+});
+
+describe("pricing", () => {
+  it("strikes through the ERP compare-at price only when it is above the price", () => {
+    expect(effectiveCompareAtPrice(product())).toBe(480);
+    expect(effectiveCompareAtPrice(product({ compareAtPrice: null }))).toBeNull();
+    expect(effectiveCompareAtPrice(product({ compareAtPrice: 400 }))).toBeNull();
   });
 
-  it("knows when a whole product is unavailable", () => {
-    expect(isProductAvailable(productDetail())).toBe(true);
-    expect(isProductAvailable(productDetail({ variants: [] }))).toBe(false);
-    expect(isProductAvailable(productDetail({ variants: [variant({ stockStatus: "OUT_OF_STOCK", availableQuantity: 0 })] }))).toBe(false);
+  it("falls back to the regular price when only a lower sale price is sent", () => {
+    const onSale = product({ price: 29, regularPrice: 34, salePrice: 29, compareAtPrice: null, onSale: true });
+    expect(effectiveCompareAtPrice(onSale)).toBe(34);
+    expect(effectiveCompareAtPrice({ ...onSale, onSale: false })).toBe(34);
+    expect(effectiveCompareAtPrice(product({ price: 34, regularPrice: 34, salePrice: null, compareAtPrice: null }))).toBeNull();
+  });
+});
+
+describe("localized ERP text", () => {
+  it("prefers the English name and keeps a distinct Arabic name as secondary text", () => {
+    expect(displayName(product())).toBe("Hydrating Cleanser");
+    expect(arabicName(product())).toBe("غسول مرطب");
+    expect(displayName(product({ name: "غسول", nameEn: null, nameAr: "غسول" }))).toBe("غسول");
+    expect(arabicName(product({ name: "غسول", nameEn: null, nameAr: "غسول" }))).toBeNull();
+    expect(arabicName(product({ nameAr: "  " }))).toBeNull();
   });
 
-  it("preselects only when there is a single size", () => {
-    expect(initialVariantId(productDetail())).toBeNull();
-    expect(initialVariantId(productDetail({ variants: [variant()] }))).toBe("var-236");
-    expect(initialVariantId(productDetail({ variants: [] }))).toBeNull();
+  it("prefers the English description and exposes the Arabic one separately", () => {
+    expect(displayDescription(productDetail())).toBe("Cleanses without disrupting the skin barrier.");
+    expect(arabicDescription(productDetail())).toBe("ينظف دون الإضرار بحاجز البشرة.");
+    expect(displayDescription(productDetail({ descriptionEn: null, description: "Fallback" }))).toBe("Fallback");
+    expect(arabicDescription(productDetail({ descriptionAr: null }))).toBeNull();
+  });
+});
+
+describe("category tree", () => {
+  it("flattens the ERP hierarchy parents first and labels subcategories with their path", () => {
+    expect(flattenCategoryTree(categories).map(({ category, depth }) => [category.slug, depth])).toEqual([
+      ["cleansers", 0],
+      ["serums", 0],
+      ["vitamin-c", 1],
+    ]);
+    expect(categoryFilterOptions(categories)).toEqual([
+      { value: "cleansers", label: "Cleansers" },
+      { value: "serums", label: "Serums" },
+      { value: "vitamin-c", label: "Serums › Vitamin C" },
+    ]);
+    expect(flattenCategoryTree(undefined)).toEqual([]);
   });
 
-  it("summarises the price before and after a size is chosen", () => {
-    const product = productDetail();
-    expect(priceSummary(product, null)).toEqual({ price: 430, compareAtPrice: 480, from: true });
-    expect(priceSummary(product, product.variants[1]!)).toEqual({ price: 690, compareAtPrice: null, from: false });
-    expect(priceSummary(productDetail({ variants: [variant(), variant({ id: "b" })] }), null)?.from).toBe(false);
-    expect(priceSummary(productDetail({ variants: [] }), null)).toBeNull();
+  it("searches every level by English or Arabic name", () => {
+    expect(searchCategories(categories, "vitamin").map(({ category }) => category.slug)).toEqual(["vitamin-c"]);
+    expect(searchCategories(categories, "سيروم").map(({ category }) => category.slug)).toEqual(["serums"]);
+    expect(searchCategories(categories, "")).toHaveLength(3);
   });
 });
 
 describe("quantity", () => {
   it("limits quantity to stock and the per-line cart limit", () => {
-    expect(maxQuantityFor(variant({ availableQuantity: 3 }))).toBe(3);
-    expect(maxQuantityFor(variant({ availableQuantity: 250 }))).toBe(99);
-    expect(maxQuantityFor(variant({ stockStatus: "OUT_OF_STOCK", availableQuantity: 0 }))).toBe(1);
-    expect(maxQuantityFor(null)).toBe(1);
+    expect(maxQuantityFor(productDetail({ availableQuantity: 3 }))).toBe(3);
+    expect(maxQuantityFor(productDetail({ availableQuantity: 250 }))).toBe(99);
+    expect(maxQuantityFor(productDetail(SOLD_OUT))).toBe(1);
   });
 
   it("clamps typed values into range", () => {
@@ -80,13 +111,14 @@ describe("quantity", () => {
 });
 
 describe("images and related products", () => {
-  it("puts the primary image first, then the admin order", () => {
+  it("puts the primary image first, then the ERP order", () => {
     expect(orderedImages(productDetail().images).map((image) => image.id)).toEqual(["img-1", "img-2"]);
   });
 
-  it("asks for best sellers in the first category, or the brand when there is none", () => {
+  it("asks for best sellers in the first category, the brand, or the whole catalog", () => {
     expect(relatedProductsQuery(productDetail())).toEqual({ page: 1, limit: 5, sort: "popularity", category: "cleansers" });
     expect(relatedProductsQuery(productDetail({ categories: [] }))).toEqual({ page: 1, limit: 5, sort: "popularity", brand: "cerave" });
+    expect(relatedProductsQuery(productDetail({ categories: [], brand: null }))).toEqual({ page: 1, limit: 5, sort: "popularity" });
   });
 });
 

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BarChart3Icon, BoxesIcon, PackagePlusIcon, ShoppingBagIcon, StarIcon, type LucideIcon } from "lucide-react";
+import { BarChart3Icon, BoxesIcon, PackageIcon, RefreshCwIcon, ShoppingBagIcon, StarIcon, type LucideIcon } from "lucide-react";
 import { buttonVariants } from "@/design-system/components/buttons";
 import { usePermissionChecker } from "@/features/permissions/hooks/use-my-permissions";
 import type { Permission } from "@/lib/permissions";
@@ -14,8 +14,9 @@ const ACTIONS: Array<{
   variant: "primary" | "outline" | "violetOutline";
   permission: Permission;
 }> = [
-  { href: "/products", label: "Add product", icon: PackagePlusIcon, variant: "primary", permission: "products.create" },
-  { href: "/inventory", label: "Adjust stock", icon: BoxesIcon, variant: "outline", permission: "inventory.update" },
+  { href: "/products", label: "Browse products", icon: PackageIcon, variant: "primary", permission: "products.view" },
+  { href: "/inventory", label: "Check stock", icon: BoxesIcon, variant: "outline", permission: "inventory.view" },
+  { href: "/erp-sync", label: "ERP sync", icon: RefreshCwIcon, variant: "outline", permission: "erp.view" },
   { href: "/orders", label: "Manage orders", icon: ShoppingBagIcon, variant: "outline", permission: "orders.view" },
   { href: "/reviews", label: "Moderate reviews", icon: StarIcon, variant: "outline", permission: "reviews.moderate" },
   { href: "/analytics", label: "View analytics", icon: BarChart3Icon, variant: "violetOutline", permission: "analytics.view" },

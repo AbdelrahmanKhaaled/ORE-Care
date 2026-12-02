@@ -1,17 +1,19 @@
 import type { ProductRef, SizeUnit } from "@/types/catalog";
 
 /** Why a line cannot be checked out; `null` when it can (backend `CartItemUnavailableReason`). */
-export type CartItemUnavailableReason = "PRODUCT_UNAVAILABLE" | "VARIANT_UNAVAILABLE" | "OUT_OF_STOCK" | "INSUFFICIENT_STOCK";
+export type CartItemUnavailableReason = "PRODUCT_UNAVAILABLE" | "OUT_OF_STOCK" | "INSUFFICIENT_STOCK";
 
-/** Shapes returned by the authenticated `/cart` endpoints (backend `cart.types.ts`). */
+/** Shapes returned by the authenticated `/cart` endpoints (backend `cart.types.ts`). Lines are per product. */
 export interface CartItem {
   id: string;
-  variantId: string;
-  sku: string;
+  productId: string;
+  /** Null when INBUCO sent no SKU. */
+  sku: string | null;
   sizeValue: number | null;
   sizeUnit: SizeUnit | null;
   product: ProductRef;
-  brand: ProductRef;
+  /** Null when INBUCO sent no brand. */
+  brand: ProductRef | null;
   image: string | null;
   quantity: number;
   unitPrice: number;

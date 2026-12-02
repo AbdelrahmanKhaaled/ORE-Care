@@ -4,11 +4,7 @@ import { requireRole } from '../../common/middlewares/role.middleware.js';
 import { validate } from '../../common/middlewares/validation.middleware.js';
 import { PermissionCode } from '../permissions/permissions.catalog.js';
 import type { InventoryController } from './inventory.controller.js';
-import {
-  movementListQuerySchema,
-  stockAdjustmentSchema,
-  variantIdParamSchema,
-} from './inventory.validation.js';
+import { movementListQuerySchema, productIdParamSchema } from './inventory.validation.js';
 
 export function createInventoryRoutes(
   controller: InventoryController,
@@ -23,102 +19,42 @@ export function createInventoryRoutes(
 
   /**
    * @openapi
-   * /inventory/variants/{variantId}:
+   * /inventory/products/{productId}:
    *   get:
-   *     summary: Get stock availability of a product variant
+   *     summary: Get sellable stock of a product (ERP stock minus local reservations)
    *     tags: [Inventory]
    *     security:
    *       - BearerAuth: []
    *     parameters:
    *       - in: path
-   *         name: variantId
+   *         name: productId
    *         required: true
    *         schema:
    *           type: string
    *           format: uuid
    *     responses:
    *       200:
-   *         description: Variant inventory retrieved
+   *         description: Product inventory retrieved
    *       401:
    *         description: Unauthorized
    *       404:
-   *         description: Variant not found or inactive
+   *         description: Product not found or not active
    *       422:
-   *         description: Invalid variant ID
+   *         description: Invalid product ID
    */
-  router.get(
-    '/variants/:variantId',
-    validate({ params: variantIdParamSchema }),
-    controller.getVariantInventory,
-  );
+  router.get('/products/:productId', validate({ params: productIdParamSchema }), controller.getProductInventory);
 
   /**
    * @openapi
-   * /inventory/variants/{variantId}/adjust:
-   *   patch:
-   *     summary: Manually adjust stock of a product variant (admin only)
-   *     tags: [Inventory]
-   *     security:
-   *       - BearerAuth: []
-   *     parameters:
-   *       - in: path
-   *         name: variantId
-   *         required: true
-   *         schema:
-   *           type: string
-   *           format: uuid
-   *     requestBody:
-   *       required: true
-   *       content:
-   *         application/json:
-   *           schema:
-   *             type: object
-   *             required: [quantity, movementType]
-   *             properties:
-   *               quantity:
-   *                 type: integer
-   *                 description: Positive for RESTOCK/RETURN, signed non-zero delta for ADJUSTMENT
-   *               movementType:
-   *                 type: string
-   *                 enum: [RESTOCK, ADJUSTMENT, RETURN]
-   *               note:
-   *                 type: string
-   *                 maxLength: 255
-   *     responses:
-   *       200:
-   *         description: Stock adjusted and movement recorded
-   *       400:
-   *         description: Resulting stock would be negative or variant inactive
-   *       401:
-   *         description: Unauthorized
-   *       403:
-   *         description: Forbidden - admin role required
-   *       404:
-   *         description: Variant not found
-   *       409:
-   *         description: Concurrent inventory modification
-   *       422:
-   *         description: Validation error
-   */
-  router.patch(
-    '/variants/:variantId/adjust',
-    requireAdmin,
-    permit(PermissionCode.INVENTORY_ADJUST),
-    validate({ params: variantIdParamSchema, body: stockAdjustmentSchema }),
-    controller.adjustStock,
-  );
-
-  /**
-   * @openapi
-   * /inventory/variants/{variantId}/movements:
+   * /inventory/products/{productId}/movements:
    *   get:
-   *     summary: Get stock movement history of a product variant (admin only)
+   *     summary: Get reservation movement history of a product (admin only)
    *     tags: [Inventory]
    *     security:
    *       - BearerAuth: []
    *     parameters:
    *       - in: path
-   *         name: variantId
+   *         name: productId
    *         required: true
    *         schema:
    *           type: string
@@ -142,14 +78,14 @@ export function createInventoryRoutes(
    *       403:
    *         description: Forbidden - admin role required
    *       404:
-   *         description: Variant not found
+   *         description: Product not found
    */
   router.get(
-    '/variants/:variantId/movements',
+    '/products/:productId/movements',
     requireAdmin,
     permit(PermissionCode.INVENTORY_VIEW),
-    validate({ params: variantIdParamSchema, query: movementListQuerySchema }),
-    controller.getVariantMovements,
+    validate({ params: productIdParamSchema, query: movementListQuerySchema }),
+    controller.getProductMovements,
   );
 
   return router;

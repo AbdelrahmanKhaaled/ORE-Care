@@ -3,12 +3,25 @@ import type { PrismaClient } from '../../../database/prisma.js';
 
 export type AdminDbClient = PrismaClient | Prisma.TransactionClient;
 
+const inventorySelect = { erpAvailable: true, reservedQuantity: true, lowStockThreshold: true } as const;
+
 const productSummarySelect = {
   id: true,
+  erpExternalId: true,
   name: true,
+  nameAr: true,
+  nameEn: true,
   slug: true,
+  sku: true,
+  barcode: true,
   status: true,
   isFeatured: true,
+  regularPrice: true,
+  salePrice: true,
+  compareAtPrice: true,
+  currency: true,
+  erpUpdatedAt: true,
+  erpSyncedAt: true,
   ratingAvg: true,
   ratingCount: true,
   publishedAt: true,
@@ -17,10 +30,7 @@ const productSummarySelect = {
   deletedAt: true,
   brand: { select: { id: true, name: true } },
   images: { select: { url: true }, orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }], take: 1 },
-  variants: {
-    select: { sku: true, price: true, isActive: true, inventory: { select: { quantityOnHand: true } } },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-  },
+  inventory: { select: inventorySelect },
   categories: { select: { category: { select: { id: true, name: true } } } },
 } satisfies Prisma.ProductSelect;
 
@@ -30,6 +40,13 @@ const productDetailSelect = {
   ...productSummarySelect,
   shortDescription: true,
   description: true,
+  descriptionAr: true,
+  descriptionEn: true,
+  erpPrice: true,
+  pricesIncludeVat: true,
+  vatRate: true,
+  sizeValue: true,
+  sizeUnit: true,
   howToUse: true,
   ingredients: true,
   keyIngredient: true,
@@ -37,27 +54,15 @@ const productDetailSelect = {
     select: { id: true, url: true, altText: true, sortOrder: true, isPrimary: true },
     orderBy: [{ sortOrder: 'asc' }],
   },
-  variants: {
-    select: {
-      id: true,
-      sku: true,
-      sizeValue: true,
-      sizeUnit: true,
-      price: true,
-      compareAtPrice: true,
-      discountType: true,
-      discountValue: true,
-      discountStartDate: true,
-      discountEndDate: true,
-      isActive: true,
-      inventory: { select: { quantityOnHand: true } },
-    },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-  },
   categories: { select: { category: { select: { id: true, name: true, slug: true } } } },
+  tags: { select: { tag: { select: { id: true, name: true, slug: true } } } },
   skinTypes: { select: { skinType: { select: labelSelect } } },
   skinConcerns: { select: { skinConcern: { select: labelSelect } } },
   beautyGoals: { select: { beautyGoal: { select: labelSelect } } },
+  branchStock: {
+    select: { branchId: true, erpAvailable: true, branch: { select: { name: true } } },
+    orderBy: [{ branch: { name: 'asc' } }],
+  },
 } satisfies Prisma.ProductSelect;
 
 export type AdminProductSummaryRecord = Prisma.ProductGetPayload<{ select: typeof productSummarySelect }>;
@@ -73,39 +78,12 @@ export interface ProductListFilters {
   includeDeleted: boolean;
 }
 
-export interface ProductScalarData {
-  brandId?: string;
-  name?: string;
-  slug?: string;
-  shortDescription?: string | null;
-  description?: string | null;
+/** Local enrichment columns: the only product scalars the admin may write. */
+export interface ProductEnrichmentData {
   howToUse?: string | null;
   ingredients?: string | null;
   keyIngredient?: string | null;
-  status?: Prisma.ProductUncheckedCreateInput['status'];
   isFeatured?: boolean;
-  publishedAt?: Date | null;
-  deletedAt?: Date | null;
-}
-
-export interface VariantData {
-  sku: string;
-  sizeValue?: number | null;
-  sizeUnit?: Prisma.ProductVariantUncheckedCreateInput['sizeUnit'];
-  price: number;
-  compareAtPrice?: number | null;
-  discountType?: 'PERCENTAGE' | 'FIXED_AMOUNT' | null;
-  discountValue?: number | null;
-  discountStartDate?: Date | null;
-  discountEndDate?: Date | null;
-  isActive?: boolean;
-}
-
-export interface ImageData {
-  url: string;
-  altText?: string | null;
-  isPrimary: boolean;
-  sortOrder: number;
 }
 
 export class AdminProductsRepository {
@@ -124,8 +102,12 @@ export class AdminProductsRepository {
       ...(filters.search !== undefined && {
         OR: [
           { name: { contains: filters.search } },
+          { nameAr: { contains: filters.search } },
+          { nameEn: { contains: filters.search } },
           { slug: { contains: filters.search } },
-          { variants: { some: { sku: { contains: filters.search } } } },
+          { sku: { contains: filters.search } },
+          { barcode: { contains: filters.search } },
+          { erpExternalId: { contains: filters.search } },
         ],
       }),
     };
@@ -150,19 +132,6 @@ export class AdminProductsRepository {
 
   // ---- reference checks ----
 
-  async findBrand(id: string): Promise<{ id: string; deletedAt: Date | null } | null> {
-    return this.prisma.brand.findUnique({ where: { id }, select: { id: true, deletedAt: true } });
-  }
-
-  async findExistingCategoryIds(ids: string[]): Promise<string[]> {
-    if (ids.length === 0) return [];
-    const rows = await this.prisma.category.findMany({
-      where: { id: { in: ids }, deletedAt: null },
-      select: { id: true },
-    });
-    return rows.map((r) => r.id);
-  }
-
   async findExistingSkinTypeIds(ids: string[]): Promise<string[]> {
     if (ids.length === 0) return [];
     const rows = await this.prisma.skinType.findMany({ where: { id: { in: ids } }, select: { id: true } });
@@ -181,36 +150,10 @@ export class AdminProductsRepository {
     return rows.map((r) => r.id);
   }
 
-  async findProductBySlug(slug: string): Promise<{ id: string } | null> {
-    return this.prisma.product.findUnique({ where: { slug }, select: { id: true } });
-  }
+  // ---- writes (local enrichment only) ----
 
-  async findVariantsBySkus(skus: string[]): Promise<Array<{ id: string; sku: string; productId: string }>> {
-    if (skus.length === 0) return [];
-    return this.prisma.productVariant.findMany({
-      where: { sku: { in: skus } },
-      select: { id: true, sku: true, productId: true },
-    });
-  }
-
-  // ---- writes ----
-
-  async createProduct(
-    data: ProductScalarData & { id: string; brandId: string; name: string; slug: string },
-    db: AdminDbClient = this.prisma,
-  ): Promise<void> {
-    await db.product.create({ data, select: { id: true } });
-  }
-
-  async updateProduct(id: string, data: ProductScalarData, db: AdminDbClient = this.prisma): Promise<void> {
+  async updateEnrichment(id: string, data: ProductEnrichmentData, db: AdminDbClient = this.prisma): Promise<void> {
     await db.product.update({ where: { id }, data, select: { id: true } });
-  }
-
-  async replaceCategories(productId: string, categoryIds: string[], db: AdminDbClient = this.prisma): Promise<void> {
-    await db.productCategory.deleteMany({ where: { productId } });
-    if (categoryIds.length > 0) {
-      await db.productCategory.createMany({ data: categoryIds.map((categoryId) => ({ productId, categoryId })) });
-    }
   }
 
   async replaceSkinTypes(productId: string, skinTypeIds: string[], db: AdminDbClient = this.prisma): Promise<void> {
@@ -236,35 +179,25 @@ export class AdminProductsRepository {
     }
   }
 
-  async replaceImages(
+  /** Replaces the product's tags, creating missing tags by slug. */
+  async replaceTags(
     productId: string,
-    images: Array<ImageData & { id: string }>,
+    tags: Array<{ id: string; name: string; slug: string }>,
     db: AdminDbClient = this.prisma,
   ): Promise<void> {
-    await db.productImage.deleteMany({ where: { productId } });
-    if (images.length > 0) {
-      await db.productImage.createMany({ data: images.map((image) => ({ ...image, productId })) });
+    const tagIds: string[] = [];
+    for (const tag of tags) {
+      const row = await db.tag.upsert({
+        where: { slug: tag.slug },
+        create: { id: tag.id, name: tag.name, slug: tag.slug },
+        update: {},
+        select: { id: true },
+      });
+      tagIds.push(row.id);
     }
-  }
-
-  async createVariants(
-    productId: string,
-    variants: Array<VariantData & { id: string }>,
-    db: AdminDbClient = this.prisma,
-  ): Promise<void> {
-    if (variants.length === 0) return;
-    await db.productVariant.createMany({ data: variants.map((variant) => ({ ...variant, productId })) });
-  }
-
-  async updateVariant(id: string, data: VariantData, db: AdminDbClient = this.prisma): Promise<void> {
-    await db.productVariant.update({ where: { id }, data, select: { id: true } });
-  }
-
-  /** Deactivates the product's variants that are not in `keepIds` (never deletes: orders reference them). */
-  async deactivateVariantsExcept(productId: string, keepIds: string[], db: AdminDbClient = this.prisma): Promise<void> {
-    await db.productVariant.updateMany({
-      where: { productId, id: { notIn: keepIds } },
-      data: { isActive: false },
-    });
+    await db.productTag.deleteMany({ where: { productId } });
+    if (tagIds.length > 0) {
+      await db.productTag.createMany({ data: tagIds.map((tagId) => ({ productId, tagId })) });
+    }
   }
 }

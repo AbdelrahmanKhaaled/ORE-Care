@@ -29,6 +29,10 @@ const activeCategoryWhere = { isActive: true, deletedAt: null } satisfies Prisma
 const candidateProductSelect = {
   id: true,
   name: true,
+  nameAr: true,
+  nameEn: true,
+  sizeValue: true,
+  sizeUnit: true,
   slug: true,
   shortDescription: true,
   keyIngredient: true,
@@ -39,17 +43,19 @@ const candidateProductSelect = {
   brand: { select: { id: true, name: true, slug: true } },
   categories: {
     where: { category: activeCategoryWhere },
-    select: { category: { select: { id: true, name: true, slug: true } } },
+    select: { category: { select: { id: true, name: true, nameAr: true, nameEn: true, slug: true } } },
   },
   images: {
     select: { url: true },
     orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
     take: 1,
   },
-  variants: {
-    where: { isActive: true },
-    select: { price: true, compareAtPrice: true, inventory: { select: { quantityOnHand: true } } },
-  },
+  sku: true,
+  regularPrice: true,
+  salePrice: true,
+  compareAtPrice: true,
+  currency: true,
+  inventory: { select: { erpAvailable: true, reservedQuantity: true } },
   skinTypes: { select: { skinTypeId: true } },
   skinConcerns: { select: { skinConcernId: true } },
   beautyGoals: { select: { beautyGoal: { select: labelSelect } } },
@@ -83,7 +89,7 @@ export class RecommendationsRepository {
   }
 
   /**
-   * ACTIVE, non-deleted products with at least one active variant that relate to
+   * ACTIVE, non-deleted products that relate to
    * at least one of the target skin types, concerns or goals.
    */
   async getCandidateProducts(
@@ -108,7 +114,6 @@ export class RecommendationsRepository {
     const where: Prisma.ProductWhereInput = {
       status: ProductStatus.ACTIVE,
       deletedAt: null,
-      variants: { some: { isActive: true } },
       OR: relevance,
       ...(filters.categorySlugs !== undefined && {
         categories: { some: { category: { slug: { in: filters.categorySlugs }, ...activeCategoryWhere } } },

@@ -138,7 +138,7 @@ export interface ServiceMocks {
     updateOrderStatus: Mock;
     cancelOrderAsAdmin: Mock;
   };
-  inventoryService: { adjustStock: Mock; getVariantMovements: Mock };
+  inventoryService: { getProductMovements: Mock };
   reviewsService: { moderateReview: Mock };
 }
 
@@ -151,7 +151,7 @@ export function createServiceMocks(): ServiceMocks {
       updateOrderStatus: vi.fn(),
       cancelOrderAsAdmin: vi.fn(),
     },
-    inventoryService: { adjustStock: vi.fn(), getVariantMovements: vi.fn() },
+    inventoryService: { getProductMovements: vi.fn() },
     reviewsService: { moderateReview: vi.fn() },
   };
 }

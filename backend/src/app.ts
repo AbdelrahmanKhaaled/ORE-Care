@@ -16,6 +16,19 @@ import type { Env } from '@/config/env.js';
 import { createOpenApiSpec } from '@/config/swagger.js';
 import type { PrismaClient } from '@/database/prisma.js';
 import { createAdminModule } from '@/modules/admin/admin.module.js';
+import { createPermissionGuard } from '@/common/middlewares/permission.middleware.js';
+import { createErpModule } from '@/modules/erp/erp.module.js';
+import type { InbucoCatalogSource } from '@/modules/erp/inbuco.client.js';
+import {
+  InbucoNotificationService,
+  notificationConfigFromEnv,
+  type NotificationConfig,
+} from '@/modules/erp/inbuco.notifications.js';
+import { OrderEventBus } from '@/modules/orders/order-events.js';
+
+/** The single INBUCO notifications address (register it in INBUCO as the store's notifications URL). */
+export const INBUCO_NOTIFICATIONS_PATH = '/integrations/inbuco/notifications';
+import { PermissionsRepository } from '@/modules/permissions/permissions.repository.js';
 import { createAuditModule } from '@/modules/audit/audit.module.js';
 import { createAuthModule } from '@/modules/auth/auth.module.js';
 import { createOtpSender } from '@/modules/auth/otp-sender.js';
@@ -48,9 +61,17 @@ export interface AppDependencies {
   prisma: PrismaClient;
   /** Socket.IO gateway for live notifications; attached to the HTTP server by `server.ts`. */
   realtime?: RealtimeGateway;
+  /** INBUCO storefront reads (defaults to the client configured from the environment). */
+  erpSource?: InbucoCatalogSource;
+  /** INBUCO notification credentials (defaults to INBUCO_NOTIFY_KEY / INBUCO_WEBHOOK_SECRET / INBUCO_CONNECTION_ID). */
+  notificationConfig?: NotificationConfig;
+  /** Internal order events (order.preparing is the boundary for the future Shipment Gateway). */
+  orderEvents?: OrderEventBus;
 }
 
-export function createApp({ config, appInfo, prisma, realtime, orderIntegration, shippingClient }: AppDependencies): Express {
+export function createApp({
+  config, appInfo, prisma, realtime, orderIntegration, shippingClient, erpSource, notificationConfig, orderEvents = new OrderEventBus(),
+}: AppDependencies): Express {
   const app = express();
 
   // Basic security and proxy configuration
@@ -61,6 +82,12 @@ export function createApp({ config, appInfo, prisma, realtime, orderIntegration,
   app.use(helmet());
   app.use(cors(createCorsOptions(config.CORS_ORIGINS)));
   app.use(requestLoggerMiddleware);
+  // INBUCO notifications need the RAW body (x-signature is an HMAC of the exact bytes), so they are mounted before the
+  // JSON parser. Their handler is attached below, once the services exist.
+  const inbucoNotifications = Router();
+  for (const prefix of new Set([config.API_PREFIX, '/api'])) {
+    app.use(`${prefix}${INBUCO_NOTIFICATIONS_PATH}`, express.raw({ type: () => true, limit: '10mb' }), inbucoNotifications);
+  }
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
@@ -201,6 +228,17 @@ export function createApp({ config, appInfo, prisma, realtime, orderIntegration,
     uploads: { directory: config.UPLOADS_DIR, publicBaseUrl: config.PUBLIC_BASE_URL },
   });
 
+  const erpModule = createErpModule({
+    database: prisma, permit: createPermissionGuard(new PermissionsRepository(prisma)), ...(erpSource && { source: erpSource }),
+  });
+  const notificationService = new InbucoNotificationService(prisma, erpModule.service, ordersModule.service, orderEvents,
+    notificationConfig ?? notificationConfigFromEnv());
+  inbucoNotifications.post('/', async (req, res) => {
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const { httpStatus, body } = await notificationService.handle(raw, req.headers);
+    res.status(httpStatus).json(body);
+  });
+
   const apiRouter = Router();
   apiRouter.use('/health', healthModule.router);
   apiRouter.use('/auth', authModule.router);
@@ -218,6 +256,7 @@ export function createApp({ config, appInfo, prisma, realtime, orderIntegration,
   apiRouter.use('/products', reviewsModule.productRouter);
   apiRouter.use('/notifications', notificationsModule.router);
   apiRouter.use('/banners', bannersModule.router);
+  apiRouter.use('/admin/erp', erpModule.router);
   apiRouter.use('/admin', adminModule.router);
 
   // Mount API router under configured prefix (e.g. /api/v1)
@@ -240,6 +279,7 @@ export function createApp({ config, appInfo, prisma, realtime, orderIntegration,
     app.use('/api/products', reviewsModule.productRouter);
     app.use('/api/notifications', notificationsModule.router);
     app.use('/api/banners', bannersModule.router);
+    app.use('/api/admin/erp', erpModule.router);
     app.use('/api/admin', adminModule.router);
   }
 

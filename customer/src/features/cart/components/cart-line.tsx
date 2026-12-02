@@ -30,7 +30,7 @@ function quantityErrorText(error: unknown): string {
     case "stock":
       return problem.available > 0
         ? `Only ${problem.available} available right now. Your cart has been refreshed.`
-        : "This size just sold out. Your cart has been refreshed.";
+        : "This product just sold out. Your cart has been refreshed.";
     case "limit":
       return `You can order up to ${MAX_QUANTITY_PER_LINE} of one item.`;
     case "gone":
@@ -59,7 +59,7 @@ export function CartLine({ item, onRemove, eager = false }: CartLineProps) {
   const queued = useRef<number | null>(null);
 
   const size = cartItemSize(item);
-  const label = `${item.product.name}, ${size}`;
+  const label = size ? `${item.product.name}, ${size}` : item.product.name;
   const max = maxQuantityForItem(item);
   const quantity = target ?? item.quantity;
   const editable = canEditQuantity(item);
@@ -127,7 +127,9 @@ export function CartLine({ item, onRemove, eager = false }: CartLineProps) {
         <div className="flex min-w-0 flex-1 flex-col gap-2.5">
           <div className="flex items-start gap-2">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <p className="truncate text-xs font-semibold tracking-wide text-muted uppercase">{item.brand.name}</p>
+              {item.brand ? (
+                <p className="truncate text-xs font-semibold tracking-wide text-muted uppercase">{item.brand.name}</p>
+              ) : null}
               <h3 id={`cart-line-${item.id}`} className="text-[0.9375rem] leading-snug font-bold text-ink sm:text-base">
                 <Link
                   href={productHref(item.product.slug)}
@@ -136,20 +138,28 @@ export function CartLine({ item, onRemove, eager = false }: CartLineProps) {
                   {item.product.name}
                 </Link>
               </h3>
-              <p className="flex flex-wrap gap-x-2 text-xs text-muted">
-                <span>
-                  <span className="sr-only">Size: </span>
-                  {size}
-                </span>
-                <span className="break-all">
-                  <span aria-hidden="true" className="mr-2">
-                    •
-                  </span>
-                  <span className="sr-only">SKU: </span>
-                  <span aria-hidden="true">SKU </span>
-                  {item.sku}
-                </span>
-              </p>
+              {size || item.sku ? (
+                <p className="flex flex-wrap gap-x-2 text-xs text-muted">
+                  {size ? (
+                    <span>
+                      <span className="sr-only">Size: </span>
+                      {size}
+                    </span>
+                  ) : null}
+                  {item.sku ? (
+                    <span className="break-all">
+                      {size ? (
+                        <span aria-hidden="true" className="mr-2">
+                          •
+                        </span>
+                      ) : null}
+                      <span className="sr-only">SKU: </span>
+                      <span aria-hidden="true">SKU </span>
+                      {item.sku}
+                    </span>
+                  ) : null}
+                </p>
+              ) : null}
             </div>
             <Button
               variant="ghost"

@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { AppError } from '../../common/errors/AppError.js';
+import { SHIPMENT_REFERENCE_MESSAGE, SHIPMENT_REFERENCE_PATTERN } from '../../common/utils/shipment-reference.js';
 import { requireRole } from '../../common/middlewares/role.middleware.js';
 import { getValidated, validate } from '../../common/middlewares/validation.middleware.js';
 import { sendSuccess } from '../../common/utils/response.js';
@@ -24,7 +25,9 @@ const villagesQuery = searchQuery.extend({
 });
 const measure = z.number().positive().max(100_000).optional();
 export const shipmentQuoteSchema = z.object({
-  originBranchId: z.uuid().optional(),
+  originBranchId: z.uuid({ error: 'Select the shipping branch' }),
+  shipmentReference: z.string({ error: 'Shipment reference is required' }).trim()
+    .regex(SHIPMENT_REFERENCE_PATTERN, SHIPMENT_REFERENCE_MESSAGE),
   originRegionId: providerId('Origin region'),
   destinationRegionId: providerId('Destination region'),
   destinationCityId: providerId('Destination city'),

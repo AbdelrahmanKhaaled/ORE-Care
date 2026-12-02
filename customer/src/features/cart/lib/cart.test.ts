@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   canEditQuantity,
+  cartItemLabel,
   cartItemSize,
   cartMutationProblem,
   cartSavings,
@@ -17,7 +18,9 @@ import { ApiError } from "@/types/api-error";
 describe("cart helpers", () => {
   it("labels sizes and caps the stepper at stock and the per-line limit", () => {
     expect(cartItemSize(cartItem())).toBe("236 ml");
-    expect(cartItemSize(cartItem({ sizeValue: null, sizeUnit: null }))).toBe("Standard");
+    expect(cartItemSize(cartItem({ sizeValue: null, sizeUnit: null }))).toBeNull();
+    expect(cartItemLabel(cartItem())).toBe("Hydrating Cleanser (236 ml)");
+    expect(cartItemLabel(cartItem({ sizeValue: null, sizeUnit: null }))).toBe("Hydrating Cleanser");
     expect(maxQuantityForItem(cartItem({ availableQuantity: 4 }))).toBe(4);
     expect(maxQuantityForItem(cartItem({ availableQuantity: 500 }))).toBe(99);
     expect(maxQuantityForItem(cartItem({ availableQuantity: 0 }))).toBe(1);
@@ -40,7 +43,6 @@ describe("cart helpers", () => {
     const gone = cartItem({ isAvailable: false, unavailableReason: "PRODUCT_UNAVAILABLE" });
     expect(unavailableMessage(gone)).toMatch(/no longer available/);
     expect(canEditQuantity(gone)).toBe(false);
-    expect(unavailableMessage(cartItem({ unavailableReason: "VARIANT_UNAVAILABLE" }))).toMatch(/size is no longer sold/);
     expect(unavailableMessage(cartItem({ unavailableReason: "OUT_OF_STOCK" }))).toMatch(/sold out/);
     expect(unavailableMessage(cartItem())).toBeNull();
   });

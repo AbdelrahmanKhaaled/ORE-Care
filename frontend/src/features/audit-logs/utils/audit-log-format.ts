@@ -77,12 +77,9 @@ export function toAuditQuery(
 }
 
 const ENTITY_ROUTES: Record<string, { path: (id: string) => string; permission: Permission }> = {
-  Product: { path: (id) => `/products/${id}`, permission: "products.update" },
-  Category: { path: (id) => `/categories/${id}`, permission: "categories.update" },
-  Brand: { path: (id) => `/brands/${id}`, permission: "brands.update" },
+  Product: { path: (id) => `/products/${id}`, permission: "products.view" },
   Order: { path: (id) => `/orders/${id}`, permission: "orders.view" },
   User: { path: (id) => `/users/${id}`, permission: "users.view" },
-  ProductVariant: { path: (id) => `/inventory/${id}`, permission: "inventory.view" },
   Coupon: { path: (id) => `/coupons/${id}`, permission: "coupons.view" },
 };
 
@@ -95,7 +92,7 @@ export function auditEntityRoute(log: Pick<AuditLogItem, "entityType" | "entityI
 
 export function auditEntityLabel(log: Pick<AuditLogItem, "entityType" | "entityId">): string {
   if (!log.entityType) return "—";
-  const type = log.entityType === "ProductVariant" ? "Variant" : log.entityType.replace(/([a-z])([A-Z])/g, "$1 $2");
+  const type = log.entityType.replace(/([a-z])([A-Z])/g, "$1 $2");
   return log.entityId ? `${type} · ${log.entityId.slice(0, 8)}` : type;
 }
 

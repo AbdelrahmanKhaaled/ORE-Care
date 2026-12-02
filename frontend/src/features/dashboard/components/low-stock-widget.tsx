@@ -29,7 +29,7 @@ export function LowStockWidget({
           icon={AlertCircleIcon}
           tone="amber"
           title="Stock Alerts"
-          description="Variants at or below their threshold"
+          description="Products with sellable stock at or below their threshold"
           action={
             !isLoading && count > 0 ? (
               <StatusBadge variant="lowStock" dot={false}>
@@ -43,24 +43,26 @@ export function LowStockWidget({
           {isLoading ? (
             <SkeletonList rows={3} />
           ) : items.length === 0 ? (
-            <EmptyState compact icon={PackageCheckIcon} title="Stock is healthy" description="No variant is below its restock threshold." />
+            <EmptyState compact icon={PackageCheckIcon} title="Stock is healthy" description="No product is below its stock threshold." />
           ) : (
             <ul className="divide-y divide-border/50">
               {items.slice(0, 5).map((item) => (
-                <li key={item.variantId} className="flex items-center justify-between gap-3 py-2.5">
+                <li key={item.productId} className="flex items-center justify-between gap-3 py-2.5">
                   <div className="flex min-w-0 flex-col">
                     <span className="truncate text-xs font-semibold text-foreground">{item.productName}</span>
-                    <span className="font-mono text-[10px] text-muted-foreground">SKU {item.sku}</span>
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      {item.sku ? `SKU ${item.sku}` : "No SKU"} · ERP {item.erpAvailable} · reserved {item.reservedQuantity}
+                    </span>
                   </div>
                   <span
                     className={cn(
                       "shrink-0 rounded-md px-2 py-0.5 text-xs font-bold tabular-nums",
-                      item.quantityOnHand === 0
+                      item.sellable === 0
                         ? "bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-400"
                         : "bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-400"
                     )}
                   >
-                    {item.quantityOnHand === 0 ? "Out" : `${item.quantityOnHand} left`}
+                    {item.sellable === 0 ? "Out" : `${item.sellable} sellable`}
                   </span>
                 </li>
               ))}
@@ -74,7 +76,7 @@ export function LowStockWidget({
           href="/inventory"
           className={cn(buttonVariants({ variant: "outline", size: "xs" }), "w-full justify-between")}
         >
-          Manage inventory
+          View inventory
           <ArrowRightIcon className="size-3.5" aria-hidden="true" />
         </Link>
       </Can>

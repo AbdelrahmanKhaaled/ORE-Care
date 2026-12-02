@@ -3,17 +3,17 @@ import type {
   BrandDetail,
   BrandSummary,
   CategoryDetail,
-  CategorySummary,
+  CategoryTreeNode,
   Paginated,
   ProductDetail,
   ProductListItem,
   ProductQuery,
 } from "@/types/catalog";
 
-/** `GET /catalog/categories` */
-export async function listCategories(): Promise<CategorySummary[]> {
+/** `GET /catalog/categories`: the ERP category tree (root categories with nested `children`). */
+export async function listCategories(): Promise<CategoryTreeNode[]> {
   const response = await api.get("/catalog/categories");
-  return unwrap<CategorySummary[]>(response.data);
+  return unwrap<CategoryTreeNode[]>(response.data);
 }
 
 /** `GET /catalog/categories/:slug` */

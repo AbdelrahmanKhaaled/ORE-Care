@@ -7,6 +7,7 @@ import { AI_ANALYSIS_HREF } from "@/config/navigation";
 import { PageIntro } from "@/features/catalog/components/page-intro";
 import { ProductBrowser } from "@/features/catalog/components/product-browser";
 import { useBrands, useCategories } from "@/features/catalog/hooks/use-catalog";
+import { categoryFilterOptions } from "@/features/catalog/lib/category-tree";
 
 const POPULAR_SEARCHES = [
   "Cleansers",
@@ -75,7 +76,7 @@ export function SearchView() {
         <ProductBrowser
           categoryOptions={[
             { value: null, label: "All" },
-            ...(categories.data ?? []).map((category) => ({ value: category.slug, label: category.name })),
+            ...categoryFilterOptions(categories.data),
           ]}
           brandOptions={[{ value: null, label: "All brands" }, ...(brands.data ?? []).map((brand) => ({ value: brand.slug, label: brand.name }))]}
           searchPlaceholder="Search products, ingredients…"

@@ -1,18 +1,19 @@
 import type { Prisma } from '../../../generated/prisma/client.js';
-import { OrderStatus, UserRole } from '../../../generated/prisma/enums.js';
+import { OrderStatus, ProductStatus, UserRole } from '../../../generated/prisma/enums.js';
 import type { PrismaClient } from '../../../database/prisma.js';
+import { findProductIdsBySellable } from '../inventory/inventory.repository.js';
 
 /** Orders whose revenue is realised. */
 export const COMPLETED_ORDER_STATUSES = [OrderStatus.DELIVERED, OrderStatus.PICKED_UP];
 
-const lowStockVariantSelect = {
+const lowStockProductSelect = {
   id: true,
+  name: true,
   sku: true,
-  product: { select: { id: true, name: true } },
-  inventory: { select: { quantityOnHand: true, lowStockThreshold: true } },
-} satisfies Prisma.ProductVariantSelect;
+  inventory: { select: { erpAvailable: true, reservedQuantity: true, lowStockThreshold: true } },
+} satisfies Prisma.ProductSelect;
 
-export type LowStockVariantRecord = Prisma.ProductVariantGetPayload<{ select: typeof lowStockVariantSelect }>;
+export type LowStockProductRecord = Prisma.ProductGetPayload<{ select: typeof lowStockProductSelect }>;
 
 export class DashboardRepository {
   constructor(private readonly prisma: PrismaClient) {}
@@ -35,27 +36,25 @@ export class DashboardRepository {
   }
 
   /**
-   * Active variants of non-deleted products whose stock is at or below their
-   * threshold (variants without an inventory record have no stock).
+   * Active, non-deleted products whose sellable stock (ERP availability minus reservations) is at or
+   * below their threshold. Products without an inventory record have no stock.
    */
-  async getLowStockVariants(take: number): Promise<{ items: LowStockVariantRecord[]; total: number }> {
-    const where: Prisma.ProductVariantWhereInput = {
-      isActive: true,
-      product: { deletedAt: null },
-      OR: [
-        { inventory: null },
-        { inventory: { quantityOnHand: { lte: this.prisma.inventory.fields.lowStockThreshold } } },
-      ],
+  async getLowStockProducts(take: number): Promise<{ items: LowStockProductRecord[]; total: number }> {
+    const ids = await findProductIdsBySellable(this.prisma, 'lowOrOut');
+    const where: Prisma.ProductWhereInput = {
+      status: ProductStatus.ACTIVE,
+      deletedAt: null,
+      OR: [{ inventory: null }, { id: { in: ids } }],
     };
 
     const [items, total] = await Promise.all([
-      this.prisma.productVariant.findMany({
+      this.prisma.product.findMany({
         where,
-        orderBy: [{ inventory: { quantityOnHand: 'asc' } }, { sku: 'asc' }],
+        orderBy: [{ inventory: { erpAvailable: 'asc' } }, { name: 'asc' }],
         take,
-        select: lowStockVariantSelect,
+        select: lowStockProductSelect,
       }),
-      this.prisma.productVariant.count({ where }),
+      this.prisma.product.count({ where }),
     ]);
 
     return { items, total };

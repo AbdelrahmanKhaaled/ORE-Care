@@ -3,12 +3,12 @@
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import {
   getInventory,
-  getStockMovements,
+  getProductMovements,
   type InventoryListQuery,
   type MovementListQuery,
 } from "@/services/api/inventory.api";
 import { adminKeys } from "@/lib/query-keys";
-import type { PaginatedResult, InventoryItem, VariantMovementsResponse } from "@/types/admin";
+import type { PaginatedResult, InventoryItem, ProductMovementsResponse } from "@/types/admin";
 
 export function useInventory(query: InventoryListQuery) {
   return useQuery<PaginatedResult<InventoryItem>>({
@@ -25,7 +25,7 @@ const SUMMARY_QUERIES: Array<{ key: "total" | "low" | "out"; query: InventoryLis
   { key: "out", query: { page: 1, limit: 1, stockStatus: "out" } },
 ];
 
-/** Variant counts per stock bucket, read from the list endpoint's pagination totals. */
+/** Product counts per stock bucket, read from the list endpoint's pagination totals. */
 export function useInventorySummary() {
   return useQueries({
     queries: SUMMARY_QUERIES.map(({ query }) => ({
@@ -44,11 +44,11 @@ export function useInventorySummary() {
   });
 }
 
-export function useInventoryMovements(variantId: string | null, query: MovementListQuery) {
-  return useQuery<VariantMovementsResponse>({
-    queryKey: adminKeys.inventory.movements(variantId, query),
-    queryFn: () => getStockMovements(variantId as string, query),
-    enabled: Boolean(variantId),
+export function useInventoryMovements(productId: string | null, query: MovementListQuery) {
+  return useQuery<ProductMovementsResponse>({
+    queryKey: adminKeys.inventory.movements(productId, query),
+    queryFn: () => getProductMovements(productId as string, query),
+    enabled: Boolean(productId),
     placeholderData: keepPreviousData,
   });
 }

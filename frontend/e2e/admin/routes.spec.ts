@@ -9,6 +9,8 @@ const ALL_MODULES = [
   "Categories",
   "Brands",
   "Inventory",
+  "Branches",
+  "ERP Sync",
   "Orders",
   "Users",
   "Reviews",
@@ -26,10 +28,8 @@ test.describe("Admin routes as SUPER_ADMIN (real API)", () => {
   test.beforeAll(async () => {
     api = await Api.admin(SUPER_ADMIN);
     ids.product = (await api.data("/admin/products?limit=1")).items[0].id;
-    ids.category = (await api.data("/admin/categories?limit=1")).items[0].id;
-    ids.brand = (await api.data("/admin/brands?limit=1")).items[0].id;
     ids.order = (await api.data("/admin/orders?limit=1")).items[0].id;
-    ids.variant = (await api.data("/admin/inventory?limit=1")).items[0].variantId;
+    ids.inventory = (await api.data("/admin/inventory?limit=1")).items[0].productId;
     ids.user = (await api.data("/admin/users?limit=1&role=CUSTOMER")).items[0].id;
   });
 
@@ -53,18 +53,15 @@ test.describe("Admin routes as SUPER_ADMIN (real API)", () => {
   const routes: Array<{ path: (ids: Record<string, string>) => string; heading?: RegExp }> = [
     { path: () => "/", heading: /dashboard|welcome|overview/i },
     { path: () => "/products", heading: /^Products$/ },
-    { path: () => "/products/create", heading: /add product|new product|create product/i },
     { path: (i) => `/products/${i.product}` },
     { path: () => "/categories", heading: /^Categories$/ },
-    { path: () => "/categories/create", heading: /add category|new category|create category/i },
-    { path: (i) => `/categories/${i.category}` },
     { path: () => "/brands", heading: /^Brands$/ },
-    { path: () => "/brands/create", heading: /^Add brand$/ },
-    { path: (i) => `/brands/${i.brand}`, heading: /^Edit / },
+    { path: () => "/branches", heading: /^Branches$/ },
+    { path: () => "/erp-sync", heading: /^ERP Sync$/ },
     { path: () => "/orders", heading: /^Orders$/ },
     { path: (i) => `/orders/${i.order}` },
     { path: () => "/inventory", heading: /^Inventory$/ },
-    { path: (i) => `/inventory/${i.variant}` },
+    { path: (i) => `/inventory/${i.inventory}` },
     { path: () => "/users", heading: /^Users$/ },
     { path: (i) => `/users/${i.user}` },
     { path: () => "/reviews", heading: /^Reviews$/ },
@@ -75,7 +72,7 @@ test.describe("Admin routes as SUPER_ADMIN (real API)", () => {
   ];
 
   for (const route of routes) {
-    test(`opens ${route.path({ product: ":id", category: ":id", brand: ":id", order: ":id", variant: ":variantId", user: ":id" })} by direct URL with real data`, async ({ page }, testInfo) => {
+    test(`opens ${route.path({ product: ":id", order: ":id", inventory: ":productId", user: ":id" })} by direct URL with real data`, async ({ page }, testInfo) => {
       const problems = watchPage(page);
       await signIn(page, SUPER_ADMIN);
       const path = route.path(ids);

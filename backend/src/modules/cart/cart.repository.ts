@@ -3,7 +3,7 @@ import type { PrismaClient } from '../../database/prisma.js';
 
 export type CartRecord = Pick<Cart, 'id' | 'userId' | 'couponId'>;
 
-export type CartItemOwnership = Pick<CartItem, 'id' | 'cartId' | 'variantId' | 'quantity'> & {
+export type CartItemOwnership = Pick<CartItem, 'id' | 'cartId' | 'productId' | 'quantity'> & {
   cart: Pick<Cart, 'userId'>;
 };
 
@@ -15,38 +15,29 @@ const cartSelect = {
 
 export const cartItemDetailSelect = {
   id: true,
-  variantId: true,
+  productId: true,
   quantity: true,
-  variant: {
+  product: {
     select: {
       id: true,
+      name: true,
+      slug: true,
       sku: true,
       sizeValue: true,
       sizeUnit: true,
-      price: true,
+      regularPrice: true,
+      salePrice: true,
       compareAtPrice: true,
-      discountType: true,
-      discountValue: true,
-      discountStartDate: true,
-      discountEndDate: true,
-      isActive: true,
+      status: true,
+      deletedAt: true,
       inventory: {
-        select: { quantityOnHand: true },
+        select: { erpAvailable: true, reservedQuantity: true },
       },
-      product: {
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          status: true,
-          deletedAt: true,
-          brand: { select: { id: true, name: true, slug: true } },
-          images: {
-            select: { url: true },
-            orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
-            take: 1,
-          },
-        },
+      brand: { select: { id: true, name: true, slug: true } },
+      images: {
+        select: { url: true },
+        orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+        take: 1,
       },
     },
   },
@@ -81,7 +72,7 @@ export class CartRepository {
   }
 
   /**
-   * Retrieves all items of a cart with the variant, product, primary image and stock needed for display.
+   * Retrieves all items of a cart with the product, primary image and stock needed for display.
    */
   async getCartItems(cartId: string): Promise<CartItemDetail[]> {
     return this.prisma.cartItem.findMany({
@@ -100,7 +91,7 @@ export class CartRepository {
       select: {
         id: true,
         cartId: true,
-        variantId: true,
+        productId: true,
         quantity: true,
         cart: { select: { userId: true } },
       },
@@ -108,14 +99,14 @@ export class CartRepository {
   }
 
   /**
-   * Finds the cart line of a given variant within a cart.
+   * Finds the cart line of a given product within a cart.
    */
-  async getCartItemByVariantId(
+  async getCartItemByProductId(
     cartId: string,
-    variantId: string,
+    productId: string,
   ): Promise<Pick<CartItem, 'id' | 'quantity'> | null> {
     return this.prisma.cartItem.findUnique({
-      where: { cartId_variantId: { cartId, variantId } },
+      where: { cartId_productId: { cartId, productId } },
       select: { id: true, quantity: true },
     });
   }
@@ -126,7 +117,7 @@ export class CartRepository {
    */
   async addCartItem(
     cartId: string,
-    line: { id: string; variantId: string; quantity: number },
+    line: { id: string; productId: string; quantity: number },
     addedAt: Date,
   ): Promise<void> {
     await this.prisma.cart.update({

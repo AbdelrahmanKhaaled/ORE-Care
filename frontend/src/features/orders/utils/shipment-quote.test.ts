@@ -7,14 +7,14 @@ const quote: ShipmentQuote = {
   status: "VALID", usable: true, quotedAt: "2026-11-08T10:00:00Z", expiresAt: "2026-11-09T10:00:00Z", currency: null, lastError: null,
   configuration: {
     request: { originRegionId: 610, destinationRegionId: 610, destinationVillageId: 418454, weight: 1.5 },
-    origin: { region: label(610, "Riyadh"), branch: null },
+    origin: { region: label(610, "Riyadh"), branch: { id: "branch-1", name: "Main", addressLine: null, erpExternalId: "b7a2" } },
     destination: { region: label(610, "Riyadh"), city: label(8455, "Central"), village: label(418454, "Olaya") },
     parcelType: null, serviceType: null, vehicleType: null,
   },
 };
 const order = (q: ShipmentQuote | null, overrides: Partial<OrderDetail> = {}) => ({
   fulfillmentType: "DELIVERY", status: "PENDING",
-  shipment: q ? { quote: q } as OrderDetail["shipment"] : null, ...overrides,
+  shipment: q ? { quote: q, reference: "ABCD1234" } as OrderDetail["shipment"] : null, ...overrides,
 }) as Pick<OrderDetail, "fulfillmentType" | "status" | "shipment">;
 
 describe("shipment quote helpers", () => {
@@ -22,20 +22,34 @@ describe("shipment quote helpers", () => {
     const result = toQuoteRequest({ ...EMPTY_SHIPMENT_FORM, originRegionId: 610, weight: "-1" });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(Object.keys(result.errors).sort()).toEqual(
-      ["destinationCityId", "destinationRegionId", "destinationVillageId", "weight"]);
+      ["destinationCityId", "destinationRegionId", "destinationVillageId", "originBranchId", "shipmentReference", "weight"]);
+  });
+
+  it.each(["ABC1234", "ABCDE1234", "ABCD123", "ABCD12345", "1234ABCD", "AB-1234", "ABCD-1234", "ABCD 1234"])(
+    "rejects the shipment reference %s", (shipmentReference) => {
+      const result = toQuoteRequest({ ...formFromQuote(quote, {}, "ABCD1234"), shipmentReference });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(Object.keys(result.errors)).toEqual(["shipmentReference"]);
+    });
+
+  it("accepts a 4+4 reference and sends it upper-case", () => {
+    const result = toQuoteRequest({ ...formFromQuote(quote, {}, "ABCD1234"), shipmentReference: " abcd1234 " });
+    expect(result.ok && result.value.shipmentReference).toBe("ABCD1234");
   });
 
   it("builds a request without empty optional fields", () => {
-    const result = toQuoteRequest(formFromQuote(quote));
-    expect(result).toEqual({ ok: true, value: {
+    const result = toQuoteRequest(formFromQuote(quote, {}, "ABCD1234"));
+    expect(result).toEqual({ ok: true, value: { originBranchId: "branch-1", shipmentReference: "ABCD1234",
       originRegionId: 610, destinationRegionId: 610, destinationCityId: 8455, destinationVillageId: 418454, weight: 1.5 } });
   });
 
   it("detects changed inputs against the saved quote", () => {
-    const form = formFromQuote(quote);
-    expect(isFormDirty(form, quote)).toBe(false);
-    expect(isFormDirty({ ...form, weight: "1.50" }, quote)).toBe(false);
-    expect(isFormDirty({ ...form, destinationVillageId: 1 }, quote)).toBe(true);
+    const form = formFromQuote(quote, {}, "ABCD1234");
+    expect(isFormDirty(form, quote, "ABCD1234")).toBe(false);
+    expect(isFormDirty({ ...form, shipmentReference: "abcd1234" }, quote, "ABCD1234")).toBe(false);
+    expect(isFormDirty({ ...form, shipmentReference: "WXYZ9876" }, quote, "ABCD1234")).toBe(true);
+    expect(isFormDirty({ ...form, weight: "1.50" }, quote, "ABCD1234")).toBe(false);
+    expect(isFormDirty({ ...form, destinationVillageId: 1 }, quote, "ABCD1234")).toBe(true);
     expect(isFormDirty(form, { ...quote, status: "FAILED" })).toBe(true);
   });
 
@@ -45,6 +59,7 @@ describe("shipment quote helpers", () => {
     expect(confirmBlockedReason(order({ ...quote, usable: false }), false)).toMatch(/expired/);
     expect(confirmBlockedReason(order(quote), true)).toMatch(/changed/);
     expect(confirmBlockedReason(order(quote), false)).toBeUndefined();
+    expect(confirmBlockedReason(order(quote, { shipment: { quote, reference: null } as OrderDetail["shipment"] }), false)).toMatch(/reference/);
   });
 
   it("never blocks pickup orders or non-pending orders", () => {

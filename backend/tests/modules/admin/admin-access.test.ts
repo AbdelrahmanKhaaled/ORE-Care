@@ -12,20 +12,13 @@ const ADMIN_ROUTES: Array<['get' | 'post' | 'patch' | 'delete', string]> = [
   ['get', '/dashboard'],
   ['get', '/analytics'],
   ['get', '/products'],
-  ['post', '/products'],
   ['get', `/products/${ID}`],
   ['patch', `/products/${ID}`],
-  ['delete', `/products/${ID}`],
   ['get', '/categories'],
-  ['post', '/categories'],
   ['get', `/categories/${ID}`],
-  ['patch', `/categories/${ID}`],
-  ['delete', `/categories/${ID}`],
   ['get', '/brands'],
-  ['post', '/brands'],
   ['get', `/brands/${ID}`],
-  ['patch', `/brands/${ID}`],
-  ['delete', `/brands/${ID}`],
+  ['get', '/branches'],
   ['get', '/orders'],
   ['get', `/orders/${ID}`],
   ['patch', `/orders/${ID}/status`],
@@ -34,19 +27,31 @@ const ADMIN_ROUTES: Array<['get' | 'post' | 'patch' | 'delete', string]> = [
   ['patch', `/users/${ID}/status`],
   ['get', '/inventory'],
   ['get', `/inventory/${ID}/movements`],
-  ['patch', `/inventory/${ID}/adjust`],
   ['get', '/reviews'],
   ['patch', `/reviews/${ID}/status`],
   ['get', '/carts/abandoned'],
   ['get', `/carts/abandoned/${ID}`],
 ];
 
+/** ERP-owned data has no write endpoints: these no longer exist (404 for an authorised admin). */
+const REMOVED_ROUTES: Array<['post' | 'patch' | 'delete', string]> = [
+  ['post', '/products'],
+  ['delete', `/products/${ID}`],
+  ['post', '/categories'],
+  ['patch', `/categories/${ID}`],
+  ['delete', `/categories/${ID}`],
+  ['post', '/brands'],
+  ['patch', `/brands/${ID}`],
+  ['delete', `/brands/${ID}`],
+  ['patch', `/inventory/${ID}/adjust`],
+];
+
 function stubEmptyDashboard(db: PrismaStub) {
   db.user!.count!.mockResolvedValue(0);
   db.order!.groupBy!.mockResolvedValue([]);
   db.order!.aggregate!.mockResolvedValue({ _sum: { totalAmount: null } });
-  db.productVariant!.findMany!.mockResolvedValue([]);
-  db.productVariant!.count!.mockResolvedValue(0);
+  db.product!.findMany!.mockResolvedValue([]);
+  db.product!.count!.mockResolvedValue(0);
   db.order!.findMany!.mockResolvedValue([]);
   db.order!.count!.mockResolvedValue(0);
 }
@@ -84,6 +89,17 @@ describe('Admin Module – access control & dashboard', () => {
 
       expect(res.status).toBe(403);
       expect(res.body.success).toBe(false);
+    });
+
+    it.each(REMOVED_ROUTES)('%s %s no longer exists (404 for an admin, 403 for a customer)', async (method, path) => {
+      const asAdmin = await request(app)[method](`/api/admin${path}`).set(bearer(admin.token)).send({});
+      const asCustomer = await request(app)[method](`/api/admin${path}`).set(bearer(customer.token)).send({});
+
+      expect(asAdmin.status).toBe(404);
+      expect(asCustomer.status).toBe(403);
+      expect(db.product!.create).not.toHaveBeenCalled();
+      expect(db.brand!.create).not.toHaveBeenCalled();
+      expect(db.category!.create).not.toHaveBeenCalled();
     });
 
     it('does not touch any admin data for a forbidden request', async () => {
@@ -128,9 +144,8 @@ describe('Admin Module – access control & dashboard', () => {
   // ===========================================================================
   describe('Dashboard', () => {
     it('returns totals, low stock and recent orders', async () => {
-      const serumVariant = generateUuidV7();
-      const tonerVariant = generateUuidV7();
-      const productId = generateUuidV7();
+      const serumId = generateUuidV7();
+      const tonerId = generateUuidV7();
 
       db.user!.count!.mockResolvedValue(42);
       db.order!.groupBy!.mockResolvedValue([
@@ -139,16 +154,17 @@ describe('Admin Module – access control & dashboard', () => {
         { status: 'CANCELLED', _count: { _all: 2 } },
       ]);
       db.order!.aggregate!.mockResolvedValue({ _sum: { totalAmount: '1500.50' } });
-      db.productVariant!.findMany!.mockResolvedValue([
+      db.$queryRaw!.mockResolvedValue([{ product_id: serumId }]);
+      db.product!.findMany!.mockResolvedValue([
         {
-          id: serumVariant,
+          id: serumId,
+          name: 'Serum',
           sku: 'SERUM-30',
-          product: { id: productId, name: 'Serum' },
-          inventory: { quantityOnHand: 2, lowStockThreshold: 5 },
+          inventory: { erpAvailable: 4, reservedQuantity: 2, lowStockThreshold: 5 },
         },
-        { id: tonerVariant, sku: 'TONER-100', product: { id: productId, name: 'Toner' }, inventory: null },
+        { id: tonerId, name: 'Toner', sku: null, inventory: null },
       ]);
-      db.productVariant!.count!.mockResolvedValue(2);
+      db.product!.count!.mockResolvedValue(2);
       db.order!.findMany!.mockResolvedValue([
         {
           id: generateUuidV7(),
@@ -173,29 +189,45 @@ describe('Admin Module – access control & dashboard', () => {
         revenue: 1500.5,
         pendingOrders: 3,
         deliveredOrders: 5,
-        lowStockVariants: 2,
+        lowStockProducts: 2,
       });
       expect(res.body.data.currency).toBe('SAR');
       expect(res.body.data.lowStock).toEqual([
         {
-          variantId: serumVariant,
-          sku: 'SERUM-30',
-          productId,
+          productId: serumId,
           productName: 'Serum',
-          quantityOnHand: 2,
+          sku: 'SERUM-30',
+          erpAvailable: 4,
+          reservedQuantity: 2,
+          sellable: 2,
           lowStockThreshold: 5,
         },
         {
-          variantId: tonerVariant,
-          sku: 'TONER-100',
-          productId,
+          productId: tonerId,
           productName: 'Toner',
-          quantityOnHand: 0,
+          sku: null,
+          erpAvailable: 0,
+          reservedQuantity: 0,
+          sellable: 0,
           lowStockThreshold: 5,
         },
       ]);
       expect(res.body.data.recentOrders).toHaveLength(1);
       expect(res.body.data.recentOrders[0]).toMatchObject({ orderNumber: 'ORE-20260928-AAAA1111', totalAmount: 250 });
+    });
+
+    it('lists only active, non-deleted products (or products without stock rows) as low stock', async () => {
+      stubEmptyDashboard(db);
+      db.$queryRaw!.mockResolvedValue([{ product_id: 'low-1' }]);
+
+      await request(app).get('/api/admin/dashboard').set(bearer(admin.token));
+
+      const where = db.product!.findMany!.mock.calls[0]![0].where;
+      expect(where).toEqual({
+        status: 'ACTIVE',
+        deletedAt: null,
+        OR: [{ inventory: null }, { id: { in: ['low-1'] } }],
+      });
     });
 
     it('counts customers only and realised revenue only', async () => {

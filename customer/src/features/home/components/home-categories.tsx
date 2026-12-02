@@ -10,6 +10,7 @@ import { CatalogImage } from "@/features/catalog/components/catalog-image";
 import { SectionHeader } from "@/features/catalog/components/section-header";
 import { useCategories } from "@/features/catalog/hooks/use-catalog";
 import { categoryHref } from "@/features/catalog/lib/catalog-routes";
+import { displayName } from "@/features/catalog/lib/localized-text";
 
 const MAX_CATEGORIES = 8;
 const gridClass =
@@ -54,7 +55,7 @@ export function HomeCategories() {
                     className="transition-transform duration-500 ease-out group-hover:scale-105"
                   />
                 </span>
-                <span className="text-sm font-bold text-ink transition-colors group-hover:text-brand-700 sm:text-[0.9375rem]">{category.name}</span>
+                <span className="text-sm font-bold text-ink transition-colors group-hover:text-brand-700 sm:text-[0.9375rem]">{displayName(category)}</span>
               </Link>
             </li>
           ))}

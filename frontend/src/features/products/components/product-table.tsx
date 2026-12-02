@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { EyeIcon, PackageIcon, PencilIcon, StarIcon, Trash2Icon } from "lucide-react";
+import { EyeIcon, PackageIcon, StarIcon } from "lucide-react";
 import {
   DataTableContainer,
   TableEmptyState,
@@ -11,12 +11,11 @@ import {
   TableStateRow,
   tableHeadClass,
 } from "@/design-system/components/tables";
-import { BrandButton, buttonVariants } from "@/design-system/components/buttons";
-import { Can } from "@/components/shared/can";
+import { buttonVariants } from "@/design-system/components/buttons";
 import { formatDate } from "@/lib/format";
 import type { ProductSummary } from "@/types/admin";
 import { ProductThumbnail } from "./product-thumbnail";
-import { ProductStatusBadge, StockStatusBadge, formatPriceRange } from "./product-badges";
+import { AvailabilityBadge, ProductPrice, ProductStatusBadge } from "./product-badges";
 
 const COLUMN_COUNT = 11;
 
@@ -29,8 +28,6 @@ interface ProductTableProps {
   totalItems: number;
   pageSize: number;
   onPageChange: (page: number) => void;
-  onView: (product: ProductSummary) => void;
-  onDelete: (product: ProductSummary) => void;
   emptyTitle?: string;
   emptyDescription?: string;
   emptyAction?: ReactNode;
@@ -59,29 +56,27 @@ export function ProductTable({
   totalItems,
   pageSize,
   onPageChange,
-  onView,
-  onDelete,
   emptyTitle = "No products yet",
-  emptyDescription = "Create your first product to start selling.",
+  emptyDescription = "Products appear here after an INBUCO synchronisation.",
   emptyAction,
 }: ProductTableProps) {
   return (
     <DataTableContainer label="Products" isRefreshing={isRefreshing}>
-      <table className="w-full min-w-[1180px] text-left text-xs">
+      <table className="w-full min-w-[1260px] text-left text-xs">
         <thead className={tableHeadClass}>
           <tr>
             <th scope="col" className="w-14 p-4">
               <span className="sr-only">Image</span>
             </th>
             <th scope="col" className="p-4">Name</th>
-            <th scope="col" className="p-4">SKU</th>
+            <th scope="col" className="p-4">SKU · Barcode</th>
             <th scope="col" className="p-4">Brand</th>
             <th scope="col" className="p-4">Category</th>
             <th scope="col" className="p-4">Price</th>
-            <th scope="col" className="p-4">Stock</th>
+            <th scope="col" className="p-4">Availability</th>
             <th scope="col" className="p-4">Status</th>
             <th scope="col" className="p-4 text-center">Featured</th>
-            <th scope="col" className="p-4">Created</th>
+            <th scope="col" className="p-4">ERP synced</th>
             <th scope="col" className="p-4 text-right">
               <span className="sr-only">Actions</span>
             </th>
@@ -96,88 +91,68 @@ export function ProductTable({
           </TableStateRow>
         ) : (
           <tbody className="divide-y divide-border/60">
-            {products.map((product) => {
-              const isDeleted = Boolean(product.deletedAt);
-              return (
-                <tr key={product.id} className="transition-colors hover:bg-primary/[0.03]">
-                  <td className="p-4">
-                    <ProductThumbnail src={product.primaryImage} alt={product.name} />
-                  </td>
-                  <td className="p-4">
-                    <button
-                      type="button"
-                      onClick={() => onView(product)}
-                      className="flex max-w-[240px] flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
-                    >
-                      <span className="truncate font-semibold text-foreground hover:text-primary">{product.name}</span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {product.variantCount} {product.variantCount === 1 ? "variant" : "variants"}
+            {products.map((product) => (
+              <tr key={product.id} className="transition-colors hover:bg-primary/[0.03]">
+                <td className="p-4">
+                  <ProductThumbnail src={product.primaryImage} alt={product.name} />
+                </td>
+                <td className="p-4">
+                  <Link
+                    href={`/products/${product.id}`}
+                    className="flex max-w-[260px] flex-col rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="truncate font-semibold text-foreground hover:text-primary">{product.name}</span>
+                    {product.nameAr && product.nameAr !== product.name ? (
+                      <span dir="rtl" className="truncate text-[11px] text-muted-foreground">
+                        {product.nameAr}
                       </span>
-                    </button>
-                  </td>
-                  <td className="p-4 font-mono text-[11px] text-foreground">
-                    <Overflow items={product.skus} />
-                  </td>
-                  <td className="p-4 font-medium text-foreground">{product.brand.name}</td>
-                  <td className="p-4 text-foreground">
-                    <Overflow items={product.categories.map((c) => c.name)} />
-                  </td>
-                  <td className="whitespace-nowrap p-4 font-semibold tabular-nums text-foreground">
-                    {formatPriceRange(product.minPrice, product.maxPrice)}
-                  </td>
-                  <td className="whitespace-nowrap p-4">
-                    <StockStatusBadge totalStock={product.totalStock} />
-                  </td>
-                  <td className="p-4">
-                    <ProductStatusBadge status={product.status} isDeleted={isDeleted} />
-                  </td>
-                  <td className="p-4 text-center">
-                    {product.isFeatured ? (
-                      <StarIcon
-                        className="mx-auto size-4 fill-[#8B5CF6] text-[#8B5CF6]"
-                        aria-label="Featured"
-                        role="img"
-                      />
-                    ) : (
-                      <span className="text-muted-foreground" aria-label="Not featured">—</span>
-                    )}
-                  </td>
-                  <td className="whitespace-nowrap p-4 text-muted-foreground">{formatDate(product.createdAt)}</td>
-                  <td className="p-4 text-right">
-                    <div className="flex items-center justify-end gap-1.5">
-                      <BrandButton variant="outline" size="iconSm" onClick={() => onView(product)} title={`View ${product.name}`}>
-                        <EyeIcon className="size-3.5" aria-hidden="true" />
-                      </BrandButton>
-                      {isDeleted ? null : (
-                        <>
-                          <Can permission="products.update">
-                            <Link
-                              href={`/products/${product.id}`}
-                              className={buttonVariants({ variant: "outline", size: "iconSm" })}
-                              aria-label={`Edit ${product.name}`}
-                              title={`Edit ${product.name}`}
-                            >
-                              <PencilIcon className="size-3.5" aria-hidden="true" />
-                            </Link>
-                          </Can>
-                          <Can permission="products.delete">
-                            <BrandButton
-                              variant="dangerOutline"
-                              size="iconSm"
-                              onClick={() => onDelete(product)}
-                              title={`Delete ${product.name}`}
-                              aria-label={`Delete ${product.name}`}
-                            >
-                              <Trash2Icon className="size-3.5" aria-hidden="true" />
-                            </BrandButton>
-                          </Can>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
+                    ) : null}
+                    <span className="font-mono text-[10px] text-muted-foreground">ERP {product.erpExternalId}</span>
+                  </Link>
+                </td>
+                <td className="p-4 font-mono text-[11px] text-foreground">
+                  {product.sku ?? "—"}
+                  <span className="block text-muted-foreground">{product.barcode ?? "—"}</span>
+                </td>
+                <td className="p-4 font-medium text-foreground">
+                  {product.brand?.name ?? <span className="text-muted-foreground">No brand</span>}
+                </td>
+                <td className="p-4 text-foreground">
+                  <Overflow items={product.categories.map((c) => c.name)} />
+                </td>
+                <td className="whitespace-nowrap p-4">
+                  <ProductPrice product={product} />
+                </td>
+                <td className="whitespace-nowrap p-4">
+                  <AvailabilityBadge availability={product.availability} />
+                  <span className="mt-1 block text-[10px] tabular-nums text-muted-foreground">
+                    ERP {product.availability.erpAvailable.toLocaleString()} · reserved{" "}
+                    {product.availability.reservedQuantity.toLocaleString()}
+                  </span>
+                </td>
+                <td className="p-4">
+                  <ProductStatusBadge status={product.status} isDeleted={Boolean(product.deletedAt)} />
+                </td>
+                <td className="p-4 text-center">
+                  {product.isFeatured ? (
+                    <StarIcon className="mx-auto size-4 fill-[#8B5CF6] text-[#8B5CF6]" aria-label="Featured" role="img" />
+                  ) : (
+                    <span className="text-muted-foreground" aria-label="Not featured">—</span>
+                  )}
+                </td>
+                <td className="whitespace-nowrap p-4 text-muted-foreground">{formatDate(product.erpSyncedAt)}</td>
+                <td className="p-4 text-right">
+                  <Link
+                    href={`/products/${product.id}`}
+                    className={buttonVariants({ variant: "outline", size: "iconSm" })}
+                    aria-label={`View ${product.name}`}
+                    title={`View ${product.name}`}
+                  >
+                    <EyeIcon className="size-3.5" aria-hidden="true" />
+                  </Link>
+                </td>
+              </tr>
+            ))}
           </tbody>
         )}
       </table>

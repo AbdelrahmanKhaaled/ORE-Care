@@ -1,4 +1,4 @@
-import { resolveVariantPricing } from '../../common/utils/variant-pricing.js';
+import { resolveProductPricing } from '../../common/utils/product-pricing.js';
 import { ProductStatus } from '../../generated/prisma/enums.js';
 import type { CartItemDetail } from './cart.repository.js';
 import type { CartItemUnavailableReason } from './cart.types.js';
@@ -8,30 +8,30 @@ import type { CartItemUnavailableReason } from './cart.types.js';
  * views so both always show the same numbers.
  */
 
-/** On-hand stock of the line's variant; a missing inventory row counts as none. */
+/** Sellable stock of the line's product (ERP stock minus local reservations); a missing inventory row counts as none. */
 export function stockOf(item: CartItemDetail): number {
-  return Math.max(0, item.variant.inventory?.quantityOnHand ?? 0);
+  const inventory = item.product.inventory;
+  return Math.max(0, (inventory?.erpAvailable ?? 0) - (inventory?.reservedQuantity ?? 0));
 }
 
 /** Why a line cannot be checked out as it is; null when it can. */
 export function unavailableReasonOf(item: CartItemDetail): CartItemUnavailableReason | null {
-  const { variant } = item;
-  if (variant.product.deletedAt !== null || variant.product.status !== ProductStatus.ACTIVE) {
+  const { product } = item;
+  if (product.deletedAt !== null || product.status !== ProductStatus.ACTIVE) {
     return 'PRODUCT_UNAVAILABLE';
   }
-  if (!variant.isActive) return 'VARIANT_UNAVAILABLE';
   const stock = stockOf(item);
   if (stock <= 0) return 'OUT_OF_STOCK';
   if (stock < item.quantity) return 'INSUFFICIENT_STOCK';
   return null;
 }
 
-/** Today's unit price after product discounts, the price checkout charges. */
+/** Current unit price (ERP price rule), the price checkout charges. */
 export function unitPriceCentsOf(item: CartItemDetail): number {
-  return toCents(resolveVariantPricing(item.variant).price);
+  return toCents(resolveProductPricing(item.product).price);
 }
 
-/** Products after product discounts, the same subtotal checkout charges. */
+/** Sum of the lines at current prices, the same subtotal checkout charges. */
 export function subtotalCentsOf(items: CartItemDetail[]): number {
   return items.reduce((sum, item) => sum + unitPriceCentsOf(item) * item.quantity, 0);
 }

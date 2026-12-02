@@ -1,24 +1,22 @@
-import type {
-  Inventory,
-  InventoryMovement,
-  Prisma,
-  Product,
-  ProductVariant,
-} from '../../generated/prisma/client.js';
+import type { Inventory, InventoryMovement, Prisma, Product } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../database/prisma.js';
 
 /** Either the root Prisma client or an interactive transaction client. */
 export type InventoryDbClient = PrismaClient | Prisma.TransactionClient;
 
-export type VariantWithProductStatus = Pick<ProductVariant, 'id' | 'productId' | 'isActive'> & {
-  product: Pick<Product, 'id' | 'status' | 'deletedAt'>;
-};
+export type ProductWithStatus = Pick<Product, 'id' | 'status' | 'deletedAt'>;
 
 export interface InventoryMovementFilters {
-  variantId?: string;
+  productId?: string;
   orderId?: string;
   skip?: number;
   take?: number;
+}
+
+export interface BranchStockRow {
+  branchId: string;
+  erpAvailable: number;
+  branch: { name: string };
 }
 
 export class InventoryRepository {
@@ -32,51 +30,31 @@ export class InventoryRepository {
   }
 
   /**
-   * Finds a product variant by ID with the parent product status fields.
+   * Finds a product by ID with its status fields.
    */
-  async findVariantById(
-    variantId: string,
-    db: InventoryDbClient = this.prisma,
-  ): Promise<VariantWithProductStatus | null> {
-    return db.productVariant.findUnique({
-      where: { id: variantId },
-      select: {
-        id: true,
-        productId: true,
-        isActive: true,
-        product: {
-          select: { id: true, status: true, deletedAt: true },
-        },
-      },
+  async findProductById(productId: string, db: InventoryDbClient = this.prisma): Promise<ProductWithStatus | null> {
+    return db.product.findUnique({
+      where: { id: productId },
+      select: { id: true, status: true, deletedAt: true },
     });
   }
 
   /**
-   * Retrieves the inventory record of a single product variant.
+   * Retrieves the inventory record of a single product.
    */
-  async getInventoryByVariantId(
-    variantId: string,
-    db: InventoryDbClient = this.prisma,
-  ): Promise<Inventory | null> {
-    return db.inventory.findUnique({
-      where: { variantId },
-    });
+  async getInventoryByProductId(productId: string, db: InventoryDbClient = this.prisma): Promise<Inventory | null> {
+    return db.inventory.findUnique({ where: { productId } });
   }
 
   /**
-   * Retrieves inventory records for multiple product variants.
+   * Retrieves inventory records for multiple products.
    */
-  async getInventoriesByVariantIds(
-    variantIds: string[],
-    db: InventoryDbClient = this.prisma,
-  ): Promise<Inventory[]> {
-    return db.inventory.findMany({
-      where: { variantId: { in: variantIds } },
-    });
+  async getInventoriesByProductIds(productIds: string[], db: InventoryDbClient = this.prisma): Promise<Inventory[]> {
+    return db.inventory.findMany({ where: { productId: { in: productIds } } });
   }
 
   /**
-   * Creates an inventory record for a product variant.
+   * Creates an (empty) inventory record for a product.
    */
   async createInventoryRecord(
     data: Prisma.InventoryUncheckedCreateInput,
@@ -86,18 +64,19 @@ export class InventoryRepository {
   }
 
   /**
-   * Sets the quantity on hand only if it still equals `expectedQuantity`
+   * Sets the reserved quantity only if it still equals `expectedReserved`
    * (optimistic concurrency guard). Returns the number of affected rows.
+   * `erpAvailable` is never written here: only the ERP synchronisation sets it.
    */
-  async updateInventoryQuantity(
-    variantId: string,
-    expectedQuantity: number,
-    newQuantity: number,
+  async updateReservedQuantity(
+    productId: string,
+    expectedReserved: number,
+    newReserved: number,
     db: InventoryDbClient = this.prisma,
   ): Promise<number> {
     const result = await db.inventory.updateMany({
-      where: { variantId, quantityOnHand: expectedQuantity },
-      data: { quantityOnHand: newQuantity },
+      where: { productId, reservedQuantity: expectedReserved },
+      data: { reservedQuantity: newReserved },
     });
     return result.count;
   }
@@ -120,7 +99,7 @@ export class InventoryRepository {
     db: InventoryDbClient = this.prisma,
   ): Promise<{ items: InventoryMovement[]; total: number }> {
     const where: Prisma.InventoryMovementWhereInput = {
-      ...(filters.variantId !== undefined && { variantId: filters.variantId }),
+      ...(filters.productId !== undefined && { productId: filters.productId }),
       ...(filters.orderId !== undefined && { orderId: filters.orderId }),
     };
 
@@ -138,13 +117,50 @@ export class InventoryRepository {
   }
 
   /**
-   * Retrieves paginated movement history of a specific product variant, newest first.
+   * Retrieves paginated movement history of a specific product, newest first.
    */
-  async getVariantMovements(
-    variantId: string,
+  async getProductMovements(
+    productId: string,
     pagination: { skip: number; take: number },
     db: InventoryDbClient = this.prisma,
   ): Promise<{ items: InventoryMovement[]; total: number }> {
-    return this.getInventoryMovements({ variantId, ...pagination }, db);
+    return this.getInventoryMovements({ productId, ...pagination }, db);
+  }
+
+  /**
+   * Retrieves the per-branch ERP stock rows of a product (branch names included).
+   */
+  async getBranchStockRows(productId: string, db: InventoryDbClient = this.prisma): Promise<BranchStockRow[]> {
+    return db.productBranchStock.findMany({
+      where: { productId },
+      select: { branchId: true, erpAvailable: true, branch: { select: { name: true } } },
+      orderBy: { branch: { name: 'asc' } },
+    });
+  }
+
+  /**
+   * Retrieves the stock rows of one branch for several products.
+   */
+  async getBranchStockForProducts(
+    branchId: string,
+    productIds: string[],
+    db: InventoryDbClient = this.prisma,
+  ): Promise<Array<{ productId: string; erpAvailable: number }>> {
+    return db.productBranchStock.findMany({
+      where: { branchId, productId: { in: productIds } },
+      select: { productId: true, erpAvailable: true },
+    });
+  }
+
+  /**
+   * Returns the IDs (among `productIds`) that have at least one branch stock row.
+   */
+  async getProductIdsWithBranchStock(productIds: string[], db: InventoryDbClient = this.prisma): Promise<string[]> {
+    const rows = await db.productBranchStock.findMany({
+      where: { productId: { in: productIds } },
+      select: { productId: true },
+      distinct: ['productId'],
+    });
+    return rows.map((row) => row.productId);
   }
 }

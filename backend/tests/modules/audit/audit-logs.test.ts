@@ -26,21 +26,76 @@ function grantCodes(db: PrismaStub, userId: string, codes: readonly string[]) {
   );
 }
 
-function brandRecord(overrides: Row = {}): Row {
+function bannerRecord(overrides: Row = {}): Row {
   return {
     id: generateUuidV7(),
-    name: 'Glow Labs',
-    slug: 'glow-labs',
-    logoUrl: null,
-    bannerUrl: null,
-    tagline: null,
+    subheading: null,
+    heading: 'Summer Glow',
     description: null,
+    imageUrl: 'https://cdn.example.com/summer.webp',
+    highlights: [],
+    ctaLabel: null,
+    ctaUrl: null,
+    secondaryCtaLabel: null,
+    secondaryCtaUrl: null,
+    placement: 'HOME_CAROUSEL',
     sortOrder: 0,
+    startsAt: null,
+    endsAt: null,
     isActive: true,
     createdAt: new Date('2026-09-01T10:00:00Z'),
     updatedAt: new Date('2026-09-01T10:00:00Z'),
+    ...overrides,
+  };
+}
+
+/** ERP product as `AdminProductsRepository.getProductById` returns it. */
+function productDetailRecord(overrides: Row = {}): Row {
+  const now = new Date('2026-09-01T10:00:00Z');
+  return {
+    id: generateUuidV7(),
+    erpExternalId: 'erp-prod-1',
+    name: 'Hydra Boost Serum',
+    nameAr: null,
+    nameEn: 'Hydra Boost Serum',
+    slug: 'hydra-boost-serum',
+    sku: 'HBS-30',
+    barcode: null,
+    status: 'ACTIVE',
+    isFeatured: false,
+    regularPrice: '350.00',
+    salePrice: null,
+    compareAtPrice: null,
+    currency: 'SAR',
+    erpUpdatedAt: now,
+    erpSyncedAt: now,
+    ratingAvg: '0',
+    ratingCount: 0,
+    publishedAt: null,
+    createdAt: now,
+    updatedAt: now,
     deletedAt: null,
-    _count: { products: 0 },
+    brand: null,
+    inventory: null,
+    shortDescription: null,
+    description: null,
+    descriptionAr: null,
+    descriptionEn: null,
+    erpPrice: '350.00',
+    pricesIncludeVat: true,
+    vatRate: null,
+    sizeValue: null,
+    sizeUnit: null,
+    howToUse: null,
+    ingredients: null,
+    keyIngredient: 'Hyaluronic acid',
+    images: [],
+    categories: [],
+    tags: [],
+    skinTypes: [],
+    skinConcerns: [],
+    beautyGoals: [],
+    branchStock: [],
     ...overrides,
   };
 }
@@ -342,53 +397,97 @@ describe('Admin audit logs', () => {
   // Audit creation for admin actions
   // ===========================================================================
   describe('audit creation', () => {
-    it('records brand create/update/delete with the authenticated actor', async () => {
-      grantCodes(db, admin.user.id, ['BRANDS_CREATE', 'BRANDS_UPDATE', 'BRANDS_DELETE']);
-      const created = brandRecord();
-      db.brand!.findUnique!.mockImplementation(async ({ where }: { where: Row }) =>
+    it('records banner create/update/delete with the authenticated actor', async () => {
+      grantCodes(db, admin.user.id, ['BANNERS_CREATE', 'BANNERS_UPDATE', 'BANNERS_DELETE']);
+      const created = bannerRecord();
+      db.banner!.findUnique!.mockImplementation(async ({ where }: { where: Row }) =>
         where.id === created.id ? created : null,
       );
-      db.brand!.create!.mockResolvedValue(created);
-      db.brand!.update!.mockResolvedValue({ ...created, name: 'Glow Labs Pro', isActive: false });
+      db.banner!.create!.mockResolvedValue(created);
+      db.banner!.update!.mockResolvedValue({ ...created, heading: 'Winter Glow', isActive: false });
+      db.banner!.delete!.mockResolvedValue({ id: created.id });
 
       const createRes = await request(app)
-        .post('/api/admin/brands')
+        .post('/api/admin/banners')
         .set(bearer(admin.token))
         .set('User-Agent', 'audit-test-agent')
-        .send({ name: 'Glow Labs' });
+        .send({ heading: 'Summer Glow', imageUrl: 'https://cdn.example.com/summer.webp', sortOrder: 0 });
       const updateRes = await request(app)
-        .patch(`/api/admin/brands/${created.id}`)
+        .patch(`/api/admin/banners/${created.id}`)
         .set(bearer(admin.token))
-        .send({ name: 'Glow Labs Pro', isActive: false });
-      const deleteRes = await request(app).delete(`/api/admin/brands/${created.id}`).set(bearer(admin.token));
+        .send({ heading: 'Winter Glow', isActive: false });
+      const deleteRes = await request(app).delete(`/api/admin/banners/${created.id}`).set(bearer(admin.token));
 
       expect([createRes.status, updateRes.status, deleteRes.status]).toEqual([201, 200, 200]);
-      expect(written.map((w) => w.action)).toEqual(['BRAND_CREATED', 'BRAND_UPDATED', 'BRAND_DELETED']);
+      expect(written.map((w) => w.action)).toEqual(['BANNER_CREATED', 'BANNER_UPDATED', 'BANNER_DELETED']);
       for (const entry of written) {
         expect(entry).toMatchObject({
           admin: { connect: { id: admin.user.id } },
-          module: 'BRANDS',
-          entityType: 'Brand',
+          module: 'BANNERS',
+          entityType: 'Banner',
           entityId: created.id,
         });
       }
-      expect(written[0]).toMatchObject({ newValue: { name: 'Glow Labs', slug: 'glow-labs' }, userAgent: 'audit-test-agent' });
-      expect(written[1]).toMatchObject({
-        oldValue: { name: 'Glow Labs', isActive: true },
-        newValue: { name: 'Glow Labs Pro', isActive: false },
+      expect(written[0]).toMatchObject({
+        newValue: { heading: 'Summer Glow', imageUrl: 'https://cdn.example.com/summer.webp' },
+        userAgent: 'audit-test-agent',
       });
-      expect(written[2]).toMatchObject({ oldValue: { name: 'Glow Labs', slug: 'glow-labs' } });
+      expect(written[1]).toMatchObject({
+        oldValue: { heading: 'Summer Glow', isActive: true },
+        newValue: { heading: 'Winter Glow', isActive: false },
+      });
+      expect(written[2]).toMatchObject({ oldValue: { heading: 'Summer Glow', imageUrl: 'https://cdn.example.com/summer.webp' } });
+    });
+
+    it('records a product enrichment update with the authenticated actor', async () => {
+      grantCodes(db, admin.user.id, ['PRODUCTS_UPDATE']);
+      const product = productDetailRecord();
+      db.product!.findUnique!.mockImplementation(async ({ where }: { where: Row }) =>
+        where.id === product.id ? structuredClone(product) : null,
+      );
+      db.product!.update!.mockImplementation(async ({ data }: { data: Row }) => {
+        Object.assign(product, data);
+        return { id: product.id };
+      });
+
+      const res = await request(app)
+        .patch(`/api/admin/products/${product.id}`)
+        .set(bearer(admin.token))
+        .send({ isFeatured: true, keyIngredient: 'Niacinamide' });
+
+      expect(res.status).toBe(200);
+      expect(written).toEqual([
+        expect.objectContaining({
+          admin: { connect: { id: admin.user.id } },
+          action: 'PRODUCT_UPDATED',
+          module: 'PRODUCTS',
+          entityType: 'Product',
+          entityId: product.id,
+          oldValue: { isFeatured: false, keyIngredient: 'Hyaluronic acid' },
+          newValue: {
+            isFeatured: true,
+            keyIngredient: 'Niacinamide',
+            fields: expect.arrayContaining(['isFeatured', 'keyIngredient']),
+          },
+        }),
+      ]);
     });
 
     it('ignores actor ids supplied in the request body', async () => {
-      grantCodes(db, admin.user.id, ['BRANDS_CREATE']);
-      db.brand!.findUnique!.mockResolvedValue(null);
-      db.brand!.create!.mockResolvedValue(brandRecord());
+      grantCodes(db, admin.user.id, ['BANNERS_CREATE']);
+      db.banner!.create!.mockResolvedValue(bannerRecord());
 
       const res = await request(app)
-        .post('/api/admin/brands')
+        .post('/api/admin/banners')
         .set(bearer(admin.token))
-        .send({ name: 'Glow Labs', adminId: superAdmin.user.id, actorId: superAdmin.user.id, userId: superAdmin.user.id });
+        .send({
+          heading: 'Summer Glow',
+          imageUrl: 'https://cdn.example.com/summer.webp',
+          sortOrder: 0,
+          adminId: superAdmin.user.id,
+          actorId: superAdmin.user.id,
+          userId: superAdmin.user.id,
+        });
 
       expect(res.status).toBe(201);
       expect(written[0]).toMatchObject({ admin: { connect: { id: admin.user.id } } });
@@ -455,12 +554,20 @@ describe('Admin audit logs', () => {
     });
 
     it('does not record an audit entry when the action fails', async () => {
-      grantCodes(db, admin.user.id, ['BRANDS_DELETE']);
-      db.brand!.findUnique!.mockResolvedValue(brandRecord({ _count: { products: 3 } }));
+      grantCodes(db, admin.user.id, ['BANNERS_DELETE', 'PRODUCTS_UPDATE']);
+      db.banner!.findUnique!.mockResolvedValue(null);
+      db.product!.findUnique!.mockResolvedValue(productDetailRecord({ deletedAt: new Date('2026-09-02T00:00:00Z') }));
 
-      const res = await request(app).delete(`/api/admin/brands/${generateUuidV7()}`).set(bearer(admin.token));
+      const banner = await request(app).delete(`/api/admin/banners/${generateUuidV7()}`).set(bearer(admin.token));
+      const product = await request(app)
+        .patch(`/api/admin/products/${generateUuidV7()}`)
+        .set(bearer(admin.token))
+        .send({ isFeatured: true });
 
-      expect(res.status).toBe(409);
+      expect(banner.status).toBe(404);
+      expect(product.status).toBe(404);
+      expect(db.banner!.delete).not.toHaveBeenCalled();
+      expect(db.product!.update).not.toHaveBeenCalled();
       expect(written).toHaveLength(0);
     });
   });
@@ -469,19 +576,21 @@ describe('Admin audit logs', () => {
   // Failure isolation
   // ===========================================================================
   describe('audit failure isolation', () => {
-    it('keeps a successful brand creation when the audit write fails, and logs it', async () => {
+    it('keeps a successful banner creation when the audit write fails, and logs it', async () => {
       const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
       db.adminAuditLog!.create!.mockRejectedValue(new Error('audit table locked'));
-      db.brand!.findUnique!.mockResolvedValue(null);
-      db.brand!.create!.mockResolvedValue(brandRecord());
+      db.banner!.create!.mockResolvedValue(bannerRecord());
 
-      const res = await request(app).post('/api/admin/brands').set(bearer(superAdmin.token)).send({ name: 'Glow Labs' });
+      const res = await request(app)
+        .post('/api/admin/banners')
+        .set(bearer(superAdmin.token))
+        .send({ heading: 'Summer Glow', imageUrl: 'https://cdn.example.com/summer.webp', sortOrder: 0 });
 
       expect(res.status).toBe(201);
-      expect(res.body.data.name).toBe('Glow Labs');
-      expect(db.brand!.create).toHaveBeenCalledTimes(1);
-      expect(db.brand!.delete).not.toHaveBeenCalled();
-      expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('BRANDS/BRAND_CREATED'), expect.any(Error));
+      expect(res.body.data.heading).toBe('Summer Glow');
+      expect(db.banner!.create).toHaveBeenCalledTimes(1);
+      expect(db.banner!.delete).not.toHaveBeenCalled();
+      expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('BANNERS/BANNER_CREATED'), expect.any(Error));
     });
 
     it('keeps a successful order status change when the audit write fails', async () => {

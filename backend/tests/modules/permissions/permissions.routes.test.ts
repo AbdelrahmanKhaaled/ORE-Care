@@ -30,6 +30,16 @@ function grantCodes(db: PrismaStub, userId: string, codes: readonly string[]) {
   );
 }
 
+function stubEmptyDashboard(db: PrismaStub) {
+  db.user!.count!.mockResolvedValue(0);
+  db.order!.groupBy!.mockResolvedValue([]);
+  db.order!.aggregate!.mockResolvedValue({ _sum: { totalAmount: null } });
+  db.product!.findMany!.mockResolvedValue([]);
+  db.product!.count!.mockResolvedValue(0);
+  db.order!.findMany!.mockResolvedValue([]);
+  db.order!.count!.mockResolvedValue(0);
+}
+
 describe('Admin permissions and audit', () => {
   let app: Express;
   let db: PrismaStub;
@@ -84,11 +94,15 @@ describe('Admin permissions and audit', () => {
       grantCodes(db, admin.user.id, ['PRODUCTS_VIEW']);
 
       const allowed = await request(app).get('/api/admin/products').set(bearer(admin.token));
-      const denied = await request(app).post('/api/admin/products').set(bearer(admin.token)).send({});
+      const denied = await request(app)
+        .patch(`/api/admin/products/${generateUuidV7()}`)
+        .set(bearer(admin.token))
+        .send({ isFeatured: true });
 
       expect(allowed.status).toBe(200);
       expect(denied.status).toBe(403);
-      expect(db.product!.create).not.toHaveBeenCalled();
+      expect(db.product!.findUnique).not.toHaveBeenCalled();
+      expect(db.product!.update).not.toHaveBeenCalled();
     });
 
     it('lets product editors read the brand and category lookups, but nothing else of those modules', async () => {
@@ -96,21 +110,27 @@ describe('Admin permissions and audit', () => {
       db.brand!.count!.mockResolvedValue(0);
       db.category!.findMany!.mockResolvedValue([]);
       db.category!.count!.mockResolvedValue(0);
-      grantCodes(db, admin.user.id, ['PRODUCTS_VIEW']);
-      const brandId = '01900000-0000-7000-8000-000000000001';
+      grantCodes(db, admin.user.id, ['PRODUCTS_UPDATE']);
+      const id = '01900000-0000-7000-8000-000000000001';
 
       const brands = await request(app).get('/api/admin/brands?limit=100').set(bearer(admin.token));
       const categories = await request(app).get('/api/admin/categories?limit=100').set(bearer(admin.token));
-      const brandDetail = await request(app).get(`/api/admin/brands/${brandId}`).set(bearer(admin.token));
+      const brandDetail = await request(app).get(`/api/admin/brands/${id}`).set(bearer(admin.token));
+      const categoryDetail = await request(app).get(`/api/admin/categories/${id}`).set(bearer(admin.token));
+      // Brands and categories are owned by INBUCO: the write endpoints no longer exist.
       const createBrand = await request(app).post('/api/admin/brands').set(bearer(admin.token)).send({ name: 'X' });
-      const deleteCategory = await request(app).delete(`/api/admin/categories/${brandId}`).set(bearer(admin.token));
+      const deleteCategory = await request(app).delete(`/api/admin/categories/${id}`).set(bearer(admin.token));
 
       expect(brands.status).toBe(200);
       expect(categories.status).toBe(200);
       expect(brandDetail.status).toBe(403);
-      expect(createBrand.status).toBe(403);
-      expect(deleteCategory.status).toBe(403);
+      expect(categoryDetail.status).toBe(403);
+      expect(createBrand.status).toBe(404);
+      expect(deleteCategory.status).toBe(404);
+      expect(db.brand!.findUnique).not.toHaveBeenCalled();
+      expect(db.category!.findUnique).not.toHaveBeenCalled();
       expect(db.brand!.create).not.toHaveBeenCalled();
+      expect(db.category!.delete).not.toHaveBeenCalled();
     });
 
     it('keeps the brand and category lookups closed to admins without catalog permissions', async () => {
@@ -133,13 +153,7 @@ describe('Admin permissions and audit', () => {
 
     it('gives SUPER_ADMIN full access without permission rows', async () => {
       const full = buildFullApp(db);
-      db.user!.count!.mockResolvedValue(0);
-      db.order!.groupBy!.mockResolvedValue([]);
-      db.order!.aggregate!.mockResolvedValue({ _sum: { totalAmount: null } });
-      db.productVariant!.findMany!.mockResolvedValue([]);
-      db.productVariant!.count!.mockResolvedValue(0);
-      db.order!.findMany!.mockResolvedValue([]);
-      db.order!.count!.mockResolvedValue(0);
+      stubEmptyDashboard(db);
 
       const res = await request(full).get('/api/admin/dashboard').set(bearer(superAdmin.token));
 
@@ -499,10 +513,14 @@ describe('Admin permissions and audit', () => {
     it('still returns 403 when an ADMIN calls an endpoint outside their assigned permissions', async () => {
       grantCodes(db, admin.user.id, ['PRODUCTS_VIEW']);
 
-      const res = await request(app).post('/api/admin/categories').set(bearer(admin.token)).send({ name: 'Serums' });
+      const res = await request(app)
+        .post('/api/admin/banners')
+        .set(bearer(admin.token))
+        .send({ heading: 'Summer Glow', imageUrl: 'https://cdn.example.com/summer.webp' });
 
       expect(res.status).toBe(403);
-      expect(db.category!.create).not.toHaveBeenCalled();
+      expect(db.banner!.create).not.toHaveBeenCalled();
+      expect(auditLogs).toHaveLength(0);
     });
 
     it('keeps CUSTOMER out of permission management entirely', async () => {
@@ -528,44 +546,65 @@ describe('Admin permissions and audit', () => {
       expect(res.body.data.pagination.total).toBe(0);
     });
 
-    it('logs a product update', async () => {
+    it('logs a product enrichment update', async () => {
       const productId = generateUuidV7();
-      const product = {
+      const now = new Date();
+      const product: Record<string, unknown> = {
         id: productId,
+        erpExternalId: 'erp-prod-1',
         name: 'Hydra Boost Serum',
+        nameAr: null,
+        nameEn: 'Hydra Boost Serum',
         slug: 'hydra-boost-serum',
-        status: 'DRAFT',
+        sku: 'HBS-30',
+        barcode: null,
+        status: 'ACTIVE',
         isFeatured: false,
+        regularPrice: '350.00',
+        salePrice: null,
+        compareAtPrice: null,
+        currency: 'SAR',
+        erpUpdatedAt: now,
+        erpSyncedAt: now,
         ratingAvg: '0',
         ratingCount: 0,
         publishedAt: null,
-        createdAt: new Date(),
-        updatedAt: new Date(),
+        createdAt: now,
+        updatedAt: now,
         deletedAt: null,
         brand: { id: generateUuidV7(), name: 'Glow Lab' },
+        inventory: null,
         shortDescription: null,
         description: null,
+        descriptionAr: null,
+        descriptionEn: null,
+        erpPrice: '350.00',
+        pricesIncludeVat: true,
+        vatRate: null,
+        sizeValue: null,
+        sizeUnit: null,
         howToUse: null,
         ingredients: null,
         keyIngredient: null,
         images: [],
-        variants: [],
         categories: [],
+        tags: [],
         skinTypes: [],
         skinConcerns: [],
         beautyGoals: [],
+        branchStock: [],
       };
-      db.product!.findUnique!.mockImplementation(async () => product);
-      db.product!.update!.mockImplementation(async ({ data }: { data: { name?: string } }) => {
-        if (data.name) product.name = data.name;
-        return product;
+      db.product!.findUnique!.mockImplementation(async () => structuredClone(product));
+      db.product!.update!.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+        Object.assign(product, data);
+        return { id: productId };
       });
       grantCodes(db, admin.user.id, ['PRODUCTS_UPDATE']);
 
       const res = await request(app)
         .patch(`/api/admin/products/${productId}`)
         .set(bearer(admin.token))
-        .send({ name: 'Night Repair Serum' });
+        .send({ isFeatured: true, keyIngredient: 'Retinol' });
 
       expect(res.status).toBe(200);
       expect(auditLogs).toContainEqual(
@@ -573,8 +612,8 @@ describe('Admin permissions and audit', () => {
           action: 'PRODUCT_UPDATED',
           module: 'PRODUCTS',
           entityId: productId,
-          oldValue: expect.objectContaining({ name: 'Hydra Boost Serum' }),
-          newValue: expect.objectContaining({ name: 'Night Repair Serum' }),
+          oldValue: expect.objectContaining({ isFeatured: false, keyIngredient: null }),
+          newValue: expect.objectContaining({ isFeatured: true, keyIngredient: 'Retinol' }),
         }),
       );
     });
@@ -609,13 +648,7 @@ describe('Admin permissions and audit', () => {
 
   it('still mounts the guarded dashboard on the full application', async () => {
     const full = buildFullApp(db);
-    db.user!.count!.mockResolvedValue(0);
-    db.order!.groupBy!.mockResolvedValue([]);
-    db.order!.aggregate!.mockResolvedValue({ _sum: { totalAmount: null } });
-    db.productVariant!.findMany!.mockResolvedValue([]);
-    db.productVariant!.count!.mockResolvedValue(0);
-    db.order!.findMany!.mockResolvedValue([]);
-    db.order!.count!.mockResolvedValue(0);
+    stubEmptyDashboard(db);
 
     const res = await request(full).get('/api/admin/dashboard').set(bearer(superAdmin.token));
     expect(res.status).toBe(200);

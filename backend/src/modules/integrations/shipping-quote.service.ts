@@ -4,6 +4,8 @@ import { logger } from '../../common/utils/logger.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../database/prisma.js';
+import { normalizeShipmentReference, SHIPMENT_REFERENCE_MESSAGE } from '../../common/utils/shipment-reference.js';
+import { isErpBranchId } from './inbuco.order-payload.js';
 import type { LogestechsClient, ShippingCostRequest, ShippingOption } from './logestechs.client.js';
 
 export const SHIPPING_PROVIDER = 'LOGESTECHS';
@@ -38,8 +40,17 @@ export function quoteExpiresAt(quotedAt: Date | string | null): Date | null {
   return quotedAt ? new Date(new Date(quotedAt).getTime() + quoteTtlMs()) : null;
 }
 
+/** The shipping branch chosen when the quote was calculated (stored in the quote configuration). */
+export function shippingBranchIdOf(shipment: { configuration: unknown } | null | undefined): string | null {
+  const id = (shipment?.configuration as { origin?: { branch?: { id?: unknown } | null } } | null)?.origin?.branch?.id;
+  return typeof id === 'string' && id ? id : null;
+}
+
 export interface ShipmentQuoteInput {
-  originBranchId?: string;
+  /** Required: the INBUCO branch the order ships from (sent to INBUCO as branch_id). */
+  originBranchId: string;
+  /** Required: 4 letters + 4 digits (e.g. ABCD1234). */
+  shipmentReference: string;
   originRegionId: number;
   destinationRegionId: number;
   destinationCityId: number;
@@ -76,6 +87,8 @@ export class ShippingQuoteService {
     this.inFlight.add(orderId);
     try {
       await this.assertConfigurable(this.db, orderId);
+      const reference = normalizeShipmentReference(input.shipmentReference);
+      if (!reference) throw AppError.badRequest(SHIPMENT_REFERENCE_MESSAGE, { field: 'shipmentReference' });
       let configuration: Record<string, unknown> | undefined;
       try {
         const resolved = await this.resolve(input);
@@ -83,7 +96,7 @@ export class ShippingQuoteService {
         const result = await this.client.calculateCost(resolved.request);
         await this.persist(orderId, {
           quoteStatus: 'VALID', cost: result.cost, quotedAt: new Date(), quoteFingerprint: fingerprint(resolved.request),
-          quoteResponse: result.raw as object, quoteCurrency: result.currency, configuration, lastError: null,
+          quoteResponse: result.raw as object, quoteCurrency: result.currency, configuration, reference, lastError: null,
         });
         logger.info(`Shipping quote stored for order ${orderId}`);
       } catch (error) {
@@ -91,7 +104,7 @@ export class ShippingQuoteService {
         const message = error instanceof AppError ? error.message : 'Unexpected shipping quote failure';
         await this.persist(orderId, {
           quoteStatus: 'FAILED', cost: null, quotedAt: null, quoteFingerprint: null, quoteResponse: Prisma.DbNull, quoteCurrency: null,
-          ...(configuration && { configuration }), lastError: message.slice(0, 500),
+          ...(configuration && { configuration }), reference, lastError: message.slice(0, 500),
         }).catch(() => logger.warn(`Could not record failed shipping quote for order ${orderId}`));
         throw error;
       }
@@ -122,11 +135,11 @@ export class ShippingQuoteService {
     const serviceType = await pick(input.serviceTypeId, () => this.client.serviceTypes(), 'serviceTypeId', 'Service type');
     const vehicleType = await pick(input.vehicleTypeId, () => this.client.vehicleTypes(), 'vehicleTypeId', 'Vehicle type');
 
-    let branch: { id: string; name: string; addressLine: string } | null = null;
-    if (input.originBranchId) {
-      branch = await this.db.branch.findFirst({ where: { id: input.originBranchId, isActive: true, deletedAt: null },
-        select: { id: true, name: true, addressLine: true } });
-      if (!branch) throw AppError.badRequest('The selected origin branch is not active', { field: 'originBranchId' });
+    const branch = await this.db.branch.findFirst({ where: { id: input.originBranchId, isActive: true, deletedAt: null },
+      select: { id: true, name: true, addressLine: true, erpExternalId: true } });
+    if (!branch) throw AppError.badRequest('The selected shipping branch does not exist or is not active', { field: 'originBranchId' });
+    if (!isErpBranchId(branch.erpExternalId)) {
+      throw AppError.badRequest('The selected shipping branch has no INBUCO branch id', { field: 'originBranchId' });
     }
 
     const request: ShippingCostRequest = {
@@ -143,7 +156,7 @@ export class ShippingQuoteService {
       request,
       configuration: {
         request,
-        origin: { region: label(origin), branch: branch ? { id: branch.id, name: branch.name, addressLine: branch.addressLine } : null },
+        origin: { region: label(origin), branch: { id: branch.id, name: branch.name, addressLine: branch.addressLine, erpExternalId: branch.erpExternalId } },
         destination: { region: label(destination), city: label(city), village: label(village) },
         parcelType: parcelType ? label(parcelType) : null,
         serviceType: serviceType ? label(serviceType) : null,

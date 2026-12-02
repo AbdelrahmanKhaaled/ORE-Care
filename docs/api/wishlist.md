@@ -10,7 +10,7 @@
 
 ## 1. Overview
 
-The **Wishlist Module** lets authenticated users save products (not variants) for later.
+The **Wishlist Module** lets authenticated users save products for later.
 
 Not supported by design: guest wishlists, sharing, notifications.
 
@@ -32,7 +32,7 @@ As a result:
 - No wishlist record needs to be created. A user without rows simply has an empty wishlist, which exists implicitly as soon as the first product is added.
 - The composite primary key `(userId, productId)` guarantees at the database level that a product appears at most once per user.
 
-Models used: `WishlistItem`, `Product`, `ProductImage`, `Brand`, plus `ProductVariant` / `Inventory` (read-only) to compute the minimum price and availability.
+Models used: `WishlistItem`, `Product`, `ProductImage`, `Brand`, plus `Inventory` (read-only) to compute availability. Prices come from the product's ERP price fields (`resolveProductPricing`).
 
 ---
 
@@ -66,7 +66,18 @@ Add and remove return the updated wishlist.
           "slug": "the-ordinary"
         },
         "primaryImage": "https://cdn.orecare.com/products/vitamin-c-serum.jpg",
-        "minPrice": 320.75,
+        "sku": "VITC-30",
+        "sizeValue": 30,
+        "sizeUnit": "ML",
+        "price": 320.75,
+        "regularPrice": 400,
+        "salePrice": 320.75,
+        "compareAtPrice": 400,
+        "onSale": true,
+        "currency": "SAR",
+        "stockStatus": "IN_STOCK",
+        "inStock": true,
+        "availableQuantity": 12,
         "availability": "IN_STOCK",
         "addedAt": "2026-09-28T13:40:00.000Z"
       }
@@ -79,8 +90,16 @@ Add and remove return the updated wishlist.
 | Field | Description |
 |---|---|
 | `primaryImage` | Primary product image (falls back to first by sort order), or `null` |
-| `minPrice` | Lowest price among **active** variants; `null` if the product has none |
-| `availability` | `IN_STOCK`: product is `ACTIVE` and at least one active variant has stock. `OUT_OF_STOCK`: product is `ACTIVE` but no active variant has stock. `UNAVAILABLE`: product is no longer `ACTIVE` or has no active variants. |
+| `brand` | `{ id, name, slug }`, or `null` when INBUCO sent no brand |
+| `sku` | Product SKU, or `null` |
+| `price` | Current unit price: the sale price when INBUCO provides a lower one, otherwise the regular price |
+| `regularPrice`, `salePrice`, `compareAtPrice`, `onSale`, `currency` | ERP price fields; `salePrice` is `null` unless `onSale` |
+| `stockStatus` | `IN_STOCK`, `LOW_STOCK` (sellable ≤ the product's low-stock threshold) or `OUT_OF_STOCK` |
+| `availableQuantity` | Sellable stock (ERP stock minus local reservations) capped at 99; `0` for inactive products |
+| `inStock` | `true` when the product is `ACTIVE` and something is sellable |
+| `availability` | `IN_STOCK`: product is `ACTIVE` and something is sellable. `OUT_OF_STOCK`: `ACTIVE` but nothing sellable. `UNAVAILABLE`: product is no longer `ACTIVE`. |
+
+The former `minPrice`, `hasMultipleVariants` and `variants[]` fields were removed (products have no variants).
 | `addedAt` | When the product was added |
 
 Items are ordered newest first. Products that were soft-deleted after being added are hidden from the list.
@@ -166,4 +185,4 @@ Duplicate example:
 - All routes require `authenticate`; suspended or deleted users are rejected.
 - The user is always taken from the token; clients never send a user or wishlist ID.
 - Every query is filtered by `req.user.id`. Removing a product that only exists in another user's wishlist returns `404` and leaves that wishlist unchanged.
-- Responses exclude `userId`, product status, variant and inventory records.
+- Responses exclude `userId`, product status, inventory records.

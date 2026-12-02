@@ -1239,7 +1239,7 @@
                     }
                   ]
                 },
-                "description": "Purpose\n-------\nLists active products with optional category/brand filters and sorting.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/products`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page (default 20; values above 100 are capped to 100).\n- `category` (optional, disabled by default) — Category slug.\n- `brand` (optional, disabled by default) — Brand slug.\n- `sort` — `newest` (default) | `price_asc` | `price_desc` | `popularity`.\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- `price` is the lowest current price among active variants (scheduled discounts applied).\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, name, slug, shortDescription, price, compareAtPrice, ratingAvg, ratingCount, isFeatured, brand, categories, primaryImage, hasMultipleVariants }`. Saves the first `productId` and `productSlug`.\n\nErrors\n------\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "description": "Purpose\n-------\nLists ACTIVE products (inactive ERP products are never listed; `brand` can be null; search also matches Arabic/English names, SKU and barcode) with optional category/brand filters and sorting.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/products`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page (default 20; values above 100 are capped to 100).\n- `category` (optional, disabled by default) — Category slug.\n- `brand` (optional, disabled by default) — Brand slug.\n- `sort` — `newest` (default) | `price_asc` | `price_desc` | `popularity`.\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- `price` is the lowest current price among active variants (scheduled discounts applied).\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, name, slug, shortDescription, price, compareAtPrice, ratingAvg, ratingCount, isFeatured, brand, categories, primaryImage, hasMultipleVariants }`. Saves the first `productId` and `productSlug`.\n\nErrors\n------\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
                 "auth": {
                   "type": "noauth"
                 }
@@ -1321,8 +1321,8 @@
                       "if (pm.response.code === 200) {",
                       "  const productIdValue = pick(json, 'data.id');",
                       "  if (productIdValue !== undefined && productIdValue !== null) pm.environment.set('productId', String(productIdValue));",
-                      "  const variantIdValue = pick(json, 'data.variants.0.id');",
-                      "  if (variantIdValue !== undefined && variantIdValue !== null) pm.environment.set('variantId', String(variantIdValue));",
+                      "  const productIdValue = pick(json, 'data.id');",
+                      "  if (productIdValue !== undefined && variantIdValue !== null) pm.environment.set('productId', String(variantIdValue));",
                       "}"
                     ]
                   }
@@ -1342,7 +1342,7 @@
                     "{{productSlug}}"
                   ]
                 },
-                "description": "Purpose\n-------\nReturns a product with images, active variants, stock status and skin attributes.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/products/:slug`\n\nPath Parameters:\n- `slug` — uses `{{productSlug}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, name, slug, shortDescription, description, howToUse, ingredients, keyIngredient, status, isFeatured, ratingAvg, ratingCount, purchaseCount, brand, categories, images: [...], variants: [{ id, sku, sizeValue, sizeUnit, price, compareAtPrice, isActive, stockStatus, availableQuantity }], skinTypes, skinConcerns, beautyGoals, createdAt }`. Saves `productId` and the first `variantId`.\n\nErrors\n------\n- 404 `NOT_FOUND` — product not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "description": "Purpose\n-------\nReturns a product with price (sku, regularPrice, salePrice, compareAtPrice, onSale), Arabic/English names, images, sellable stock status and skin attributes (no variants).\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/products/:slug`\n\nPath Parameters:\n- `slug` — uses `{{productSlug}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, name, slug, shortDescription, description, howToUse, ingredients, keyIngredient, status, isFeatured, ratingAvg, ratingCount, purchaseCount, brand, categories, images: [...], variants: [{ id, sku, sizeValue, sizeUnit, price, compareAtPrice, isActive, stockStatus, availableQuantity }], skinTypes, skinConcerns, beautyGoals, createdAt }`. Saves `productId` and the first `variantId`.\n\nErrors\n------\n- 404 `NOT_FOUND` — product not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
                 "auth": {
                   "type": "noauth"
                 }
@@ -1369,17 +1369,17 @@
                 "method": "GET",
                 "header": [],
                 "url": {
-                  "raw": "{{baseUrl}}/inventory/variants/{{variantId}}",
+                  "raw": "{{baseUrl}}/inventory/products/{{productId}}",
                   "host": [
                     "{{baseUrl}}"
                   ],
                   "path": [
                     "inventory",
-                    "variants",
-                    "{{variantId}}"
+                    "products",
+                    "{{productId}}"
                   ]
                 },
-                "description": "Purpose\n-------\nReturns the live stock of one variant.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/inventory/variants/:variantId`\n\nPath Parameters:\n- `variantId` — uses `{{variantId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ variantId, quantityOnHand, lowStockThreshold, inStock }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — variant not available.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nReturns the sellable stock of one product (ERP stock minus local reservations).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/inventory/products/:productId`\n\nPath Parameters:\n- `productId` — uses `{{productId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ productId, quantityOnHand, lowStockThreshold, inStock }` (`quantityOnHand` is the sellable quantity).\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — product not available.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
               },
               "response": []
             }
@@ -1697,7 +1697,7 @@
                     "wishlist"
                   ]
                 },
-                "description": "Purpose\n-------\nReturns the wishlist.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/wishlist`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ items: [{ productId, name, slug, shortDescription, isFeatured, brand, primaryImage, minPrice, compareAtPrice, ratingAvg, ratingCount, hasMultipleVariants, variants, availability, addedAt }], totalItems }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+                "description": "Purpose\n-------\nReturns the wishlist.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/wishlist`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ items: [{ productId, name, slug, shortDescription, isFeatured, brand, sku, primaryImage, sizeValue, sizeUnit, price, regularPrice, salePrice, compareAtPrice, onSale, currency, ratingAvg, ratingCount, stockStatus, inStock, availableQuantity, availability, addedAt }], totalItems }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
               },
               "response": []
             },
@@ -1821,7 +1821,7 @@
                     "cart"
                   ]
                 },
-                "description": "Purpose\n-------\nReturns the cart with lines, availability, totals and the attached coupon.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/cart`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, items: [{ id, variantId, sku, sizeValue, sizeUnit, product, brand, availableQuantity, unavailableReason, image, quantity, unitPrice, compareAtPrice, subtotal, isAvailable }], summary: { totalItems, totalPrice, couponDiscount, total }, coupon }`. Saves the first line id to `cartItemId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+                "description": "Purpose\n-------\nReturns the cart with lines, availability, totals and the attached coupon.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/cart`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, items: [{ id, productId, sku, sizeValue, sizeUnit, product, brand, availableQuantity, unavailableReason, image, quantity, unitPrice, compareAtPrice, subtotal, isAvailable }], summary: { totalItems, totalPrice, couponDiscount, total }, coupon }`. Saves the first line id to `cartItemId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
               },
               "response": [
                 {
@@ -1848,7 +1848,7 @@
                       "value": "application/json; charset=utf-8"
                     }
                   ],
-                  "body": "{\n  \"success\": true,\n  \"message\": \"Cart retrieved successfully\",\n  \"data\": {\n    \"id\": \"<cart-uuid>\",\n    \"items\": [\n      {\n        \"id\": \"<cart-item-uuid>\",\n        \"variantId\": \"<variant-uuid>\",\n        \"sku\": \"SER-30\",\n        \"sizeValue\": 30,\n        \"sizeUnit\": \"ML\",\n        \"product\": {\n          \"id\": \"<product-uuid>\",\n          \"name\": \"Hydrating Serum\",\n          \"slug\": \"hydrating-serum\"\n        },\n        \"brand\": {\n          \"id\": \"<brand-uuid>\",\n          \"name\": \"ORÈ Labs\",\n          \"slug\": \"ore-labs\"\n        },\n        \"availableQuantity\": 10,\n        \"unavailableReason\": null,\n        \"image\": \"https://<host>/uploads/images/<file>.webp\",\n        \"quantity\": 2,\n        \"unitPrice\": 250.5,\n        \"compareAtPrice\": null,\n        \"subtotal\": 501,\n        \"isAvailable\": true\n      }\n    ],\n    \"summary\": {\n      \"totalItems\": 2,\n      \"totalPrice\": 501,\n      \"couponDiscount\": 0,\n      \"total\": 501\n    },\n    \"coupon\": null\n  }\n}"
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Cart retrieved successfully\",\n  \"data\": {\n    \"id\": \"<cart-uuid>\",\n    \"items\": [\n      {\n        \"id\": \"<cart-item-uuid>\",\n        \"productId\": \"<product-uuid>\",\n        \"sku\": \"SER-30\",\n        \"sizeValue\": 30,\n        \"sizeUnit\": \"ML\",\n        \"product\": {\n          \"id\": \"<product-uuid>\",\n          \"name\": \"Hydrating Serum\",\n          \"slug\": \"hydrating-serum\"\n        },\n        \"brand\": {\n          \"id\": \"<brand-uuid>\",\n          \"name\": \"ORÈ Labs\",\n          \"slug\": \"ore-labs\"\n        },\n        \"availableQuantity\": 10,\n        \"unavailableReason\": null,\n        \"image\": \"https://<host>/uploads/images/<file>.webp\",\n        \"quantity\": 2,\n        \"unitPrice\": 250.5,\n        \"compareAtPrice\": null,\n        \"subtotal\": 501,\n        \"isAvailable\": true\n      }\n    ],\n    \"summary\": {\n      \"totalItems\": 2,\n      \"totalPrice\": 501,\n      \"couponDiscount\": 0,\n      \"total\": 501\n    },\n    \"coupon\": null\n  }\n}"
                 }
               ]
             },
@@ -1891,10 +1891,10 @@
                     "items"
                   ]
                 },
-                "description": "Purpose\n-------\nAdds a variant to the cart, or more of it when it is already there.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/cart/items`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `variantId` (UUID, required).\n- `quantity` (integer, required) — 1–99; added to the existing line.\n\nBusiness Rules\n--------------\n- The merged line quantity must not exceed 99 nor the stock.\n- Starts/restarts the abandoned-cart timer (last product addition).\n\nSuccess Response\n----------------\n- 200 — `data`: the cart. Saves the first line id to `cartItemId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — more than 99 per line.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — variant not available.\n- 409 `CONFLICT` — insufficient stock (`details: { available, requested }`).\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "description": "Purpose\n-------\nAdds a product to the cart, or more of it when it is already there.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/cart/items`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `productId` (UUID, required).\n- `quantity` (integer, required) — 1–99; added to the existing line.\n\nBusiness Rules\n--------------\n- The merged line quantity must not exceed 99 nor the stock.\n- Starts/restarts the abandoned-cart timer (last product addition).\n\nSuccess Response\n----------------\n- 200 — `data`: the cart. Saves the first line id to `cartItemId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — more than 99 per line.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — product not available.\n- 409 `CONFLICT` — insufficient stock (`details: { available, requested }`).\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"variantId\": \"{{variantId}}\",\n  \"quantity\": 1\n}",
+                  "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"quantity\": 1\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -1939,7 +1939,7 @@
                     "{{cartItemId}}"
                   ]
                 },
-                "description": "Purpose\n-------\nSets the quantity of a cart line (0 removes it).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/cart/items/:id`\n\nPath Parameters:\n- `id` — uses `{{cartItemId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `quantity` (integer, required) — 0–99; replaces the line quantity.\n\nBusiness Rules\n--------------\n- Does not restart the abandoned-cart timer.\n\nSuccess Response\n----------------\n- 200 — `data`: the cart.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — cart item or variant not found.\n- 409 `CONFLICT` — insufficient stock.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "description": "Purpose\n-------\nSets the quantity of a cart line (0 removes it).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/cart/items/:id`\n\nPath Parameters:\n- `id` — uses `{{cartItemId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `quantity` (integer, required) — 0–99; replaces the line quantity.\n\nBusiness Rules\n--------------\n- Does not restart the abandoned-cart timer.\n\nSuccess Response\n----------------\n- 200 — `data`: the cart.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — cart item or product not found.\n- 409 `CONFLICT` — insufficient stock.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"quantity\": 2\n}",
@@ -3080,7 +3080,7 @@
                     }
                   ]
                 },
-                "description": "Purpose\n-------\nReturns recommended products with a score and reasons.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/recommendations`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Default 1.\n- `limit` — 1–50 (default 20).\n- `category` (optional, disabled by default) — Category slug filter.\n- `brand` (optional, disabled by default) — Brand slug filter.\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Without a skin profile: 200 with no items and `basedOn.skinProfile: false`.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ items: [{ product: { id, name, slug, shortDescription, keyIngredient, brand, categories, primaryImage, minPrice, compareAtPrice, hasMultipleVariants, inStock, ratingAvg, ratingCount }, score, reasons }], basedOn: { skinProfile, skinAnalysis }, pagination }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nReturns recommended products with a score and reasons.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/recommendations`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Default 1.\n- `limit` — 1–50 (default 20).\n- `category` (optional, disabled by default) — Category slug filter.\n- `brand` (optional, disabled by default) — Brand slug filter.\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Without a skin profile: 200 with no items and `basedOn.skinProfile: false`.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ items: [{ product: { id, name, slug, shortDescription, keyIngredient, brand, categories, sku, primaryImage, price, regularPrice, salePrice, compareAtPrice, onSale, currency, inStock, availableQuantity, ratingAvg, ratingCount }, score, reasons }], basedOn: { skinProfile, skinAnalysis }, pagination }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
               },
               "response": []
             }
@@ -3562,7 +3562,7 @@
                     "dashboard"
                   ]
                 },
-                "description": "Purpose\n-------\nStore totals, low-stock variants and the latest orders.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `DASHBOARD_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/dashboard`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ totals: { users, orders, revenue, pendingOrders, deliveredOrders, lowStockVariants }, currency, lowStock: [...], recentOrders: [...] }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended)."
+                "description": "Purpose\n-------\nStore totals, low-stock products (sellable <= threshold) and the latest orders.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `DASHBOARD_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/dashboard`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ totals: { users, orders, revenue, pendingOrders, deliveredOrders, lowStockVariants }, currency, lowStock: [...], recentOrders: [...] }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended)."
               },
               "response": []
             },
@@ -3700,59 +3700,7 @@
                     }
                   ]
                 },
-                "description": "Purpose\n-------\nLists products of every status.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `PRODUCTS_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/products`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n- `search` (optional, disabled by default) — Name, slug or SKU.\n- `status` (optional, disabled by default) — `DRAFT` | `ACTIVE` | `ARCHIVED`.\n- `brandId` (optional, disabled by default) — Brand UUID.\n- `categoryId` (optional, disabled by default) — Category UUID.\n- `includeDeleted` (optional, disabled by default) — `true` | `false`.\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, name, slug, status, isFeatured, brand, primaryImage, variantCount, skus, categories, minPrice, maxPrice, totalStock, ratingAvg, ratingCount, publishedAt, createdAt, updatedAt, deletedAt }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
-              },
-              "response": []
-            },
-            {
-              "name": "Create",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 201', () => pm.response.to.have.status(201));",
-                      "let json = {};",
-                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
-                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
-                      "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
-                      "if (pm.response.code === 201) {",
-                      "  const productIdValue = pick(json, 'data.id');",
-                      "  if (productIdValue !== undefined && productIdValue !== null) pm.environment.set('productId', String(productIdValue));",
-                      "}"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/admin/products",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "admin",
-                    "products"
-                  ]
-                },
-                "description": "Purpose\n-------\nCreates a product with variants, images and skin attributes.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `PRODUCTS_CREATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/admin/products`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Required: `brandId` (UUID), `name` (2–200), `variants` (1–50).\n- Optional: `slug`, `shortDescription`, `description`, `howToUse`, `ingredients`, `keyIngredient`, `status` (`DRAFT` default | `ACTIVE` | `ARCHIVED`), `isFeatured`, `categoryIds`, `skinTypeIds`, `skinConcernIds`, `beautyGoalIds` (UUID[] ≤ 20), `images` (≤ 10: `{ url, altText, isPrimary }`).\n- Variant: `sku` (required), `sizeValue`, `sizeUnit` (`ML`|`G`|`OZ`|`PCS`), `price` (required, > 0), `compareAtPrice` (> price), `discountType` (`PERCENTAGE`|`FIXED_AMOUNT`), `discountValue`, `discountStartDate`, `discountEndDate`, `isActive`.\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 201 — `data`: product detail (summary fields + descriptions, categories, skin attributes, variants with `quantityOnHand`, images). Saves `productId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — brand or referenced ids not found.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 409 `CONFLICT` — slug or SKU already used.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"brandId\": \"{{brandId}}\",\n  \"name\": \"Hydrating Serum\",\n  \"status\": \"DRAFT\",\n  \"categoryIds\": [\n    \"{{categoryId}}\"\n  ],\n  \"images\": [\n    {\n      \"url\": \"https://<host>/uploads/images/<file>.webp\",\n      \"altText\": null,\n      \"isPrimary\": true\n    }\n  ],\n  \"variants\": [\n    {\n      \"sku\": \"SER-30\",\n      \"sizeValue\": 30,\n      \"sizeUnit\": \"ML\",\n      \"price\": 250.5,\n      \"compareAtPrice\": null\n    }\n  ]\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
+                "description": "Purpose\n-------\nLists ERP products of every status with price fields, availability, ERP ids, brand and categories.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `PRODUCTS_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/products`\n\nQuery Parameters:\n- `page`, `limit` (max 100)\n- `search` — name (AR/EN), SKU, barcode, slug or ERP id\n- `status` — ACTIVE | ARCHIVED\n- `brandId`, `categoryId`, `includeDeleted`\n\nSuccess Response\n----------------\n- 200 — `data`: `{ items, pagination }`."
               },
               "response": []
             },
@@ -3786,7 +3734,7 @@
                     "{{productId}}"
                   ]
                 },
-                "description": "Purpose\n-------\nReturns a product with variants, images and attributes (also soft-deleted ones).\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `PRODUCTS_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/products/:id`\n\nPath Parameters:\n- `id` — uses `{{productId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: product detail.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — product not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nReturns a product: ERP fields (erpExternalId, sku, barcode, erpPrice, VAT), price fields, availability, branch stock, images (read-only), tags and skin attributes.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `PRODUCTS_VIEW`. SUPER_ADMIN always passes the permission check.\n\nSuccess Response\n----------------\n- 200 — `data`: product detail.\n\nErrors\n------\n- 404 `NOT_FOUND` — product not found."
               },
               "response": []
             },
@@ -3825,50 +3773,16 @@
                     "{{productId}}"
                   ]
                 },
-                "description": "Purpose\n-------\nUpdates a product. Sent relation arrays and images replace the stored ones; `variants` are upserted by `id`, unlisted variants are deactivated.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `PRODUCTS_UPDATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/admin/products/:id`\n\nPath Parameters:\n- `id` — uses `{{productId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Any subset of the **Create** fields (at least one); variants may include `id`.\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: product detail.\n\nErrors\n------\n- 400 `BAD_REQUEST` — references or foreign variants.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — product not found.\n- 409 `CONFLICT` — slug/SKU conflict.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "description": "Purpose\n-------\nUpdates the LOCAL enrichment of a product. ERP-owned fields are read-only.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `PRODUCTS_UPDATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/admin/products/:id`\n\nBody (at least one):\n- `howToUse`, `ingredients`, `keyIngredient`, `isFeatured`\n- `tags` (names, replaces the set), `skinTypeIds`, `skinConcernIds`, `beautyGoalIds` (replace the set)\n\nSuccess Response\n----------------\n- 200 — `data`: product detail.\n\nErrors\n------\n- 400 `BAD_REQUEST` — unknown skin attribute ids.\n- 404 `NOT_FOUND` — product not found or deleted.\n- 422 `VALIDATION_ERROR` — empty body, or an ERP-owned key (name, sku, barcode, price, brand, categories, images, status, variants).",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"status\": \"ACTIVE\",\n  \"isFeatured\": true\n}",
+                  "raw": "{\n  \"howToUse\": \"Apply 1-2 pumps before moisturizer.\",\n  \"keyIngredient\": \"Niacinamide\",\n  \"isFeatured\": true,\n  \"tags\": [\"Hydrating\"]\n}",
                   "options": {
                     "raw": {
                       "language": "json"
                     }
                   }
                 }
-              },
-              "response": []
-            },
-            {
-              "name": "Delete",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                      "let json = {};",
-                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
-                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "DELETE",
-                "header": [],
-                "url": {
-                  "raw": "{{baseUrl}}/admin/products/{{productId}}",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "admin",
-                    "products",
-                    "{{productId}}"
-                  ]
-                },
-                "description": "Purpose\n-------\nSoft-deletes (archives) a product.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `PRODUCTS_DELETE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/admin/products/:id`\n\nPath Parameters:\n- `id` — uses `{{productId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `null`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — product not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
               },
               "response": []
             }
@@ -3942,59 +3856,7 @@
                     }
                   ]
                 },
-                "description": "Purpose\n-------\nLists categories.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: any of `CATEGORIES_VIEW`, `CATEGORIES_CREATE`, `CATEGORIES_UPDATE`, `PRODUCTS_VIEW`, `PRODUCTS_CREATE`, `PRODUCTS_UPDATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/categories`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n- `search` (optional, disabled by default) — Name or slug.\n- `parentId` (optional, disabled by default) — Parent UUID.\n- `isActive` (optional, disabled by default) — `true` | `false`.\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, parentId, parent, name, slug, description, imageUrl, sortOrder, isActive, productCount, childCount, createdAt, updatedAt }`. Saves the first `categoryId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
-              },
-              "response": []
-            },
-            {
-              "name": "Create",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 201', () => pm.response.to.have.status(201));",
-                      "let json = {};",
-                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
-                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
-                      "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
-                      "if (pm.response.code === 201) {",
-                      "  const categoryIdValue = pick(json, 'data.id');",
-                      "  if (categoryIdValue !== undefined && categoryIdValue !== null) pm.environment.set('categoryId', String(categoryIdValue));",
-                      "}"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/admin/categories",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "admin",
-                    "categories"
-                  ]
-                },
-                "description": "Purpose\n-------\nCreates a category.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `CATEGORIES_CREATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/admin/categories`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `name` (required, 2–100); optional `slug`, `parentId`, `description` (≤ 500), `imageUrl`, `sortOrder` (0–100000), `isActive`.\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 201 — `data`: the category. Saves `categoryId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — parent not found.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 409 `CONFLICT` — slug/name exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"name\": \"Serums\",\n  \"parentId\": null,\n  \"description\": null,\n  \"imageUrl\": null,\n  \"sortOrder\": 0,\n  \"isActive\": true\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
+                "description": "Purpose\n-------\nLists ERP categories (hierarchy via parentId/parent, Arabic/English names, product and child counts). Read-only.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `CATEGORIES_VIEW`, `PRODUCTS_VIEW` or `PRODUCTS_UPDATE`. SUPER_ADMIN always passes the permission check."
               },
               "response": []
             },
@@ -4028,89 +3890,7 @@
                     "{{categoryId}}"
                   ]
                 },
-                "description": "Purpose\n-------\nReturns one category.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `CATEGORIES_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/categories/:id`\n\nPath Parameters:\n- `id` — uses `{{categoryId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the category.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — category not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
-              },
-              "response": []
-            },
-            {
-              "name": "Update",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                      "let json = {};",
-                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
-                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PATCH",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/admin/categories/{{categoryId}}",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "admin",
-                    "categories",
-                    "{{categoryId}}"
-                  ]
-                },
-                "description": "Purpose\n-------\nUpdates a category (`parentId: null` moves it to the top level).\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `CATEGORIES_UPDATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/admin/categories/:id`\n\nPath Parameters:\n- `id` — uses `{{categoryId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Any subset of the **Create** fields (at least one).\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the category.\n\nErrors\n------\n- 400 `BAD_REQUEST` — parent not found or cycle.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — category not found.\n- 409 `CONFLICT`.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"sortOrder\": 1\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "Delete",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                      "let json = {};",
-                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
-                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "DELETE",
-                "header": [],
-                "url": {
-                  "raw": "{{baseUrl}}/admin/categories/{{categoryId}}",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "admin",
-                    "categories",
-                    "{{categoryId}}"
-                  ]
-                },
-                "description": "Purpose\n-------\nSoft-deletes a category.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `CATEGORIES_DELETE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/admin/categories/:id`\n\nPath Parameters:\n- `id` — uses `{{categoryId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `null`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — category not found.\n- 409 `CONFLICT` — has sub-categories.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nReturns one ERP category with its parent and counts. Read-only.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `CATEGORIES_VIEW`. SUPER_ADMIN always passes the permission check."
               },
               "response": []
             }
@@ -4178,59 +3958,7 @@
                     }
                   ]
                 },
-                "description": "Purpose\n-------\nLists brands.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: any of `BRANDS_VIEW`, `PRODUCTS_VIEW`, `PRODUCTS_CREATE`, `PRODUCTS_UPDATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/brands`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n- `search` (optional, disabled by default) — Name or slug.\n- `isActive` (optional, disabled by default) — `true` | `false`.\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, name, slug, logoUrl, bannerUrl, tagline, description, sortOrder, isActive, productCount, createdAt, updatedAt }`. Saves the first `brandId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
-              },
-              "response": []
-            },
-            {
-              "name": "Create",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 201', () => pm.response.to.have.status(201));",
-                      "let json = {};",
-                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
-                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
-                      "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
-                      "if (pm.response.code === 201) {",
-                      "  const brandIdValue = pick(json, 'data.id');",
-                      "  if (brandIdValue !== undefined && brandIdValue !== null) pm.environment.set('brandId', String(brandIdValue));",
-                      "}"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/admin/brands",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "admin",
-                    "brands"
-                  ]
-                },
-                "description": "Purpose\n-------\nCreates a brand.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `BRANDS_CREATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/admin/brands`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `name` (required, 2–100); optional `slug`, `logoUrl`, `bannerUrl`, `tagline` (≤ 255), `description` (≤ 5000), `sortOrder`, `isActive`.\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 201 — `data`: the brand. Saves `brandId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 409 `CONFLICT` — name or slug exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"name\": \"ORÈ Labs\",\n  \"tagline\": \"Clinical skincare, gently made\",\n  \"logoUrl\": null,\n  \"bannerUrl\": null,\n  \"sortOrder\": 0,\n  \"isActive\": true\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
+                "description": "Purpose\n-------\nLists brands with product counts. Brands are derived from ERP products; read-only.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `BRANDS_VIEW`, `PRODUCTS_VIEW` or `PRODUCTS_UPDATE`. SUPER_ADMIN always passes the permission check."
               },
               "response": []
             },
@@ -4264,12 +3992,18 @@
                     "{{brandId}}"
                   ]
                 },
-                "description": "Purpose\n-------\nReturns one brand.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `BRANDS_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/brands/:id`\n\nPath Parameters:\n- `id` — uses `{{brandId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the brand.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — brand not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nReturns one brand with its product count. Read-only.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `BRANDS_VIEW`. SUPER_ADMIN always passes the permission check."
               },
               "response": []
-            },
+            }
+          ]
+        },
+        {
+          "name": "Branches",
+          "description": "Brand management.",
+          "item": [
             {
-              "name": "Update",
+              "name": "List",
               "event": [
                 {
                   "listen": "test",
@@ -4279,74 +4013,30 @@
                       "pm.test('Status is 200', () => pm.response.to.have.status(200));",
                       "let json = {};",
                       "try { json = pm.response.json(); } catch (e) { json = {}; }",
-                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                      "if (pm.response.code === 200) {",
+                      "  const brandIdValue = pick(json, 'data.items.0.id');",
+                      "  if (brandIdValue !== undefined && brandIdValue !== null) pm.environment.set('brandId', String(brandIdValue));",
+                      "}"
                     ]
                   }
                 }
               ],
               "request": {
-                "method": "PATCH",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/admin/brands/{{brandId}}",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "admin",
-                    "brands",
-                    "{{brandId}}"
-                  ]
-                },
-                "description": "Purpose\n-------\nUpdates a brand.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `BRANDS_UPDATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/admin/brands/:id`\n\nPath Parameters:\n- `id` — uses `{{brandId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Any subset of the **Create** fields (at least one).\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the brand.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — brand not found.\n- 409 `CONFLICT`.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"tagline\": \"Science-backed skincare\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "Delete",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                      "let json = {};",
-                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
-                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "DELETE",
+                "method": "GET",
                 "header": [],
                 "url": {
-                  "raw": "{{baseUrl}}/admin/brands/{{brandId}}",
+                  "raw": "{{baseUrl}}/admin/branches",
                   "host": [
                     "{{baseUrl}}"
                   ],
                   "path": [
                     "admin",
-                    "brands",
-                    "{{brandId}}"
+                    "branches"
                   ]
                 },
-                "description": "Purpose\n-------\nSoft-deletes a brand.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `BRANDS_DELETE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/admin/brands/:id`\n\nPath Parameters:\n- `id` — uses `{{brandId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `null`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — brand not found.\n- 409 `CONFLICT` — brand still has products.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nLists ERP branches (feeds branch dropdowns). Read-only, not paginated.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `ORDERS_VIEW` or `INVENTORY_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/branches`\n\nSuccess Response\n----------------\n- 200 — `data`: array of `{ id, erpExternalId, code, name, nameAr, nameEn, isDefault, address, district, city, phone, latitude, longitude, isActive, erpSyncedAt }`."
               },
               "response": []
             }
@@ -4689,8 +4379,8 @@
                       "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
                       "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
                       "if (pm.response.code === 200) {",
-                      "  const variantIdValue = pick(json, 'data.items.0.variantId');",
-                      "  if (variantIdValue !== undefined && variantIdValue !== null) pm.environment.set('variantId', String(variantIdValue));",
+                      "  const productIdValue = pick(json, 'data.items.0.productId');",
+                      "  if (productIdValue !== undefined && variantIdValue !== null) pm.environment.set('productId', String(variantIdValue));",
                       "}"
                     ]
                   }
@@ -4739,7 +4429,7 @@
                     }
                   ]
                 },
-                "description": "Purpose\n-------\nLists variant stock levels, lowest first.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `INVENTORY_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/inventory`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n- `search` (optional, disabled by default) — SKU or product name.\n- `lowStock` (optional, disabled by default) — `true` = at or below threshold (including empty).\n- `stockStatus` (optional, disabled by default) — `low` | `out`.\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ variantId, sku, sizeValue, sizeUnit, price, isActive, product, quantityOnHand, lowStockThreshold, isLowStock, stockStatus, updatedAt }`. Saves the first `variantId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nLists product stock: ERP availability, local reservations, sellable quantity, threshold and per-branch ERP stock. Read-only (INBUCO owns stock).\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `INVENTORY_VIEW`. SUPER_ADMIN always passes the permission check.\n\nQuery Parameters:\n- `page`, `limit`, `search` (name AR/EN, SKU, barcode)\n- `lowStock` — sellable at or below threshold\n- `stockStatus` — low | out\n\nSuccess Response\n----------------\n- 200 — `data`: `{ items: [{ productId, name, sku, erpAvailable, reservedQuantity, sellable, lowStockThreshold, status, branches: [{ branchId, name, erpAvailable }] }], pagination }`."
               },
               "response": []
             },
@@ -4763,14 +4453,14 @@
                 "method": "GET",
                 "header": [],
                 "url": {
-                  "raw": "{{baseUrl}}/admin/inventory/{{variantId}}/movements?page=1&limit=20",
+                  "raw": "{{baseUrl}}/admin/inventory/{{productId}}/movements?page=1&limit=20",
                   "host": [
                     "{{baseUrl}}"
                   ],
                   "path": [
                     "admin",
                     "inventory",
-                    "{{variantId}}",
+                    "{{productId}}",
                     "movements"
                   ],
                   "query": [
@@ -4786,110 +4476,12 @@
                     }
                   ]
                 },
-                "description": "Purpose\n-------\nStock movement history of a variant with performer names.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `INVENTORY_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/inventory/:variantId/movements`\n\nPath Parameters:\n- `variantId` — uses `{{variantId}}`.\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ variant, items: [{ id, variantId, type, quantityDelta, quantityAfter, orderId, performedBy, note, createdAt, performer }], pagination }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — variant not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nReservation history (SALE / ORDER_CANCELLED) of a product with its stock summary and performer names.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `INVENTORY_VIEW`. SUPER_ADMIN always passes the permission check.\n\nPath Parameters:\n- `productId` — uses `{{productId}}`.\n\nErrors\n------\n- 404 `NOT_FOUND` — product not found."
               },
               "response": []
             },
             {
-              "name": "Adjust",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                      "let json = {};",
-                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
-                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PATCH",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/admin/inventory/{{variantId}}/adjust",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "admin",
-                    "inventory",
-                    "{{variantId}}",
-                    "adjust"
-                  ]
-                },
-                "description": "Purpose\n-------\nManually changes stock.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `INVENTORY_ADJUST`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/admin/inventory/:variantId/adjust`\n\nPath Parameters:\n- `variantId` — uses `{{variantId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `quantity` (integer ≠ 0, required) — positive for `RESTOCK`/`RETURN`, signed for `ADJUSTMENT`.\n- `movementType` (required): `RESTOCK` | `ADJUSTMENT` | `RETURN`.\n- `note` (string ≤ 255, optional).\n\nBusiness Rules\n--------------\n- Stock cannot become negative; inactive variants cannot be adjusted.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ inventory: { variantId, quantityOnHand, lowStockThreshold, inStock }, movement }`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — inactive variant or negative stock.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — variant not found.\n- 409 `CONFLICT` — concurrent update, retry.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"quantity\": 10,\n  \"movementType\": \"RESTOCK\",\n  \"note\": \"Supplier delivery\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "Variant Adjust",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                      "let json = {};",
-                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
-                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PATCH",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/inventory/variants/{{variantId}}/adjust",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "inventory",
-                    "variants",
-                    "{{variantId}}",
-                    "adjust"
-                  ]
-                },
-                "description": "Purpose\n-------\nSame operation as **Adjust**, exposed by the inventory module under `/inventory/variants`.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `INVENTORY_ADJUST`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/inventory/variants/:variantId/adjust`\n\nPath Parameters:\n- `variantId` — uses `{{variantId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Same body as **Adjust**.\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ inventory, movement }`.\n\nErrors\n------\n- 400 `BAD_REQUEST`.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — variant not found.\n- 409 `CONFLICT`.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"quantity\": -2,\n  \"movementType\": \"ADJUSTMENT\",\n  \"note\": \"Damaged units\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "Variant Movements",
+              "name": "Product Movements",
               "event": [
                 {
                   "listen": "test",
@@ -4908,14 +4500,14 @@
                 "method": "GET",
                 "header": [],
                 "url": {
-                  "raw": "{{baseUrl}}/inventory/variants/{{variantId}}/movements?page=1&limit=20",
+                  "raw": "{{baseUrl}}/inventory/products/{{productId}}/movements?page=1&limit=20",
                   "host": [
                     "{{baseUrl}}"
                   ],
                   "path": [
                     "inventory",
-                    "variants",
-                    "{{variantId}}",
+                    "products",
+                    "{{productId}}",
                     "movements"
                   ],
                   "query": [
@@ -4931,7 +4523,7 @@
                     }
                   ]
                 },
-                "description": "Purpose\n-------\nMovement history from the inventory module (without performer names or the variant summary; see **Movements**).\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `INVENTORY_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/inventory/variants/:variantId/movements`\n\nPath Parameters:\n- `variantId` — uses `{{variantId}}`.\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, variantId, type, quantityDelta, quantityAfter, orderId, performedBy, note, createdAt }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — variant not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nReservation history (SALE / ORDER_CANCELLED) from the inventory module (without performer names or the product summary; see **Movements**).\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `INVENTORY_VIEW`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/inventory/products/:productId/movements`\n\nPath Parameters:\n- `productId` — uses `{{productId}}`.\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, productId, type, quantityDelta, quantityAfter, orderId, performedBy, note, createdAt }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — product not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
               },
               "response": []
             }
@@ -4939,7 +4531,7 @@
         },
         {
           "name": "Orders",
-          "description": "Order management. PENDING → CONFIRMED (stock deducted) → PREPARING → OUT_FOR_DELIVERY → DELIVERED (payment PAID, loyalty points earned). PENDING orders can be cancelled.",
+          "description": "Order management. PENDING → CONFIRMED (stock was reserved at order placement) → PREPARING → OUT_FOR_DELIVERY → DELIVERED (payment PAID, loyalty points earned). PENDING orders can be cancelled.",
           "item": [
             {
               "name": "List",
@@ -5085,7 +4677,7 @@
                     "status"
                   ]
                 },
-                "description": "Purpose\n-------\nMoves an order to its next status, confirms or cancels it.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `ORDERS_UPDATE_STATUS`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/admin/orders/:id/status`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `status` (required): `CONFIRMED` | `PREPARING` | `OUT_FOR_DELIVERY` | `DELIVERED` | `CANCELLED`.\n- `note` (string ≤ 255, optional) — the cancel reason when cancelling.\n\nBusiness Rules\n--------------\n- CONFIRMED and CANCELLED only from PENDING; CONFIRMED deducts stock.\n- DELIVERED marks the payment PAID and awards loyalty points.\n- The customer receives an order notification.\n\nSuccess Response\n----------------\n- 200 — `data`: the order.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — invalid transition, insufficient stock or concurrent change.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "description": "Purpose\n-------\nMoves an order to its next status, confirms or cancels it.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `ORDERS_UPDATE_STATUS`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/admin/orders/:id/status`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `status` (required): `CONFIRMED` | `PREPARING` | `OUT_FOR_DELIVERY` | `DELIVERED` | `CANCELLED`.\n- `note` (string ≤ 255, optional) — the cancel reason when cancelling.\n\nBusiness Rules\n--------------\n- CONFIRMED and CANCELLED only from PENDING; stock is reserved at placement and released on cancel.\n- DELIVERED marks the payment PAID and awards loyalty points.\n- The customer receives an order notification.\n\nSuccess Response\n----------------\n- 200 — `data`: the order.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — invalid transition, insufficient stock or concurrent change.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"status\": \"CONFIRMED\",\n  \"note\": \"Confirmed by phone\"\n}",
@@ -5198,7 +4790,7 @@
                     "confirm"
                   ]
                 },
-                "description": "Purpose\n-------\nConfirms a PENDING order and deducts stock (orders module endpoint).\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `ORDERS_UPDATE_STATUS`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/orders/:id/confirm`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the order.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — not PENDING or insufficient stock.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nConfirms a PENDING order and submits it to INBUCO; stock stays reserved (orders module endpoint).\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `ORDERS_UPDATE_STATUS`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/orders/:id/confirm`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the order.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — not PENDING or insufficient stock.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
               },
               "response": []
             },

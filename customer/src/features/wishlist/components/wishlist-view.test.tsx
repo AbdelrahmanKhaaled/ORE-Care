@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAuthStore } from "@/stores/auth.store";
 import { wishlistItem } from "@/test/account-fixtures";
-import { variant } from "@/test/catalog-fixtures";
 import { customerUser, renderWithClient } from "@/test/utils";
 import { ApiError } from "@/types/api-error";
 import type { Cart } from "@/types/cart";
@@ -39,12 +38,15 @@ const serum = wishlistItem({
   name: "Niacinamide Serum",
   slug: "niacinamide-serum",
   brand: { id: "brand-2", name: "The Ordinary", slug: "the-ordinary" },
-  minPrice: 350,
+  sku: "TO-NIA-30",
+  sizeValue: 30,
+  price: 350,
+  regularPrice: 350,
   compareAtPrice: null,
   ratingAvg: 0,
   ratingCount: 0,
-  hasMultipleVariants: false,
-  variants: [variant({ id: "var-30", sku: "TO-NIA-30", sizeValue: 30, price: 350, compareAtPrice: null, stockStatus: "LOW_STOCK", availableQuantity: 2 })],
+  stockStatus: "LOW_STOCK",
+  availableQuantity: 2,
 });
 
 let saved: Wishlist;
@@ -151,7 +153,7 @@ describe("WishlistView removal", () => {
 });
 
 describe("WishlistView add to cart", () => {
-  it("adds the only size in one tap, sends one request and refreshes the cart badge", async () => {
+  it("adds the product in one tap by its id, sends one request and refreshes the cart badge", async () => {
     let resolve: (cart: Cart) => void = () => {};
     cartService.addCartItem.mockImplementation(() => new Promise<Cart>((done) => (resolve = done)));
     renderWishlist();
@@ -159,65 +161,55 @@ describe("WishlistView add to cart", () => {
     const serumCard = cardFor("Niacinamide Serum");
     expect(serumCard.getByText("30 ml")).toBeTruthy();
     expect(serumCard.getByText("· Only 2 left")).toBeTruthy();
+    expect(serumCard.queryByRole("combobox")).toBeNull();
 
     fireEvent.click(serumCard.getByRole("button", { name: "Add to cart: Niacinamide Serum" }));
     const adding = await serumCard.findByRole("button", { name: /Adding…/ });
     expect(adding.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(adding);
     expect(cartService.addCartItem).toHaveBeenCalledTimes(1);
-    expect(cartService.addCartItem).toHaveBeenCalledWith({ variantId: "var-30", quantity: 1 });
+    expect(cartService.addCartItem).toHaveBeenCalledWith({ productId: "prod-2", quantity: 1 });
 
     resolve(cartWith(4));
     expect(await serumCard.findByText("Added to cart · 4 items in your cart")).toBeTruthy();
-    expect(await screen.findByText(/Your cart now has 4 items\./)).toBeTruthy();
+    expect(await screen.findByText(/Your cart now has 4 items./)).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("link", { name: /Cart, 4 items/ })).toBeTruthy());
-    expect(toast.success).toHaveBeenCalledWith("Added to your cart", { description: "Niacinamide Serum (30 ml)" });
+    expect(toast.success).toHaveBeenCalledWith("Added to your cart", { description: "Niacinamide Serum" });
   });
 
-  it("asks for a size first when the product has several", async () => {
-    cartService.addCartItem.mockResolvedValue(cartWith(2));
+  it("shows the ERP sale price with the regular price struck through", async () => {
+    saved = wishlistOf([{ ...serum, price: 300, regularPrice: 350, salePrice: 300, compareAtPrice: null, onSale: true }]);
     renderWishlist();
-    await screen.findByRole("heading", { name: "Hydrating Cleanser" });
-    const cleanser = cardFor("Hydrating Cleanser");
-    const size = cleanser.getByLabelText("Size for Hydrating Cleanser") as HTMLSelectElement;
-    expect(size.value).toBe("");
-    expect(within(size).getByRole("option", { name: "473 ml · 690 SAR" })).toBeTruthy();
+    await screen.findByRole("heading", { name: "Niacinamide Serum" });
+    const card = cardFor("Niacinamide Serum");
+    expect(card.getByText("300 SAR")).toBeTruthy();
+    expect(card.getByText("350 SAR").className).toContain("line-through");
+  });
 
-    fireEvent.click(cleanser.getByRole("button", { name: "Add to cart: Hydrating Cleanser" }));
-    expect(cleanser.getByRole("alert").textContent).toBe("Choose a size first");
-    expect(size.getAttribute("aria-invalid")).toBe("true");
+  it("renders a saved product without a brand", async () => {
+    saved = wishlistOf([{ ...serum, brand: null }]);
+    renderWishlist();
+    await screen.findByRole("heading", { name: "Niacinamide Serum" });
+    expect(cardFor("Niacinamide Serum").queryByRole("link", { name: "The Ordinary" })).toBeNull();
+  });
+
+  it("blocks products with nothing in stock", async () => {
+    saved = wishlistOf([{ ...serum, availability: "OUT_OF_STOCK", stockStatus: "OUT_OF_STOCK", inStock: false, availableQuantity: 0 }]);
+    renderWishlist();
+    await screen.findByRole("heading", { name: "Niacinamide Serum" });
+    const button = cardFor("Niacinamide Serum").getByRole("button", { name: "Out of stock: Niacinamide Serum" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
     expect(cartService.addCartItem).not.toHaveBeenCalled();
-
-    fireEvent.change(size, { target: { value: "var-473" } });
-    expect(cleanser.queryByRole("alert")).toBeNull();
-    fireEvent.click(cleanser.getByRole("button", { name: "Add to cart: Hydrating Cleanser" }));
-    await waitFor(() => expect(cartService.addCartItem).toHaveBeenCalledWith({ variantId: "var-473", quantity: 1 }));
-  });
-
-  it("disables sold-out sizes and blocks products with nothing in stock", async () => {
-    saved = wishlistOf([
-      wishlistItem({
-        variants: [variant(), variant({ id: "var-473", sizeValue: 473, stockStatus: "OUT_OF_STOCK", availableQuantity: 0 })],
-      }),
-      { ...serum, availability: "OUT_OF_STOCK", variants: [{ ...serum.variants[0]!, stockStatus: "OUT_OF_STOCK", availableQuantity: 0 }] },
-    ]);
-    renderWishlist();
-    await screen.findByRole("heading", { name: "Hydrating Cleanser" });
-    const soldOut = within(cardFor("Hydrating Cleanser").getByLabelText("Size for Hydrating Cleanser")).getByRole("option", {
-      name: "473 ml · 430 SAR · Sold out",
-    }) as HTMLOptionElement;
-    expect(soldOut.disabled).toBe(true);
-    expect((cardFor("Niacinamide Serum").getByRole("button", { name: "Out of stock" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("explains a product that is no longer sold", async () => {
-    saved = wishlistOf([{ ...serum, availability: "UNAVAILABLE", minPrice: null, variants: [] }]);
+    saved = wishlistOf([{ ...serum, availability: "UNAVAILABLE", inStock: false, availableQuantity: 0 }]);
     renderWishlist();
     await screen.findByRole("heading", { name: "Niacinamide Serum" });
     const card = cardFor("Niacinamide Serum");
     expect(card.getByText("No longer available")).toBeTruthy();
     expect(card.queryByRole("button", { name: /Add to cart/ })).toBeNull();
-    expect(card.queryByText(/SAR/)).toBeNull();
   });
 
   it("shows the stock left and reloads the wishlist when the cart refuses the quantity", async () => {
@@ -228,7 +220,7 @@ describe("WishlistView add to cart", () => {
     fireEvent.click(cardFor("Niacinamide Serum").getByRole("button", { name: "Add to cart: Niacinamide Serum" }));
 
     expect(
-      await cardFor("Niacinamide Serum").findByText("Only 1 of this size are in stock, including any already in your cart."),
+      await cardFor("Niacinamide Serum").findByText("Only 1 of this product are in stock, including any already in your cart."),
     ).toBeTruthy();
     await waitFor(() => expect(wishlistService.getWishlist.mock.calls.length).toBeGreaterThan(calls));
   });
@@ -242,11 +234,11 @@ describe("wishlist helpers", () => {
 
   it("maps add-to-cart failures to customer messages", () => {
     expect(addToCartProblem(new ApiError("Insufficient stock", 409, "CONFLICT", [], { available: 0, requested: 1 }))).toEqual({
-      message: "This size has just sold out.",
+      message: "This product has just sold out.",
       refresh: true,
     });
-    expect(addToCartProblem(new ApiError("Variant not found", 404, "NOT_FOUND"))).toEqual({
-      message: "This size is no longer available.",
+    expect(addToCartProblem(new ApiError("Product is not available", 404, "NOT_FOUND"))).toEqual({
+      message: "This product is no longer available.",
       refresh: true,
     });
     expect(addToCartProblem(new ApiError("offline", 0)).refresh).toBe(false);

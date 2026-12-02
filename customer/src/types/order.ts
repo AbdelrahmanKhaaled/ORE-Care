@@ -27,7 +27,7 @@ export interface OrderAddress {
 }
 
 export interface OrderPreviewItem {
-  variantId: string | null;
+  productId: string | null;
   productName: string;
   brandName: string;
   sku: string;
@@ -67,7 +67,6 @@ export interface OrderPreview {
 
 export interface OrderItem extends OrderPreviewItem {
   id: string;
-  productId: string | null;
   /** The customer's review of this product written from this order; null once a later order's review replaced it. */
   review?: OrderReview | null;
 }
@@ -100,6 +99,8 @@ export interface OrderDetail {
   subtotalAmount: number;
   discountAmount: number;
   deliveryFee: number;
+  /** Cash-on-delivery fee added when the order is confirmed (included in the total); 0 otherwise. */
+  codFee?: number;
   /** The coupon as charged when the order was placed. */
   coupon: { code: string; discountAmount: number } | null;
   loyaltyPointsRedeemed: number;

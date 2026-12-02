@@ -9,16 +9,14 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useAddToCart } from "@/features/cart/hooks/use-cart";
+import { displayName } from "@/features/catalog/lib/localized-text";
 import { QuantityStepper } from "@/features/product/components/quantity-stepper";
-import { VariantSelector } from "@/features/product/components/variant-selector";
 import {
   clampQuantity,
   insufficientStock,
-  isProductAvailable,
   isPurchasable,
   maxQuantityFor,
-  priceSummary,
-  variantLabel,
+  sizeLabel,
 } from "@/features/product/lib/product-detail";
 import { formatCount, formatPrice } from "@/lib/format";
 import { notifySuccess } from "@/lib/notify";
@@ -27,24 +25,18 @@ import { loginPathFor } from "@/lib/safe-redirect";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth.store";
 import { errorMessage, isApiError } from "@/types/api-error";
-import type { ProductDetail, ProductVariant } from "@/types/catalog";
+import type { ProductDetail } from "@/types/catalog";
 
 type Feedback = { tone: "success" | "danger"; text: string } | null;
 
-function StockStatus({ variant, productAvailable }: { variant: ProductVariant | null; productAvailable: boolean }) {
+function StockStatus({ product }: { product: ProductDetail }) {
   let text: string;
   let tone: string;
-  if (!productAvailable) {
+  if (!isPurchasable(product)) {
     text = "Currently out of stock";
     tone = "bg-danger-soft text-danger";
-  } else if (!variant) {
-    text = "Choose a size to see availability";
-    tone = "bg-lavender text-brand-700";
-  } else if (!isPurchasable(variant)) {
-    text = "This size is out of stock";
-    tone = "bg-danger-soft text-danger";
-  } else if (variant.stockStatus === "LOW_STOCK") {
-    text = `Hurry, only ${variant.availableQuantity} left`;
+  } else if (product.stockStatus === "LOW_STOCK") {
+    text = `Hurry, only ${product.availableQuantity} left`;
     tone = "bg-warning-soft text-warning";
   } else {
     text = "In stock, ready to ship";
@@ -58,14 +50,12 @@ function StockStatus({ variant, productAvailable }: { variant: ProductVariant | 
   );
 }
 
-interface PurchasePanelProps {
-  product: ProductDetail;
-  selectedId: string | null;
-  onSelectVariant: (variantId: string) => void;
-}
-
-/** Size, stock, quantity and Add to Cart. Guests are sent to sign in and returned to this page. */
-export function PurchasePanel({ product, selectedId, onSelectVariant }: PurchasePanelProps) {
+/**
+ * Stock, quantity and Add to Cart for one product (INBUCO products have no sizes to choose).
+ * Out-of-stock products cannot be added; the quantity never exceeds the sellable stock.
+ * Guests are sent to sign in and returned to this page.
+ */
+export function PurchasePanel({ product }: { product: ProductDetail }) {
   const router = useRouter();
   const pathname = usePathname();
   const client = useQueryClient();
@@ -73,19 +63,17 @@ export function PurchasePanel({ product, selectedId, onSelectVariant }: Purchase
   const addToCart = useAddToCart();
 
   const [requestedQuantity, setQuantity] = useState(1);
-  const [missingSize, setMissingSize] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [ctaVisible, setCtaVisible] = useState(true);
   const ctaRef = useRef<HTMLDivElement>(null);
 
-  const selected = product.variants.find((variant) => variant.id === selectedId) ?? null;
-  const productAvailable = isProductAvailable(product);
-  const selectedUnavailable = selected !== null && !isPurchasable(selected);
-  const max = maxQuantityFor(selected);
+  const purchasable = isPurchasable(product);
+  const max = maxQuantityFor(product);
   // Stock can drop after a refetch; the chosen quantity never exceeds what is left.
   const quantity = clampQuantity(requestedQuantity, max);
-  const summary = priceSummary(product, selected);
-  const total = selected ? selected.price * quantity : null;
+  const total = product.price * quantity;
+  const size = sizeLabel(product);
+  const name = displayName(product);
 
   useEffect(() => {
     const node = ctaRef.current;
@@ -97,35 +85,23 @@ export function PurchasePanel({ product, selectedId, onSelectVariant }: Purchase
     return () => observer.disconnect();
   }, []);
 
-  const selectVariant = (variantId: string) => {
-    onSelectVariant(variantId);
-    setMissingSize(false);
-    setFeedback(null);
-  };
-
   const refreshStock = () => void client.invalidateQueries({ queryKey: queryKeys.catalog.product(product.slug) });
 
   const onAdd = () => {
-    if (addToCart.isPending || status === "unknown") return;
+    if (addToCart.isPending || status === "unknown" || !purchasable) return;
     if (status !== "authenticated") {
       router.push(loginPathFor(pathname, window.location.search));
       return;
     }
-    if (!selected) {
-      setMissingSize(true);
-      return;
-    }
-    if (!isPurchasable(selected)) return;
 
     setFeedback(null);
-    const label = variantLabel(selected, product.variants.indexOf(selected));
     addToCart.mutate(
-      { variantId: selected.id, quantity },
+      { productId: product.id, quantity },
       {
         onSuccess: (cart) => {
-          const text = `Added ${quantity} × ${product.name} (${label}). Your cart now has ${formatCount(cart.summary.totalItems, "item")}.`;
+          const text = `Added ${quantity} × ${name}. Your cart now has ${formatCount(cart.summary.totalItems, "item")}.`;
           setFeedback({ tone: "success", text });
-          notifySuccess("Added to your cart", `${quantity} × ${product.name}`);
+          notifySuccess("Added to your cart", `${quantity} × ${name}`);
           setQuantity(1);
         },
         onError: (error) => {
@@ -136,14 +112,14 @@ export function PurchasePanel({ product, selectedId, onSelectVariant }: Purchase
               tone: "danger",
               text:
                 stock.available > 0
-                  ? `Only ${stock.available} of this size are in stock, including any already in your cart.`
-                  : "This size has just sold out.",
+                  ? `Only ${stock.available} of this product are in stock, including any already in your cart.`
+                  : "This product has just sold out.",
             });
             return;
           }
           if (isApiError(error) && error.status === 404) {
             refreshStock();
-            setFeedback({ tone: "danger", text: "This size is no longer available." });
+            setFeedback({ tone: "danger", text: "This product is no longer available." });
             return;
           }
           setFeedback({ tone: "danger", text: errorMessage(error, "We couldn't add this to your cart. Please try again.") });
@@ -152,8 +128,8 @@ export function PurchasePanel({ product, selectedId, onSelectVariant }: Purchase
     );
   };
 
-  const ctaLabel = !productAvailable ? "Out of stock" : selectedUnavailable ? "Size unavailable" : "Add to cart";
-  const ctaDisabled = !productAvailable || selectedUnavailable || status === "unknown";
+  const ctaLabel = purchasable ? "Add to cart" : "Out of stock";
+  const ctaDisabled = !purchasable || status === "unknown";
 
   const addButton = (props: { className?: string; size?: "md" | "lg" }) => (
     <Button
@@ -173,23 +149,27 @@ export function PurchasePanel({ product, selectedId, onSelectVariant }: Purchase
 
   return (
     <div className="flex flex-col gap-5">
-      {product.variants.length > 1 ? (
-        <VariantSelector variants={product.variants} selectedId={selectedId} onSelect={selectVariant} invalid={missingSize} />
-      ) : selected ? (
-        <p className="text-sm text-muted">
-          Size <span className="font-bold text-ink">{variantLabel(selected)}</span>
-        </p>
+      {size || product.sku ? (
+        <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted">
+          {size ? (
+            <div className="flex gap-1.5">
+              <dt>Size</dt>
+              <dd className="font-bold text-ink">{size}</dd>
+            </div>
+          ) : null}
+          {product.sku ? (
+            <div className="flex gap-1.5">
+              <dt>SKU</dt>
+              <dd className="font-semibold text-ink">{product.sku}</dd>
+            </div>
+          ) : null}
+        </dl>
       ) : null}
 
-      <StockStatus variant={selected} productAvailable={productAvailable} />
+      <StockStatus product={product} />
 
       <div ref={ctaRef} className="flex flex-wrap items-start gap-3">
-        <QuantityStepper
-          value={quantity}
-          max={max}
-          onChange={setQuantity}
-          disabled={!productAvailable || !selected || selectedUnavailable}
-        />
+        <QuantityStepper value={quantity} max={max} onChange={setQuantity} disabled={!purchasable} />
         {addButton({ className: "min-w-0 flex-1 basis-48" })}
       </div>
 
@@ -203,9 +183,9 @@ export function PurchasePanel({ product, selectedId, onSelectVariant }: Purchase
         <div className="fixed inset-x-3 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.75rem)] z-30 animate-fade-up md:bottom-4 lg:hidden">
           <div className="mx-auto flex max-w-xl items-center gap-4 rounded-full border border-line bg-surface/95 py-2 pr-2 pl-5 shadow-float backdrop-blur-xl">
             <div className="flex min-w-0 flex-col">
-              <span className="text-[0.6875rem] font-semibold text-muted">{total !== null ? "Total" : summary?.from ? "From" : "Price"}</span>
+              <span className="text-[0.6875rem] font-semibold text-muted">{purchasable ? "Total" : "Price"}</span>
               <span className="truncate text-lg leading-tight font-bold text-brand-700">
-                {formatPrice(total ?? summary?.price ?? 0)}
+                {formatPrice(purchasable ? total : product.price)}
               </span>
             </div>
             {addButton({ size: "md", className: "ml-auto" })}

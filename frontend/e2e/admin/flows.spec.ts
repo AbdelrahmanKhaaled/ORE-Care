@@ -13,7 +13,6 @@ import {
   sidebar,
   sidebarTitles,
   signIn,
-  uniqueName,
   watchPage,
 } from "./support";
 
@@ -56,81 +55,40 @@ test.describe("Admin business flows (real API)", () => {
     await api?.dispose();
   });
 
-  test("brand and category creation feed the product form; the new product reaches inventory and the dashboard", async ({ page }) => {
+  test("ERP catalog is read-only; product enrichment saves locally and is audited; the dashboard counts low-stock products", async ({ page }) => {
     const problems = watchPage(page);
-    const brandName = uniqueName("E2E Brand");
-    const categoryName = uniqueName("E2E Category");
-    const productName = uniqueName("E2E Serum");
-    const sku = `E2E-${Date.now().toString(36).toUpperCase()}`;
-    const lowStockBefore = (await api.data("/admin/dashboard")).totals.lowStockVariants as number;
+    const lowStock = (await api.data("/admin/dashboard")).totals.lowStockProducts as number;
+    const product = (await api.data("/admin/products?limit=1&status=ACTIVE")).items[0];
+    const keyIngredient = `E2E ingredient ${Date.now().toString(36)}`;
 
     await signIn(page, SUPER_ADMIN);
     await settle(page);
-    await expect(page.getByText(`${lowStockBefore} to restock`).first()).toBeVisible();
+    await expect(page.getByText(`${lowStock} to restock`).first()).toBeVisible();
 
-    await navigate(page, "Brands");
-    await page.goto("/brands/create");
-    await settle(page);
-    await page.getByLabel("Name").fill(brandName);
-    await page.getByRole("button", { name: "Create brand" }).click();
-    await page.waitForURL(/\/brands$/);
-    await settle(page);
-    await expect(page.getByText(brandName).first()).toBeVisible();
-
-    await navigate(page, "Categories");
-    await page.goto("/categories/create");
-    await settle(page);
-    await page.getByLabel("Name").fill(categoryName);
-    await page.getByRole("button", { name: "Create category" }).click();
-    await page.waitForURL(/\/categories$/);
-    await settle(page);
-    await expect(page.getByText(categoryName).first()).toBeVisible();
-
-    await navigate(page, "Products");
-    await page.goto("/products/create");
-    await settle(page);
-    await page.getByLabel("Product name").fill(productName);
-    await page.getByLabel("Status").selectOption("ACTIVE");
-    await page.getByLabel("Brand").selectOption({ label: brandName });
-    await page.getByRole("button", { name: categoryName }).click();
-    await page.getByLabel("SKU").fill(sku);
-    await page.getByLabel("Price (SAR)").fill("199.50");
-    await page.getByLabel("Stock").fill("2");
-    await page.getByRole("button", { name: "Create product" }).click();
-    await page.waitForURL(/\/products$/);
-    await settle(page);
-    await page.getByPlaceholder("Search by product name or SKU").fill(productName);
-    await settle(page);
-    await expect(page.getByText(productName).first()).toBeVisible();
-
-    const products = await api.data(`/admin/products?search=${encodeURIComponent(productName)}`);
-    expect(products.items).toHaveLength(1);
-    const product = products.items[0];
-    expect(product.brand.name).toBe(brandName);
-    expect(product.categories.map((c: { name: string }) => c.name)).toContain(categoryName);
-    expect(product.totalStock).toBe(2);
-
-    await navigate(page, "Inventory");
-    await page.getByPlaceholder("Search by product name or SKU").fill(sku);
-    await settle(page);
-    await expect(page.getByText(sku).first()).toBeVisible();
-
-    const lowStockAfter = (await api.data("/admin/dashboard")).totals.lowStockVariants as number;
-    expect(lowStockAfter).toBe(lowStockBefore + 1);
-    await navigate(page, "Dashboard");
-    await expect(page.getByText(`${lowStockAfter} to restock`).first()).toBeVisible();
-
-    const actorId = api.userId;
-    for (const [module, action, entityId] of [
-      ["PRODUCTS", "PRODUCT_CREATED", product.id],
-      ["BRANDS", "BRAND_CREATED", product.brand.id],
-    ] as const) {
-      const entries = await auditEntries(api, `module=${module}&action=${action}`);
-      const entry = entries.find((e) => e.entityId === entityId);
-      expect(entry, `${action} audit entry`).toBeTruthy();
-      expect(entry!.actor?.id).toBe(actorId);
+    for (const title of ["Brands", "Categories", "Products"]) {
+      await navigate(page, title);
+      await expect(page.getByText("Managed by INBUCO").first()).toBeVisible();
+      await expect(page.getByRole("link", { name: /^(create|add) /i })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /delete/i })).toHaveCount(0);
     }
-    expect((await auditEntries(api, "module=CATEGORIES&action=CATEGORY_CREATED")).length).toBeGreaterThan(0);
+
+    await page.getByPlaceholder("Search by name, SKU or barcode").fill(product.sku ?? product.name);
+    await settle(page);
+    await page.getByRole("link", { name: `View ${product.name}` }).first().click();
+    await page.waitForURL(new RegExp(`/products/${product.id}$`));
+    await settle(page);
+    await expect(page.getByText(product.erpExternalId).first()).toBeVisible();
+
+    const form = page.getByRole("form", { name: "Local product details" });
+    await form.getByLabel("Key ingredient").fill(keyIngredient);
+    await form.getByRole("button", { name: "Save changes" }).click();
+    await expect.poll(async () => (await api.data(`/admin/products/${product.id}`)).keyIngredient).toBe(keyIngredient);
+    const after = await api.data(`/admin/products/${product.id}`);
+    expect(after.sku).toBe(product.sku);
+    expect(after.regularPrice).toBe(product.regularPrice);
+
+    const entry = (await auditEntries(api, "module=PRODUCTS&action=PRODUCT_UPDATED")).find((e) => e.entityId === product.id);
+    expect(entry?.actor?.id).toBe(api.userId);
     expect(problems).toEqual([]);
   });
 
@@ -195,42 +153,49 @@ test.describe("Admin business flows (real API)", () => {
     expect(problems).toEqual([]);
   });
 
-  test("inventory adjustment updates stock, movement history, product totals and the audit log", async ({ page }) => {
+  test("inventory shows ERP, reserved and sellable stock with branch quantities and reservation history, without adjustment", async ({ page }) => {
     const problems = watchPage(page);
     const item = (await api.data("/admin/inventory?limit=1&lowStock=false")).items[0];
-    const productBefore = await api.data(`/admin/products/${item.product.id}`);
-    const note = `E2E restock ${Date.now()}`;
+    expect(item.sellable).toBe(Math.max(0, item.erpAvailable - item.reservedQuantity));
 
     await signIn(page, SUPER_ADMIN);
     await navigate(page, "Inventory");
-    await page.goto(`/inventory/${item.variantId}`);
+    await expect(page.getByRole("columnheader", { name: "ERP available" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Reserved (local)" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Sellable" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /adjust/i })).toHaveCount(0);
+
+    await page.goto(`/inventory/${item.productId}`);
     await settle(page);
-    await page.getByRole("button", { name: /adjust stock/i }).first().click();
-    await dialog(page).getByLabel("Units to add").fill("3");
-    await dialog(page).getByLabel("Note").fill(note);
-    await dialog(page).getByRole("button", { name: "Review adjustment" }).click();
-    await expect(dialog(page).getByLabel(`Stock goes from ${item.quantityOnHand} to ${item.quantityOnHand + 3} units`)).toBeVisible();
-    await dialog(page).getByRole("button", { name: "Confirm adjustment" }).click();
-    await expect(dialog(page)).toHaveCount(0);
+    await expect(page.getByText("Sellable units")).toBeVisible();
+    await expect(page.getByText(String(item.sellable), { exact: true }).first()).toBeVisible();
+    for (const branch of item.branches as Array<{ name: string }>) {
+      await expect(page.getByRole("table", { name: "Stock per branch" }).getByText(branch.name)).toBeVisible();
+    }
+    await expect(page.getByRole("region", { name: "Reservation history" })).toBeVisible();
+    expect((await api.patch(`/admin/inventory/${item.productId}/adjust`, { quantity: 1, movementType: "RESTOCK" })).status).toBe(404);
+    expect(problems).toEqual([]);
+  });
 
-    const movements = page.getByRole("region", { name: "Movement history" });
-    await expect(movements.getByText(note)).toBeVisible();
-    const after = (await api.data(`/admin/inventory?search=${encodeURIComponent(item.sku)}`)).items.find(
-      (row: { variantId: string }) => row.variantId === item.variantId
-    );
-    expect(after.quantityOnHand).toBe(item.quantityOnHand + 3);
-    const productAfter = await api.data(`/admin/products/${item.product.id}`);
-    const total = (p: { variants: Array<{ stock?: number; quantityOnHand?: number }> }) =>
-      p.variants.reduce((sum, v) => sum + (v.stock ?? v.quantityOnHand ?? 0), 0);
-    expect(total(productAfter)).toBe(total(productBefore) + 3);
+  test("ERP sync page shows the synchronisation status and recent runs", async ({ page }) => {
+    const problems = watchPage(page);
+    const status = await api.data("/admin/erp/status");
 
-    await navigate(page, "Inventory");
-    await page.getByPlaceholder("Search by product name or SKU").fill(item.sku);
-    await settle(page);
-    await expect(page.getByRole("row", { name: new RegExp(item.sku) }).first()).toContainText(String(item.quantityOnHand + 3));
-
-    const entry = (await auditEntries(api, "module=INVENTORY&action=STOCK_ADJUSTMENT")).find((e) => e.entityId === item.variantId);
-    expect(entry?.actor?.id).toBe(api.userId);
+    await signIn(page, SUPER_ADMIN);
+    await navigate(page, "ERP Sync");
+    await expect(page.getByRole("heading", { level: 1, name: "ERP Sync" })).toBeVisible();
+    await expect(page.getByText(`${status.counts.activeProducts.toLocaleString()} / ${status.counts.products.toLocaleString()}`)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Recent synchronisation runs" })).toBeVisible();
+    for (const name of ["Full sync", "Incremental sync", "Stock-only sync"]) {
+      await expect(page.getByRole("button", { name })).toBeVisible();
+    }
+    // Starting a run needs a reachable INBUCO, so the dialog is only opened and dismissed here.
+    if (!status.isRunning) {
+      await page.getByRole("button", { name: "Full sync" }).click();
+      await expect(dialog(page)).toContainText("Start a full synchronisation?");
+      await page.keyboard.press("Escape");
+      await expect(dialog(page)).toHaveCount(0);
+    }
     expect(problems).toEqual([]);
   });
 

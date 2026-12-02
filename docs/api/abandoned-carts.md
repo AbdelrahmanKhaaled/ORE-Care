@@ -31,15 +31,15 @@ timestamp are committed together or not at all.
 
 | Operation | Moves `lastActivityAt`? |
 |---|---|
-| `POST /cart/items` — new variant | Yes |
-| `POST /cart/items` — more of a variant already in the cart | Yes |
+| `POST /cart/items` — new product | Yes |
+| `POST /cart/items` — more of a product already in the cart | Yes |
 | `POST /orders/:id/reorder` (`CartService.addLines`) | Yes, for each line it actually adds or increases; not when nothing is added |
 | `PATCH /cart/items/:id` (any quantity, including the same one or 0) | No |
 | `DELETE /cart/items/:id` | No |
 | `DELETE /cart/clear` | No (the cart is empty, so it can't be abandoned) |
 | `POST` / `DELETE /cart/coupon` | No |
 | `GET /cart` (including the first visit that creates the cart) | No (a new cart starts with `null`) |
-| Any failed addition (stock, per-line limit, unavailable variant, validation, database error) | No |
+| Any failed addition (stock, per-line limit, unavailable product, validation, database error) | No |
 
 `CartService` and `AdminCartsService` take an optional `now: () => Date` clock (default: the system clock),
 used by the tests to check the timer and the one-hour boundary without sleeping.
@@ -88,10 +88,10 @@ name, phone or email, like `GET /admin/users`). Most recently abandoned first.
 ```
 
 - `itemCount`: cart lines; `totalUnits`: sum of quantities.
-- `currentSubtotal`: every line at **today's** price after product discounts (`resolveVariantPricing`), summed in
+- `currentSubtotal`: every line at **today's** price at the ERP price (`resolveProductPricing`: sale price when INBUCO provides a lower one), summed in
   cents — the same subtotal the customer's cart shows. Unavailable lines are included, as in the cart.
-- `unavailableItemCount`: lines that cannot be checked out as they are (product not `ACTIVE`/deleted, variant
-  inactive, out of stock or not enough stock) — the cart's `unavailableReason` rules.
+- `unavailableItemCount`: lines that cannot be checked out as they are (product not `ACTIVE`/deleted,
+  out of stock or not enough sellable stock) — the cart's `unavailableReason` rules.
 - `abandonedSince` = `lastActivityAt` + 1 hour.
 
 ### `GET /api/admin/carts/abandoned/:id`
@@ -111,7 +111,6 @@ cart does not exist **or is not abandoned right now** (too recent, empty, or not
       "productId": "0190…",
       "productName": "Hydrating Serum",
       "brand": { "id": "0190…", "name": "ORÈ Labs" },
-      "variantId": "0190…",
       "sku": "SER-30",
       "sizeValue": 30,
       "sizeUnit": "ML",
@@ -139,8 +138,8 @@ cart does not exist **or is not abandoned right now** (too recent, empty, or not
 
 - `coupon` is the cart's attached coupon evaluated now by `CouponsService.describeForCart` (the same object
   `GET /cart` returns), or `null`. `couponDiscount` is its product discount when it still applies, else 0.
-- `availableQuantity` is on-hand stock capped at the per-line limit (99); `unavailableReason` is one of
-  `PRODUCT_UNAVAILABLE`, `VARIANT_UNAVAILABLE`, `OUT_OF_STOCK`, `INSUFFICIENT_STOCK`.
+- `sku` and `brand` can be `null` (INBUCO does not always send them). `availableQuantity` is sellable stock capped at the per-line limit (99); `unavailableReason` is one of
+  `PRODUCT_UNAVAILABLE`, `OUT_OF_STOCK`, `INSUFFICIENT_STOCK`.
 - Delivery and loyalty points are priced at checkout and are not part of these totals.
 - Not exposed: `userId`, `couponId`, cart line IDs, inventory records or any other user data.
 
@@ -173,5 +172,5 @@ Carts changed after the migration follow the exact rules in section 2.
 | File | Covers |
 |---|---|
 | `tests/modules/cart/cart.routes.test.ts` (`lastActivityAt`) | Set on add / add-more; unchanged by quantity edits (incl. no-op), removals, clear, `GET`, failed additions; one combined write; failed write leaves line and timestamp untouched |
-| `tests/modules/admin/admin-abandoned-carts.test.ts` | Reorder and coupon timer rules; 59:59 vs 1:00:00 vs later; empty, ordered, deleted-user and non-customer carts excluded; pagination, ordering, search; customer data, counts, pricing via `resolveVariantPricing`, `abandonedSince`; detail items, totals, coupon, 404/422; `CARTS_VIEW` enforcement, customer/anonymous refused; injected clocks; concurrent duplicate insert |
+| `tests/modules/admin/admin-abandoned-carts.test.ts` | Reorder and coupon timer rules; 59:59 vs 1:00:00 vs later; empty, ordered, deleted-user and non-customer carts excluded; pagination, ordering, search; customer data, counts, pricing via `resolveProductPricing`, `abandonedSince`; detail items, totals, coupon, 404/422; `CARTS_VIEW` enforcement, customer/anonymous refused; injected clocks; concurrent duplicate insert |
 | `tests/modules/admin/admin-access.test.ts` | Both routes in the 401/403 matrix |

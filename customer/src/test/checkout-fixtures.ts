@@ -79,7 +79,7 @@ export function preview(overrides: Partial<OrderPreview> = {}): OrderPreview {
     },
     items: [
       {
-        variantId: "var-236",
+        productId: "prod-1",
         productName: "Hydrating Cleanser",
         brandName: "CeraVe",
         sku: "CRV-HYD-236",
@@ -90,7 +90,7 @@ export function preview(overrides: Partial<OrderPreview> = {}): OrderPreview {
         lineTotal: 860,
       },
       {
-        variantId: "var-30",
+        productId: "prod-2",
         productName: "Niacinamide Serum",
         brandName: "The Ordinary",
         sku: "TO-NIA-30",
@@ -124,7 +124,7 @@ export function orderDetail(overrides: Partial<OrderDetail> = {}): OrderDetail {
     notes: null,
     deliveryAddress: priced.deliveryAddress,
     payment: { method: "CASH_ON_DELIVERY", status: "PENDING", amount: priced.totalAmount, paidAt: null },
-    items: priced.items.map((item, index) => ({ ...item, id: `oi-${index}`, productId: `prod-${index + 1}` })),
+    items: priced.items.map((item, index) => ({ ...item, id: `oi-${index}` })),
     statusHistory: [{ fromStatus: null, toStatus: "PENDING", note: null, createdAt: "2026-10-03T10:00:00.000Z" }],
     placedAt: "2026-10-03T10:00:00.000Z",
     completedAt: null,

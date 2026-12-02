@@ -65,18 +65,28 @@ export interface CandidateTargets {
 export interface RecommendedProduct {
   id: string;
   name: string;
+  nameAr: string | null;
+  nameEn: string | null;
+  sizeValue: number | null;
+  sizeUnit: string | null;
   slug: string;
   shortDescription: string | null;
   keyIngredient: string | null;
-  brand: { id: string; name: string; slug: string };
-  categories: Array<{ id: string; name: string; slug: string }>;
+  sku: string | null;
+  /** Null when INBUCO sent no brand for the product. */
+  brand: { id: string; name: string; slug: string } | null;
+  categories: Array<{ id: string; name: string; nameAr: string | null; nameEn: string | null; slug: string }>;
   primaryImage: string | null;
-  /** Lowest price among active variants. */
-  minPrice: number;
-  /** Compare-at price of that same variant. */
+  /** Current unit price (ERP price rule). */
+  price: number;
+  regularPrice: number;
+  salePrice: number | null;
   compareAtPrice: number | null;
-  hasMultipleVariants: boolean;
+  onSale: boolean;
+  currency: string;
   inStock: boolean;
+  /** Sellable stock (ERP stock minus local reservations). */
+  availableQuantity: number;
   ratingAvg: number;
   ratingCount: number;
 }

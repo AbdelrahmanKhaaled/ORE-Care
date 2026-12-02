@@ -29,16 +29,19 @@ interface ProductFixture {
   isFeatured: boolean;
   ratingAvg: number;
   ratingCount: number;
-  brand: { id: string; name: string; slug: string };
+  sku: string | null;
+  sizeValue: number | null;
+  sizeUnit: 'ML' | 'G' | 'OZ' | 'PCS' | null;
+  regularPrice: number;
+  salePrice: number | null;
+  compareAtPrice: number | null;
+  currency: string;
+  brand: { id: string; name: string; slug: string } | null;
   images: Array<{ url: string; isPrimary: boolean; sortOrder: number }>;
-  variants: Array<{
-    price: number;
-    isActive: boolean;
-    stock: number | null;
-    compareAtPrice?: number | null;
-    sizeValue?: number | null;
-    lowStockThreshold?: number;
-  }>;
+  /** ERP stock; `null` means there is no inventory row. */
+  erpAvailable: number | null;
+  reservedQuantity: number;
+  lowStockThreshold: number;
 }
 
 interface WishlistItemFixture {
@@ -72,20 +75,22 @@ function createInMemoryWishlistPrisma() {
           .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.sortOrder - b.sortOrder)
           .slice(0, 1)
           .map((img) => ({ url: img.url })),
-        variants: product.variants
-          .map((v, index) => ({ ...v, id: `${product.id}-v${index}` }))
-          .filter((v) => v.isActive)
-          .sort((a, b) => a.price - b.price)
-          .map((v) => ({
-            id: v.id,
-            sku: `SKU-${v.id.slice(-4)}`,
-            sizeValue: v.sizeValue ?? 30,
-            sizeUnit: 'ML',
-            price: v.price,
-            compareAtPrice: v.compareAtPrice ?? null,
-            inventory:
-              v.stock === null ? null : { quantityOnHand: v.stock, lowStockThreshold: v.lowStockThreshold ?? 5 },
-          })),
+        sku: product.sku,
+        sizeValue: product.sizeValue,
+        sizeUnit: product.sizeUnit,
+        regularPrice: product.regularPrice,
+        salePrice: product.salePrice,
+        compareAtPrice: product.compareAtPrice,
+        currency: product.currency,
+        deletedAt: product.deletedAt,
+        inventory:
+          product.erpAvailable === null
+            ? null
+            : {
+                erpAvailable: product.erpAvailable,
+                reservedQuantity: product.reservedQuantity,
+                lowStockThreshold: product.lowStockThreshold,
+              },
       },
     };
   };
@@ -170,11 +175,16 @@ function seedProduct(mockPrisma: MockPrisma, overrides: Partial<ProductFixture> 
       { url: 'https://cdn.example.com/side.jpg', isPrimary: false, sortOrder: 0 },
       { url: 'https://cdn.example.com/front.jpg', isPrimary: true, sortOrder: 1 },
     ],
-    variants: [
-      { price: 450, isActive: true, stock: 150, sizeValue: 60 },
-      { price: 320.75, isActive: true, stock: 0, compareAtPrice: 400, sizeValue: 30 },
-      { price: 100, isActive: false, stock: 50 },
-    ],
+    sku: 'SKU-VITC-30',
+    sizeValue: 30,
+    sizeUnit: 'ML',
+    regularPrice: 450,
+    salePrice: null,
+    compareAtPrice: null,
+    currency: 'SAR',
+    erpAvailable: 150,
+    reservedQuantity: 0,
+    lowStockThreshold: 5,
     ...overrides,
   });
   return id;
@@ -219,7 +229,7 @@ describe('Wishlist Module Integration Tests', () => {
       expect(res.status).toBe(200);
     });
 
-    it('returns product details, brand, primary image, pricing, rating, sizes and availability', async () => {
+    it('returns product details, brand, primary image, ERP pricing, rating, stock and availability', async () => {
       await addItem(userA.token, { productId });
 
       const res = await getWishlist(userA.token);
@@ -232,46 +242,58 @@ describe('Wishlist Module Integration Tests', () => {
         slug: expect.stringContaining('vitamin-c-serum'),
         shortDescription: 'Brightening serum',
         isFeatured: false,
+        sku: 'SKU-VITC-30',
         brand: { id: expect.any(String), name: 'The Ordinary', slug: 'the-ordinary' },
         primaryImage: 'https://cdn.example.com/front.jpg',
-        minPrice: 320.75,
-        compareAtPrice: 400,
+        sizeValue: 30,
+        sizeUnit: 'ML',
+        price: 450,
+        regularPrice: 450,
+        salePrice: null,
+        compareAtPrice: null,
+        onSale: false,
+        currency: 'SAR',
         ratingAvg: 4.5,
         ratingCount: 12,
-        hasMultipleVariants: true,
-        variants: [
-          {
-            id: expect.any(String),
-            sku: expect.any(String),
-            sizeValue: 30,
-            sizeUnit: 'ML',
-            price: 320.75,
-            compareAtPrice: 400,
-            isActive: true,
-            stockStatus: 'OUT_OF_STOCK',
-            availableQuantity: 0,
-          },
-          {
-            id: expect.any(String),
-            sku: expect.any(String),
-            sizeValue: 60,
-            sizeUnit: 'ML',
-            price: 450,
-            compareAtPrice: null,
-            isActive: true,
-            stockStatus: 'IN_STOCK',
-            availableQuantity: 99,
-          },
-        ],
+        stockStatus: 'IN_STOCK',
+        inStock: true,
+        availableQuantity: 99,
         availability: 'IN_STOCK',
         addedAt: expect.any(String),
       });
+      expect(item.variants).toBeUndefined();
+      expect(item.minPrice).toBeUndefined();
     });
 
-    it('flags low stock and hides sizes of products that are no longer active', async () => {
-      const lowId = seedProduct(mockPrisma, {
-        variants: [{ price: 200, isActive: true, stock: 2, lowStockThreshold: 5 }],
-      });
+    it('prices with the ERP rule: a lower sale price wins and the regular price is struck through', async () => {
+      const saleId = seedProduct(mockPrisma, { regularPrice: 400, salePrice: 320.75 });
+      await addItem(userA.token, { productId: saleId });
+
+      const [item] = (await getWishlist(userA.token)).body.data.items;
+
+      expect(item).toMatchObject({ price: 320.75, regularPrice: 400, salePrice: 320.75, compareAtPrice: 400, onSale: true });
+    });
+
+    it('returns null brand and SKU for products INBUCO sent without them', async () => {
+      const bareId = seedProduct(mockPrisma, { brand: null, sku: null });
+      await addItem(userA.token, { productId: bareId });
+
+      const [item] = (await getWishlist(userA.token)).body.data.items;
+
+      expect(item).toMatchObject({ productId: bareId, brand: null, sku: null });
+    });
+
+    it('subtracts local reservations from the ERP stock', async () => {
+      const reservedId = seedProduct(mockPrisma, { erpAvailable: 10, reservedQuantity: 10 });
+      await addItem(userA.token, { productId: reservedId });
+
+      const [item] = (await getWishlist(userA.token)).body.data.items;
+
+      expect(item).toMatchObject({ availability: 'OUT_OF_STOCK', inStock: false, availableQuantity: 0, stockStatus: 'OUT_OF_STOCK' });
+    });
+
+    it('flags low stock and reports no sellable stock for products that are no longer active', async () => {
+      const lowId = seedProduct(mockPrisma, { erpAvailable: 2, lowStockThreshold: 5 });
       const archivedId = seedProduct(mockPrisma);
       await addItem(userA.token, { productId: lowId });
       await addItem(userA.token, { productId: archivedId });
@@ -281,20 +303,15 @@ describe('Wishlist Module Integration Tests', () => {
       const res = await getWishlist(userA.token);
       const byId = new Map(res.body.data.items.map((i: { productId: string }) => [i.productId, i])) as Map<
         string,
-        { variants: Array<{ stockStatus: string; availableQuantity: number }>; hasMultipleVariants: boolean }
+        { stockStatus: string; availableQuantity: number; inStock: boolean }
       >;
 
-      expect(byId.get(lowId)?.variants).toEqual([
-        expect.objectContaining({ stockStatus: 'LOW_STOCK', availableQuantity: 2 }),
-      ]);
-      expect(byId.get(lowId)?.hasMultipleVariants).toBe(false);
-      expect(byId.get(archivedId)?.variants).toEqual([]);
+      expect(byId.get(lowId)).toMatchObject({ stockStatus: 'LOW_STOCK', availableQuantity: 2, inStock: true });
+      expect(byId.get(archivedId)).toMatchObject({ availableQuantity: 0, inStock: false });
     });
 
     it('reports OUT_OF_STOCK and UNAVAILABLE products correctly', async () => {
-      const outOfStockId = seedProduct(mockPrisma, {
-        variants: [{ price: 200, isActive: true, stock: 0 }],
-      });
+      const outOfStockId = seedProduct(mockPrisma, { erpAvailable: 0 });
       const archivedLaterId = seedProduct(mockPrisma);
       await addItem(userA.token, { productId: outOfStockId });
       await addItem(userA.token, { productId: archivedLaterId });
@@ -319,11 +336,11 @@ describe('Wishlist Module Integration Tests', () => {
       expect(item.userId).toBeUndefined();
       expect(item.status).toBeUndefined();
       expect(item.inventory).toBeUndefined();
-      for (const variant of item.variants) {
-        expect(variant.inventory).toBeUndefined();
-        expect(variant.quantityOnHand).toBeUndefined();
-        expect(variant.lowStockThreshold).toBeUndefined();
-      }
+      expect(item.quantityOnHand).toBeUndefined();
+      expect(item.erpAvailable).toBeUndefined();
+      expect(item.reservedQuantity).toBeUndefined();
+      expect(item.lowStockThreshold).toBeUndefined();
+      expect(item.erpExternalId).toBeUndefined();
       expect(res.body.data.userId).toBeUndefined();
     });
   });

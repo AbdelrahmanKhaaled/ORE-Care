@@ -1,6 +1,6 @@
 import { expect, request, test } from "@playwright/test";
 
-import { API_URL, Api, CUSTOMER_PHONES, SUPER_ADMIN, ensurePendingOrders, requireBackend, signIn, uniqueName, watchPage } from "./support";
+import { API_URL, Api, CUSTOMER_PHONES, SUPER_ADMIN, ensurePendingOrders, requireBackend, signIn, watchPage } from "./support";
 
 const SENSITIVE_KEYS = /"(password|passwordHash|refreshToken|refreshTokenHash|tokenHash|otp|otpCode|otpHash|secret)"\s*:/i;
 
@@ -87,24 +87,25 @@ test.describe("Security against the real API", () => {
   });
 
   test("the audit actor always comes from the token, never from the request body", async () => {
-    const name = uniqueName("E2E Spoof Brand");
-    const created = await superAdmin.post("/admin/brands", {
-      name,
+    const product = (await superAdmin.data("/admin/products?limit=1")).items[0] as { id: string; isFeatured: boolean };
+    // The enrichment body is strict: actor fields (and ERP fields) are rejected outright.
+    const spoofed = await superAdmin.patch(`/admin/products/${product.id}`, {
+      isFeatured: product.isFeatured,
       adminId: "00000000-0000-7000-8000-000000000001",
       actorId: customerA.userId,
       userId: customerA.userId,
     });
-    expect(created.status).toBe(201);
-    const brandId = created.body.data.id as string;
+    expect(spoofed.status).toBe(422);
+    expect((await superAdmin.patch(`/admin/products/${product.id}`, { sku: "HIJACK" })).status).toBe(422);
 
-    const entries = (await superAdmin.data(`/admin/audit-logs?module=BRANDS&action=BRAND_CREATED&limit=100`)).items as Array<{
+    const updated = await superAdmin.patch(`/admin/products/${product.id}`, { isFeatured: product.isFeatured });
+    expect(updated.status).toBe(200);
+    const entries = (await superAdmin.data(`/admin/audit-logs?module=PRODUCTS&action=PRODUCT_UPDATED&limit=100`)).items as Array<{
       entityId: string;
       actor: { id: string } | null;
     }>;
-    const entry = entries.find((e) => e.entityId === brandId);
+    const entry = entries.find((e) => e.entityId === product.id);
     expect(entry?.actor?.id).toBe(superAdmin.userId);
-
-    expect((await superAdmin.delete(`/admin/brands/${brandId}`)).status).toBeLessThan(300);
   });
 
   test("API responses never expose passwords, hashes or tokens", async () => {

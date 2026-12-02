@@ -2,119 +2,179 @@ import { AppError } from '../../common/errors/AppError.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type { Inventory, InventoryMovement, Prisma } from '../../generated/prisma/client.js';
 import { InventoryMovementType, ProductStatus } from '../../generated/prisma/enums.js';
-import type { InventoryRepository, VariantWithProductStatus } from './inventory.repository.js';
+import type { InventoryRepository, ProductWithStatus } from './inventory.repository.js';
 import type {
+  ReservationReleaseType,
+  BranchStockEntry,
   InventoryMovementListResponse,
   InventoryMovementResponse,
   InventoryResponse,
-  StockAdjustmentInput,
-  StockAdjustmentResult,
+  InventoryStockSummary,
   StockMovementCommand,
+  StockMovementResult,
 } from './inventory.types.js';
 import type { MovementListQueryInput } from './inventory.validation.js';
 
-/** Mirrors the `@default(5)` of `Inventory.lowStockThreshold` for variants without a record yet. */
+/** Mirrors the `@default(5)` of `Inventory.lowStockThreshold` for products without a record yet. */
 const DEFAULT_LOW_STOCK_THRESHOLD = 5;
+
+/** Sellable quantity = ERP stock minus local reservations, never negative. */
+export function computeSellable(inventory: Pick<Inventory, 'erpAvailable' | 'reservedQuantity'> | null): number {
+  if (!inventory) {
+    return 0;
+  }
+  return Math.max(0, inventory.erpAvailable - inventory.reservedQuantity);
+}
 
 export class InventoryService {
   constructor(private readonly inventoryRepository: InventoryRepository) {}
 
   /**
-   * Returns stock availability of a variant. Inactive or unpublished variants are
-   * reported as not found so their stock is never exposed.
+   * Returns sellable stock of a product. Inactive or deleted products are reported
+   * as not found so their stock is never exposed.
    */
-  async getVariantInventory(variantId: string): Promise<InventoryResponse> {
-    const variant = await this.inventoryRepository.findVariantById(variantId);
+  async getProductInventory(productId: string): Promise<InventoryResponse> {
+    const product = await this.inventoryRepository.findProductById(productId);
 
-    if (!variant || !this.isVariantPubliclyAvailable(variant)) {
-      throw AppError.notFound('Product variant not found');
+    if (!product || !this.isProductPubliclyAvailable(product)) {
+      throw AppError.notFound('Product not found');
     }
 
-    const inventory = await this.inventoryRepository.getInventoryByVariantId(variantId);
-    return this.toInventoryResponse(variantId, inventory);
+    const inventory = await this.inventoryRepository.getInventoryByProductId(productId);
+    return this.toInventoryResponse(productId, inventory);
   }
 
   /**
-   * Applies a manual stock change requested by an admin (RESTOCK, ADJUSTMENT, RETURN).
+   * Returns the per-branch ERP stock rows of a product, with branch names.
    */
-  async adjustStock(
-    variantId: string,
-    input: StockAdjustmentInput,
-    performedBy: string,
-  ): Promise<StockAdjustmentResult> {
-    return this.applyStockMovement({
-      variantId,
-      type: input.movementType,
-      quantity: input.quantity,
-      performedBy,
-      note: input.note ?? null,
-    });
+  async getBranchStock(productId: string): Promise<BranchStockEntry[]> {
+    const rows = await this.inventoryRepository.getBranchStockRows(productId);
+    return rows.map((row) => ({
+      branchId: row.branchId,
+      name: row.branch.name,
+      erpAvailable: row.erpAvailable,
+    }));
   }
 
   /**
-   * Applies any stock movement atomically: updates `Inventory.quantityOnHand` and
-   * records the matching `InventoryMovement` in the same transaction.
+   * Returns sellable quantity per product id (0 for products without an inventory record).
+   */
+  async getSellableByProductIds(
+    productIds: string[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<Map<string, number>> {
+    const records = productIds.length
+      ? await this.inventoryRepository.getInventoriesByProductIds(productIds, tx)
+      : [];
+    const sellable = new Map<string, number>(productIds.map((id) => [id, 0]));
+    for (const record of records) {
+      sellable.set(record.productId, computeSellable(record));
+    }
+    return sellable;
+  }
+
+  /**
+   * Checks that a pickup branch can hand over every line. Only products that have ERP branch stock
+   * rows are checked (a missing row for this branch counts as no stock); products without any branch
+   * rows are not branch-tracked and are skipped. Throws a 409 naming the first short line.
+   */
+  async assertBranchCanFulfil(
+    branchId: string,
+    lines: ReadonlyArray<{ productId: string | null; quantity: number; label?: string }>,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const wanted = new Map<string, { quantity: number; label: string }>();
+    for (const line of lines) {
+      if (!line.productId) continue;
+      const entry = wanted.get(line.productId) ?? { quantity: 0, label: line.label ?? line.productId };
+      entry.quantity += line.quantity;
+      wanted.set(line.productId, entry);
+    }
+    if (wanted.size === 0) return;
+
+    const productIds = [...wanted.keys()];
+    const tracked = new Set(await this.inventoryRepository.getProductIdsWithBranchStock(productIds, tx));
+    if (tracked.size === 0) return;
+
+    const rows = await this.inventoryRepository.getBranchStockForProducts(branchId, [...tracked], tx);
+    const available = new Map(rows.map((row) => [row.productId, row.erpAvailable]));
+
+    for (const productId of tracked) {
+      const { quantity, label } = wanted.get(productId)!;
+      const branchAvailable = available.get(productId) ?? 0;
+      if (branchAvailable < quantity) {
+        throw AppError.conflict(`The selected branch does not have enough stock of ${label}`, {
+          productId,
+          branchId,
+          available: branchAvailable,
+          requested: quantity,
+        });
+      }
+    }
+  }
+
+  /**
+   * Applies a local reservation change atomically: updates `Inventory.reservedQuantity`
+   * and records the matching `InventoryMovement` in the same transaction.
+   * Only SALE (reserve) and the releases ORDER_CANCELLED / ERP_CONFIRMED exist: ERP owns every other stock change.
    *
-   * Pass `tx` to join a caller's transaction (e.g. order confirmation) so the
+   * Pass `tx` to join a caller's transaction (e.g. order creation) so the
    * movement commits or rolls back together with the caller's writes.
    */
-  async applyStockMovement(
-    command: StockMovementCommand,
-    tx?: Prisma.TransactionClient,
-  ): Promise<StockAdjustmentResult> {
-    const delta = this.resolveQuantityDelta(command.type, command.quantity);
+  async applyStockMovement(command: StockMovementCommand, tx?: Prisma.TransactionClient): Promise<StockMovementResult> {
+    this.assertValidCommand(command);
 
     if (tx) {
-      return this.applyWithinTransaction(command, delta, tx);
+      return this.applyWithinTransaction(command, tx);
     }
 
-    return this.inventoryRepository.runInTransaction((innerTx) =>
-      this.applyWithinTransaction(command, delta, innerTx),
-    );
+    return this.inventoryRepository.runInTransaction((innerTx) => this.applyWithinTransaction(command, innerTx));
   }
 
   private async applyWithinTransaction(
     command: StockMovementCommand,
-    delta: number,
     tx: Prisma.TransactionClient,
-  ): Promise<StockAdjustmentResult> {
-    const variant = await this.inventoryRepository.findVariantById(command.variantId, tx);
+  ): Promise<StockMovementResult> {
+    const product = await this.inventoryRepository.findProductById(command.productId, tx);
 
-    if (!variant) {
-      throw AppError.notFound('Product variant not found');
+    if (!product) {
+      throw AppError.notFound('Product not found');
     }
 
-    if (!this.isVariantStockManageable(variant)) {
-      throw AppError.badRequest('Stock cannot be modified for an inactive product variant');
+    const isReserve = command.type === InventoryMovementType.SALE;
+
+    if (isReserve && !this.isProductPubliclyAvailable(product)) {
+      throw AppError.badRequest('Stock cannot be reserved for an inactive product');
     }
 
     const inventory =
-      (await this.inventoryRepository.getInventoryByVariantId(command.variantId, tx)) ??
-      (await this.inventoryRepository.createInventoryRecord(
-        { variantId: command.variantId, quantityOnHand: 0 },
-        tx,
-      ));
+      (await this.inventoryRepository.getInventoryByProductId(command.productId, tx)) ??
+      (await this.inventoryRepository.createInventoryRecord({ productId: command.productId }, tx));
 
-    const currentQuantity = inventory.quantityOnHand;
-    const quantityAfter = currentQuantity + delta;
+    const sellableBefore = computeSellable(inventory);
+    let newReserved: number;
+    let delta: number;
 
-    if (quantityAfter < 0) {
-      if (command.type === InventoryMovementType.SALE) {
+    if (isReserve) {
+      if (command.quantity > sellableBefore) {
         throw AppError.conflict('Insufficient stock for the requested quantity', {
-          available: currentQuantity,
+          available: sellableBefore,
           requested: command.quantity,
         });
       }
-      throw AppError.badRequest('Stock quantity cannot become negative', {
-        available: currentQuantity,
-        delta,
-      });
+      newReserved = inventory.reservedQuantity + command.quantity;
+      delta = -command.quantity;
+    } else {
+      // Release never drops below zero, even if the reservation was already cleared.
+      const released = Math.min(command.quantity, inventory.reservedQuantity);
+      newReserved = inventory.reservedQuantity - released;
+      delta = released;
     }
 
-    const affected = await this.inventoryRepository.updateInventoryQuantity(
-      command.variantId,
-      currentQuantity,
-      quantityAfter,
+    const affected = await this.inventoryRepository.updateReservedQuantity(
+      command.productId,
+      inventory.reservedQuantity,
+      newReserved,
       tx,
     );
 
@@ -122,10 +182,13 @@ export class InventoryService {
       throw AppError.conflict('Inventory was modified by another operation, please retry');
     }
 
+    const updated: Inventory = { ...inventory, reservedQuantity: newReserved };
+    const quantityAfter = computeSellable(updated);
+
     const movement = await this.inventoryRepository.createInventoryMovement(
       {
         id: generateUuidV7(),
-        variantId: command.variantId,
+        productId: command.productId,
         type: command.type,
         quantityDelta: delta,
         quantityAfter,
@@ -137,28 +200,51 @@ export class InventoryService {
     );
 
     return {
-      inventory: this.toInventoryResponse(command.variantId, {
-        ...inventory,
-        quantityOnHand: quantityAfter,
-      }),
+      inventory: this.toInventoryResponse(command.productId, updated),
+      stock: this.toStockSummary(command.productId, updated),
       movement: this.toMovementResponse(movement),
     };
   }
 
   /**
-   * Returns paginated movement history of an existing variant (admin view).
+   * Releases whatever reservation an order STILL holds, per product: reserved (SALE) minus already released
+   * (ORDER_CANCELLED / ERP_CONFIRMED) according to the order's own movements. Calling it twice, or after another
+   * release, releases nothing more; an order that never reserved (placed before reservations existed) releases nothing.
+   * Never touches INBUCO stock (`erpAvailable`). Returns the released quantity per product.
    */
-  async getVariantMovements(
-    variantId: string,
-    query: MovementListQueryInput,
-  ): Promise<InventoryMovementListResponse> {
-    const variant = await this.inventoryRepository.findVariantById(variantId);
+  async releaseOrderReservation(
+    order: { id: string; orderNumber: string },
+    type: ReservationReleaseType,
+    performedBy: string | null,
+    note: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<Map<string, number>> {
+    const { items } = await this.inventoryRepository.getInventoryMovements({ orderId: order.id }, tx);
+    const held = new Map<string, number>();
+    for (const movement of items) {
+      // SALE has a negative delta (sellable went down); releases are positive.
+      held.set(movement.productId, (held.get(movement.productId) ?? 0) - movement.quantityDelta);
+    }
+    const released = new Map<string, number>();
+    for (const [productId, quantity] of held) {
+      if (quantity <= 0) continue;
+      const result = await this.applyStockMovement({ productId, type, quantity, performedBy, orderId: order.id, note }, tx);
+      released.set(productId, result.movement.quantityDelta);
+    }
+    return released;
+  }
 
-    if (!variant) {
-      throw AppError.notFound('Product variant not found');
+  /**
+   * Returns paginated reservation history of an existing product (admin view).
+   */
+  async getProductMovements(productId: string, query: MovementListQueryInput): Promise<InventoryMovementListResponse> {
+    const product = await this.inventoryRepository.findProductById(productId);
+
+    if (!product) {
+      throw AppError.notFound('Product not found');
     }
 
-    const { items, total } = await this.inventoryRepository.getVariantMovements(variantId, {
+    const { items, total } = await this.inventoryRepository.getProductMovements(productId, {
       skip: (query.page - 1) * query.limit,
       take: query.limit,
     });
@@ -174,56 +260,35 @@ export class InventoryService {
     };
   }
 
-  /**
-   * Converts a movement request into a signed quantity delta.
-   * ADJUSTMENT accepts a signed delta; every other type requires a positive quantity.
-   */
-  private resolveQuantityDelta(type: InventoryMovementType, quantity: number): number {
-    if (!Number.isInteger(quantity) || quantity === 0) {
-      throw AppError.badRequest('Quantity must be a non-zero integer');
+  private assertValidCommand(command: StockMovementCommand): void {
+    if (!Number.isInteger(command.quantity) || command.quantity <= 0) {
+      throw AppError.badRequest('Quantity must be a positive integer');
     }
 
-    if (type === InventoryMovementType.ADJUSTMENT) {
-      return quantity;
-    }
-
-    if (quantity < 0) {
-      throw AppError.badRequest(`Quantity must be positive for ${type} movements`);
-    }
-
-    switch (type) {
-      case InventoryMovementType.SALE:
-        return -quantity;
-      case InventoryMovementType.RESTOCK:
-      case InventoryMovementType.RETURN:
-      case InventoryMovementType.ORDER_CANCELLED:
-        return quantity;
-      default:
-        throw AppError.badRequest('Unsupported inventory movement type');
+    if (command.type !== InventoryMovementType.SALE && command.type !== InventoryMovementType.ORDER_CANCELLED
+      && command.type !== InventoryMovementType.ERP_CONFIRMED) {
+      throw AppError.badRequest('Unsupported inventory movement type');
     }
   }
 
-  private isVariantPubliclyAvailable(variant: VariantWithProductStatus): boolean {
-    return (
-      variant.isActive &&
-      variant.product.deletedAt === null &&
-      variant.product.status === ProductStatus.ACTIVE
-    );
+  private isProductPubliclyAvailable(product: ProductWithStatus): boolean {
+    return product.deletedAt === null && product.status === ProductStatus.ACTIVE;
   }
 
-  /** Admins may stock variants of draft products before launch, but not inactive or deleted ones. */
-  private isVariantStockManageable(variant: VariantWithProductStatus): boolean {
-    return (
-      variant.isActive &&
-      variant.product.deletedAt === null &&
-      variant.product.status !== ProductStatus.ARCHIVED
-    );
-  }
-
-  private toInventoryResponse(variantId: string, inventory: Inventory | null): InventoryResponse {
-    const quantityOnHand = inventory?.quantityOnHand ?? 0;
+  private toStockSummary(productId: string, inventory: Inventory | null): InventoryStockSummary {
     return {
-      variantId,
+      productId,
+      erpAvailable: inventory?.erpAvailable ?? 0,
+      reservedQuantity: inventory?.reservedQuantity ?? 0,
+      sellable: computeSellable(inventory),
+      lowStockThreshold: inventory?.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
+    };
+  }
+
+  private toInventoryResponse(productId: string, inventory: Inventory | null): InventoryResponse {
+    const quantityOnHand = computeSellable(inventory);
+    return {
+      productId,
       quantityOnHand,
       lowStockThreshold: inventory?.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
       inStock: quantityOnHand > 0,
@@ -233,7 +298,7 @@ export class InventoryService {
   private toMovementResponse(movement: InventoryMovement): InventoryMovementResponse {
     return {
       id: movement.id,
-      variantId: movement.variantId,
+      productId: movement.productId,
       type: movement.type,
       quantityDelta: movement.quantityDelta,
       quantityAfter: movement.quantityAfter,

@@ -1,11 +1,11 @@
 # ORÈ CARE — Catalog Module API Specification
 
-**Document Version:** 1.0.0  
+**Document Version:** 2.0.0 (INBUCO ERP realignment)  
 **Status:** Approved & Implemented  
-**Date:** 2026-09-28  
+**Date:** 2026-11-29  
 **Base Path:** `/api/catalog` (also mounted under `/api/v1/catalog`)  
 **Security:** Public Access (No authentication required)  
-**Image Strategy:** MVP uses direct Image URLs stored in database entities  
+**Data source:** INBUCO ERP is the source of truth for products, prices, stock, brands and categories. Images are ERP owned (direct URLs).  
 
 ---
 
@@ -13,10 +13,17 @@
 
 The **Catalog Module** powers product discovery, browsing, search, and navigation for the ORÈ CARE beauty and skincare platform. It provides public endpoints for:
 
-1. **Categories & Hierarchy**: Hierarchical skincare categories (parents and subcategories) with related active product counts.
-2. **Brands**: Skincare and cosmetic brands with logos, banners, taglines, and product associations.
-3. **Products & Variants**: Active product listings with multi-attribute filtering (category, brand, search text), multiple sorting options (newest, price ascending, price descending, popularity), and pagination.
-4. **Product Details**: Complete specifications including active variants (SKU, size, unit, price, compare price), high-resolution image galleries, how-to-use guides, and key ingredients.
+1. **Categories & Hierarchy**: the ERP category tree (parents and subcategories, active categories only) with Arabic and English names and visible product counts.
+2. **Brands**: brands derived from ERP products, with logos, banners, taglines and visible product counts.
+3. **Products**: ACTIVE, non-deleted products with filtering (category, brand, search text), sorting (newest, price ascending, price descending, popularity) and pagination. Each product carries its own `sku`, `barcode`, price fields and availability. There are no variants.
+4. **Product Details**: Complete specifications including Arabic/English names and descriptions, price, stock status, image gallery, how-to-use guides and key ingredients.
+
+Rules:
+
+- Inactive (ERP `ARCHIVED`) or soft-deleted products are never listed, searched or returned by slug (`404`).
+- Price (`pricing helper: backend/src/common/utils/product-pricing.ts`): `price = salePrice ?? regularPrice`, `compareAtPrice` = the ERP value, or `regularPrice` when a lower `salePrice` exists, `onSale = salePrice != null && salePrice < regularPrice`.
+- Availability: `sellable = max(0, erpAvailable - reservedQuantity)`; `inStock = sellable > 0`; `availableQuantity = min(sellable, 99)`. A product without a stock row is out of stock.
+- `brand` is `null` when INBUCO sent no brand.
 
 ---
 
@@ -24,20 +31,20 @@ The **Catalog Module** powers product discovery, browsing, search, and navigatio
 
 | Method | Endpoint | Description | Query Parameters |
 |---|---|---|---|
-| `GET` | `/api/catalog/categories` | List all active categories with product counts | None |
-| `GET` | `/api/catalog/categories/:slug` | Retrieve single category details with parent and subcategories | `slug` (path param) |
+| `GET` | `/api/catalog/categories` | ERP category tree (active categories, nested `children`) | None |
+| `GET` | `/api/catalog/categories/:slug` | Single category with parent and subcategories | `slug` (path param) |
 | `GET` | `/api/catalog/brands` | List all active brands with product counts | None |
 | `GET` | `/api/catalog/brands/:slug` | Retrieve single brand details by slug | `slug` (path param) |
 | `GET` | `/api/catalog/products` | Search, filter, sort, and paginate active products | `page`, `limit`, `search`, `category`, `brand`, `sort` |
-| `GET` | `/api/catalog/products/:slug` | Retrieve detailed product specifications with variants | `slug` (path param) |
+| `GET` | `/api/catalog/products/:slug` | Retrieve detailed product specifications | `slug` (path param) |
 
 ---
 
 ## 3. Categories Endpoints
 
-### 3.1 List Categories (`GET /api/catalog/categories`)
+### 3.1 Category tree (`GET /api/catalog/categories`)
 
-Returns all active categories sorted by `sortOrder` and `name`.
+Returns the active ERP categories as a tree: root categories sorted by `sortOrder` and `name`, each with nested `children` (recursive). A category whose parent is inactive is promoted to a root. `productCount` counts the visible (ACTIVE, not deleted) products linked directly to that category.
 
 #### Response (`200 OK`)
 ```json
@@ -48,18 +55,29 @@ Returns all active categories sorted by `sortOrder` and `name`.
     {
       "id": "01923e38-1111-7abc-8901-abcdef000001",
       "name": "Skincare",
+      "nameAr": "العناية بالبشرة",
+      "nameEn": "Skincare",
       "slug": "skincare",
       "description": "All facial and body skincare essentials",
       "imageUrl": "https://cdn.orecare.com/categories/skincare.jpg",
-      "productCount": 24
-    },
-    {
-      "id": "01923e38-1111-7abc-8901-abcdef000002",
-      "name": "Serums",
-      "slug": "serums",
-      "description": "Targeted treatment serums and essences",
-      "imageUrl": "https://cdn.orecare.com/categories/serums.jpg",
-      "productCount": 12
+      "productCount": 24,
+      "parentId": null,
+      "sortOrder": 1,
+      "children": [
+        {
+          "id": "01923e38-1111-7abc-8901-abcdef000002",
+          "name": "Serums",
+          "nameAr": "سيروم",
+          "nameEn": "Serums",
+          "slug": "serums",
+          "description": "Targeted treatment serums and essences",
+          "imageUrl": "https://cdn.orecare.com/categories/serums.jpg",
+          "productCount": 12,
+          "parentId": "01923e38-1111-7abc-8901-abcdef000001",
+          "sortOrder": 1,
+          "children": []
+        }
+      ]
     }
   ]
 }
@@ -69,10 +87,7 @@ Returns all active categories sorted by `sortOrder` and `name`.
 
 ### 3.2 Category Details (`GET /api/catalog/categories/:slug`)
 
-Returns details of a specific category, including its parent category and immediate children subcategories.
-
-#### Path Parameter
-- `slug`: Unique category slug (e.g. `skincare`).
+Returns details of a specific active category, including its parent and immediate active children. An inactive category returns `404`.
 
 #### Response (`200 OK`)
 ```json
@@ -83,6 +98,8 @@ Returns details of a specific category, including its parent category and immedi
     "id": "01923e38-1111-7abc-8901-abcdef000001",
     "parentId": null,
     "name": "Skincare",
+    "nameAr": "العناية بالبشرة",
+    "nameEn": "Skincare",
     "slug": "skincare",
     "description": "All facial and body skincare essentials",
     "imageUrl": "https://cdn.orecare.com/categories/skincare.jpg",
@@ -94,16 +111,11 @@ Returns details of a specific category, including its parent category and immedi
       {
         "id": "01923e38-1111-7abc-8901-abcdef000002",
         "name": "Serums",
+        "nameAr": "سيروم",
+        "nameEn": "Serums",
         "slug": "serums",
         "description": "Targeted treatment serums and essences",
         "imageUrl": "https://cdn.orecare.com/categories/serums.jpg"
-      },
-      {
-        "id": "01923e38-1111-7abc-8901-abcdef000003",
-        "name": "Moisturizers & Creams",
-        "slug": "moisturizers-creams",
-        "description": "Hydrating day and night creams",
-        "imageUrl": "https://cdn.orecare.com/categories/creams.jpg"
       }
     ]
   }
@@ -116,7 +128,7 @@ Returns details of a specific category, including its parent category and immedi
 
 ### 4.1 List Brands (`GET /api/catalog/brands`)
 
-Returns all active brands.
+Returns all active brands. `productCount` counts visible products only.
 
 #### Response (`200 OK`)
 ```json
@@ -171,17 +183,17 @@ Returns all active brands.
 
 ### 5.1 List Products (`GET /api/catalog/products`)
 
-Returns a paginated list of active products matching search and filter criteria.
+Returns a paginated list of ACTIVE, non-deleted products matching search and filter criteria.
 
 #### Query Parameters
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `page` | `integer` | `1` | Current page number (minimum 1) |
 | `limit` | `integer` | `20` | Items per page (minimum 1, maximum 100) |
-| `search` | `string` | — | Text search matching product name, short description, description, or key ingredient |
-| `category` | `string` | — | Filter by category slug |
+| `search` | `string` | — | Text search (`LIKE`, works for Arabic) matching `name`, `nameAr`, `nameEn`, `sku`, `barcode`, short description, description, or key ingredient |
+| `category` | `string` | — | Filter by category slug. A parent category also lists the products of its direct children |
 | `brand` | `string` | — | Filter by brand slug |
-| `sort` | `string` | `newest` | Sort order: `newest`, `price_asc`, `price_desc`, `popularity` |
+| `sort` | `string` | `newest` | Sort order: `newest`, `price_asc`, `price_desc` (by `regularPrice`), `popularity` |
 
 #### Response (`200 OK`)
 ```json
@@ -193,10 +205,22 @@ Returns a paginated list of active products matching search and filter criteria.
       {
         "id": "01923e38-3333-7abc-8901-abcdef000001",
         "name": "Watermelon Niacinamide Dew Drops Serum",
+        "nameAr": "سيروم قطرات الندى بالبطيخ",
+        "nameEn": "Watermelon Niacinamide Dew Drops Serum",
         "slug": "watermelon-niacinamide-dew-drops",
+        "sku": "GLOW-DEW-30ML",
+        "barcode": "6221000000011",
         "shortDescription": "Multi-use highlighting serum that hydrates and visibly reduces hyperpigmentation.",
         "price": 34.0,
-        "compareAtPrice": 40.0,
+        "regularPrice": 34.0,
+        "salePrice": null,
+        "compareAtPrice": null,
+        "onSale": false,
+        "currency": "SAR",
+        "sizeValue": 30,
+        "sizeUnit": "ML",
+        "inStock": true,
+        "availableQuantity": 3,
         "ratingAvg": 4.85,
         "ratingCount": 120,
         "isFeatured": true,
@@ -207,18 +231,14 @@ Returns a paginated list of active products matching search and filter criteria.
         },
         "categories": [
           {
-            "id": "01923e38-1111-7abc-8901-abcdef000001",
-            "name": "Skincare",
-            "slug": "skincare"
-          },
-          {
             "id": "01923e38-1111-7abc-8901-abcdef000002",
             "name": "Serums",
+            "nameAr": "سيروم",
+            "nameEn": "Serums",
             "slug": "serums"
           }
         ],
-        "primaryImage": "https://cdn.orecare.com/products/serum-primary.jpg",
-        "hasMultipleVariants": true
+        "primaryImage": "https://cdn.orecare.com/products/serum-primary.jpg"
       }
     ],
     "pagination": {
@@ -231,11 +251,13 @@ Returns a paginated list of active products matching search and filter criteria.
 }
 ```
 
+`brand` is `null` for products INBUCO did not assign a brand to; `sku` can be `null`.
+
 ---
 
 ### 5.2 Product Details (`GET /api/catalog/products/:slug`)
 
-Returns complete product specifications, variant sizes, prices, and image gallery. Only products with status `ACTIVE` and `deletedAt === null` are accessible.
+Returns complete product specifications, price, stock status and image gallery. Only products with status `ACTIVE` and `deletedAt === null` are accessible; anything else is `404`.
 
 #### Path Parameter
 - `slug`: Unique product slug.
@@ -248,9 +270,15 @@ Returns complete product specifications, variant sizes, prices, and image galler
   "data": {
     "id": "01923e38-3333-7abc-8901-abcdef000001",
     "name": "Watermelon Niacinamide Dew Drops Serum",
+    "nameAr": "سيروم قطرات الندى بالبطيخ",
+    "nameEn": "Watermelon Niacinamide Dew Drops Serum",
     "slug": "watermelon-niacinamide-dew-drops",
+    "sku": "GLOW-DEW-30ML",
+    "barcode": "6221000000011",
     "shortDescription": "Multi-use highlighting serum that hydrates and visibly reduces hyperpigmentation.",
     "description": "Clinically proven serum with niacinamide and watermelon extract.",
+    "descriptionAr": "سيروم مثبت سريريا",
+    "descriptionEn": "Clinically proven serum with niacinamide and watermelon extract.",
     "howToUse": "Apply 1-2 pumps as serum step before moisturizer.",
     "ingredients": "Water, Niacinamide, Watermelon Fruit Extract, Glycerin.",
     "keyIngredient": "Niacinamide",
@@ -259,6 +287,17 @@ Returns complete product specifications, variant sizes, prices, and image galler
     "ratingAvg": 4.85,
     "ratingCount": 120,
     "purchaseCount": 350,
+    "price": 29.0,
+    "regularPrice": 34.0,
+    "salePrice": 29.0,
+    "compareAtPrice": 34.0,
+    "onSale": true,
+    "currency": "SAR",
+    "sizeValue": 30,
+    "sizeUnit": "ML",
+    "inStock": true,
+    "stockStatus": "LOW_STOCK",
+    "availableQuantity": 3,
     "brand": {
       "id": "01923e38-2222-7abc-8901-abcdef000001",
       "name": "Glow Recipe",
@@ -267,13 +306,10 @@ Returns complete product specifications, variant sizes, prices, and image galler
     },
     "categories": [
       {
-        "id": "01923e38-1111-7abc-8901-abcdef000001",
-        "name": "Skincare",
-        "slug": "skincare"
-      },
-      {
         "id": "01923e38-1111-7abc-8901-abcdef000002",
         "name": "Serums",
+        "nameAr": "سيروم",
+        "nameEn": "Serums",
         "slug": "serums"
       }
     ],
@@ -284,39 +320,17 @@ Returns complete product specifications, variant sizes, prices, and image galler
         "altText": "Dew Drops Primary bottle",
         "isPrimary": true,
         "sortOrder": 0
-      },
-      {
-        "id": "01923e38-4444-7abc-8901-abcdef000002",
-        "url": "https://cdn.orecare.com/products/serum-texture.jpg",
-        "altText": "Dew Drops Gel texture",
-        "isPrimary": false,
-        "sortOrder": 1
       }
     ],
-    "variants": [
-      {
-        "id": "01923e38-5555-7abc-8901-abcdef000001",
-        "sku": "GLOW-DEW-30ML",
-        "sizeValue": 30.0,
-        "sizeUnit": "ML",
-        "price": 34.0,
-        "compareAtPrice": 40.0,
-        "isActive": true
-      },
-      {
-        "id": "01923e38-5555-7abc-8901-abcdef000002",
-        "sku": "GLOW-DEW-50ML",
-        "sizeValue": 50.0,
-        "sizeUnit": "ML",
-        "price": 49.0,
-        "compareAtPrice": null,
-        "isActive": true
-      }
-    ],
+    "skinTypes": [{ "id": "…", "code": "oily", "name": "Oily" }],
+    "skinConcerns": [{ "id": "…", "code": "dark_spots", "name": "Dark spots" }],
+    "beautyGoals": [{ "id": "…", "code": "glow", "name": "Glow" }],
     "createdAt": "2026-09-01T10:00:00.000Z"
   }
 }
 ```
+
+`stockStatus` is `OUT_OF_STOCK` when `sellable <= 0`, `LOW_STOCK` when `sellable <= lowStockThreshold`, otherwise `IN_STOCK`. `brand` is `null` when the product has no brand. Raw ERP fields (`erpPrice`, `erpExternalId`) and stock internals are never exposed.
 
 ---
 
@@ -327,5 +341,5 @@ Standardized API errors return JSON bodies according to the `AppError` architect
 | Condition | HTTP Status | Code | Description |
 |---|---|---|---|
 | Invalid query parameter or slug regex | `422 Unprocessable Entity` | `VALIDATION_ERROR` | Format constraint violation |
-| Category, Brand, or Product not found | `404 Not Found` | `NOT_FOUND` | Resource does not exist or is inactive/draft |
+| Category, Brand, or Product not found | `404 Not Found` | `NOT_FOUND` | Resource does not exist, is inactive in INBUCO, or is deleted |
 | Internal database failure | `500 Internal Server Error` | `INTERNAL_ERROR` | Unexpected server exception |

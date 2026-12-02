@@ -1,11 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import Link from "next/link";
-import { PencilIcon } from "lucide-react";
 import { SlideOver } from "@/design-system/components/modals";
-import { buttonVariants } from "@/design-system/components/buttons";
-import { Can } from "@/components/shared/can";
 import { ImagePreview } from "@/components/shared/image-url-field";
 import { formatDate } from "@/lib/format";
 import type { BrandItem } from "@/types/admin";
@@ -27,16 +23,6 @@ export function BrandDetailSheet({ brand, onClose }: { brand: BrandItem | null; 
       onClose={onClose}
       title={brand?.name ?? "Brand"}
       description={brand ? `/${brand.slug}` : undefined}
-      footer={
-        brand ? (
-          <Can permission="brands.update">
-            <Link href={`/brands/${brand.id}`} className={buttonVariants({ variant: "primary", size: "sm" })}>
-              <PencilIcon className="size-3.5" aria-hidden="true" />
-              Edit brand
-            </Link>
-          </Can>
-        ) : undefined
-      }
     >
       {brand ? (
         <div className="flex flex-col gap-6 text-xs">
@@ -66,6 +52,10 @@ export function BrandDetailSheet({ brand, onClose }: { brand: BrandItem | null; 
               {brand.productCount} {brand.productCount === 1 ? "product" : "products"}
             </span>
           </div>
+
+          <p className="rounded-lg border border-border bg-muted/40 p-3 text-[11px] text-muted-foreground">
+            Brands are created from the brand names INBUCO sends with products and are read-only here.
+          </p>
 
           <Section title="Description">
             <p className="whitespace-pre-line text-foreground">{brand.description || "No description."}</p>

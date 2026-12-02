@@ -7,8 +7,8 @@ export async function getCart(): Promise<Cart> {
   return unwrap<Cart>(response.data);
 }
 
-/** `POST /cart/items`; adds to the existing line for the variant and returns the updated cart. */
-export async function addCartItem(input: { variantId: string; quantity: number }): Promise<Cart> {
+/** `POST /cart/items`; adds to the existing line for the product and returns the updated cart. */
+export async function addCartItem(input: { productId: string; quantity: number }): Promise<Cart> {
   const response = await api.post("/cart/items", input);
   return unwrap<Cart>(response.data);
 }

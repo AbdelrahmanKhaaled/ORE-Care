@@ -252,7 +252,7 @@ function ProductRatingField({
           <CatalogImage src={product.imageUrl} alt="" sizes="56px" />
         </span>
         <span className="flex min-w-0 flex-col">
-          <span className="truncate text-xs font-semibold tracking-wide text-muted uppercase">{product.brandName}</span>
+          {product.brandName ? <span className="truncate text-xs font-semibold tracking-wide text-muted uppercase">{product.brandName}</span> : null}
           <span id={`${id}-name`} className="line-clamp-2 text-sm leading-snug font-bold text-ink">
             {product.productName}
           </span>

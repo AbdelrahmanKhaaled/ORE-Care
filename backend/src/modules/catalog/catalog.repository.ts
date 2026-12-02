@@ -4,7 +4,6 @@ import type {
   Prisma,
   Product,
   ProductImage,
-  ProductVariant,
 } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../database/prisma.js';
 import type { ProductListFilters, ProductSortOption } from './catalog.types.js';
@@ -23,22 +22,25 @@ export type BrandWithRelations = Brand & {
   };
 };
 
+export type ProductInventorySnapshot = {
+  erpAvailable: number;
+  reservedQuantity: number;
+  lowStockThreshold: number;
+} | null;
+
 export type ProductWithRelations = Product & {
-  brand: Pick<Brand, 'id' | 'name' | 'slug' | 'logoUrl'>;
+  brand: Pick<Brand, 'id' | 'name' | 'slug' | 'logoUrl'> | null;
   categories: Array<{
-    category: Pick<Category, 'id' | 'name' | 'slug'>;
+    category: Pick<Category, 'id' | 'name' | 'nameAr' | 'nameEn' | 'slug'>;
   }>;
   images: ProductImage[];
-  variants: ProductVariant[];
+  inventory?: ProductInventorySnapshot;
 };
 
 type TargetLabel = { id: string; code: string; name: string };
 
-/** The product page also needs per-variant stock and the skin profile the product targets. */
-export type ProductDetailWithRelations = Omit<ProductWithRelations, 'variants'> & {
-  variants: Array<
-    ProductVariant & { inventory?: { quantityOnHand: number; lowStockThreshold: number } | null }
-  >;
+/** The product page also needs the skin profile the product targets. */
+export type ProductDetailWithRelations = ProductWithRelations & {
   skinTypes?: Array<{ skinType: TargetLabel }>;
   skinConcerns?: Array<{ skinConcern: TargetLabel }>;
   beautyGoals?: Array<{ beautyGoal: TargetLabel }>;
@@ -46,11 +48,34 @@ export type ProductDetailWithRelations = Omit<ProductWithRelations, 'variants'> 
 
 const targetLabelSelect = { id: true, code: true, name: true } as const;
 
+/** Only ACTIVE (in INBUCO) and not-deleted products are ever visible to customers. */
+const visibleProductWhere = { status: 'ACTIVE', deletedAt: null } as const;
+
+const productListInclude = {
+  brand: {
+    select: { id: true, name: true, slug: true, logoUrl: true },
+  },
+  categories: {
+    include: {
+      category: {
+        select: { id: true, name: true, nameAr: true, nameEn: true, slug: true },
+      },
+    },
+  },
+  images: {
+    orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+  },
+  inventory: {
+    select: { erpAvailable: true, reservedQuantity: true, lowStockThreshold: true },
+  },
+} satisfies Prisma.ProductInclude;
+
 export class CatalogRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
   /**
-   * Retrieves all active categories ordered by sortOrder and name.
+   * Retrieves all active ERP categories (the whole hierarchy, flat) ordered by sortOrder and name.
+   * The product count only includes products visible in the catalog.
    */
   async getCategories(): Promise<CategoryWithRelations[]> {
     return this.prisma.category.findMany({
@@ -62,7 +87,7 @@ export class CatalogRepository {
       include: {
         _count: {
           select: {
-            productCategories: true,
+            productCategories: { where: { product: visibleProductWhere } },
           },
         },
       },
@@ -70,7 +95,7 @@ export class CatalogRepository {
   }
 
   /**
-   * Retrieves an active category by its slug, including children and parent.
+   * Retrieves an active category by its slug, including active children and parent.
    */
   async getCategoryBySlug(slug: string): Promise<CategoryWithRelations | null> {
     return this.prisma.category.findFirst({
@@ -90,7 +115,7 @@ export class CatalogRepository {
         },
         _count: {
           select: {
-            productCategories: true,
+            productCategories: { where: { product: visibleProductWhere } },
           },
         },
       },
@@ -110,7 +135,7 @@ export class CatalogRepository {
       include: {
         _count: {
           select: {
-            products: true,
+            products: { where: visibleProductWhere },
           },
         },
       },
@@ -130,7 +155,7 @@ export class CatalogRepository {
       include: {
         _count: {
           select: {
-            products: true,
+            products: { where: visibleProductWhere },
           },
         },
       },
@@ -148,15 +173,16 @@ export class CatalogRepository {
     const limit = filters.limit && filters.limit > 0 ? filters.limit : 20;
     const skip = (page - 1) * limit;
 
-    const where: Prisma.ProductWhereInput = {
-      status: 'ACTIVE',
-      deletedAt: null,
-    };
+    const where: Prisma.ProductWhereInput = { ...visibleProductWhere };
 
     if (filters.search) {
       const searchTerm = filters.search.trim();
       where.OR = [
         { name: { contains: searchTerm } },
+        { nameAr: { contains: searchTerm } },
+        { nameEn: { contains: searchTerm } },
+        { sku: { contains: searchTerm } },
+        { barcode: { contains: searchTerm } },
         { shortDescription: { contains: searchTerm } },
         { description: { contains: searchTerm } },
         { keyIngredient: { contains: searchTerm } },
@@ -164,10 +190,14 @@ export class CatalogRepository {
     }
 
     if (filters.category) {
+      // A category also lists the products of its direct children (parent/child ERP hierarchy).
       where.categories = {
         some: {
           category: {
-            slug: filters.category,
+            OR: [
+              { slug: filters.category },
+              { parent: { slug: filters.category, isActive: true, deletedAt: null } },
+            ],
             isActive: true,
             deletedAt: null,
           },
@@ -183,74 +213,18 @@ export class CatalogRepository {
       };
     }
 
-    const total = await this.prisma.product.count({ where });
-
-    // Handle price sorting or standard native sorting
-    if (filters.sort === 'price_asc' || filters.sort === 'price_desc') {
-      const allMatching = await this.prisma.product.findMany({
+    const [total, items] = await Promise.all([
+      this.prisma.product.count({ where }),
+      this.prisma.product.findMany({
         where,
-        include: {
-          brand: {
-            select: { id: true, name: true, slug: true, logoUrl: true },
-          },
-          categories: {
-            include: {
-              category: {
-                select: { id: true, name: true, slug: true },
-              },
-            },
-          },
-          images: {
-            orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
-          },
-          variants: {
-            where: { isActive: true },
-            orderBy: { price: 'asc' },
-          },
-        },
-      }) as ProductWithRelations[];
+        skip,
+        take: limit,
+        orderBy: this.buildOrderBy(filters.sort),
+        include: productListInclude,
+      }),
+    ]);
 
-      allMatching.sort((a, b) => {
-        const firstA = a.variants[0];
-        const firstB = b.variants[0];
-        const minPriceA = firstA ? Number(firstA.price) : Infinity;
-        const minPriceB = firstB ? Number(firstB.price) : Infinity;
-        return filters.sort === 'price_asc' ? minPriceA - minPriceB : minPriceB - minPriceA;
-      });
-
-      const paginatedItems = allMatching.slice(skip, skip + limit);
-      return { items: paginatedItems, total };
-    }
-
-    const orderBy = this.buildOrderBy(filters.sort);
-
-    const items = await this.prisma.product.findMany({
-      where,
-      skip,
-      take: limit,
-      orderBy,
-      include: {
-        brand: {
-          select: { id: true, name: true, slug: true, logoUrl: true },
-        },
-        categories: {
-          include: {
-            category: {
-              select: { id: true, name: true, slug: true },
-            },
-          },
-        },
-        images: {
-          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
-        },
-        variants: {
-          where: { isActive: true },
-          orderBy: { price: 'asc' },
-        },
-      },
-    }) as ProductWithRelations[];
-
-    return { items, total };
+    return { items: items as unknown as ProductWithRelations[], total };
   }
 
   /**
@@ -260,30 +234,10 @@ export class CatalogRepository {
     return this.prisma.product.findFirst({
       where: {
         slug,
-        status: 'ACTIVE',
-        deletedAt: null,
+        ...visibleProductWhere,
       },
       include: {
-        brand: {
-          select: { id: true, name: true, slug: true, logoUrl: true },
-        },
-        categories: {
-          include: {
-            category: {
-              select: { id: true, name: true, slug: true },
-            },
-          },
-        },
-        images: {
-          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
-        },
-        variants: {
-          where: { isActive: true },
-          orderBy: { price: 'asc' },
-          include: {
-            inventory: { select: { quantityOnHand: true, lowStockThreshold: true } },
-          },
-        },
+        ...productListInclude,
         skinTypes: {
           where: { skinType: { isActive: true } },
           select: { skinType: { select: targetLabelSelect } },
@@ -297,7 +251,7 @@ export class CatalogRepository {
           select: { beautyGoal: { select: targetLabelSelect } },
         },
       },
-    }) as Promise<ProductDetailWithRelations | null>;
+    }) as unknown as Promise<ProductDetailWithRelations | null>;
   }
 
   /**
@@ -307,33 +261,18 @@ export class CatalogRepository {
     return this.prisma.product.findFirst({
       where: {
         id,
-        status: 'ACTIVE',
-        deletedAt: null,
+        ...visibleProductWhere,
       },
-      include: {
-        brand: {
-          select: { id: true, name: true, slug: true, logoUrl: true },
-        },
-        categories: {
-          include: {
-            category: {
-              select: { id: true, name: true, slug: true },
-            },
-          },
-        },
-        images: {
-          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
-        },
-        variants: {
-          where: { isActive: true },
-          orderBy: { price: 'asc' },
-        },
-      },
-    }) as Promise<ProductWithRelations | null>;
+      include: productListInclude,
+    }) as unknown as Promise<ProductWithRelations | null>;
   }
 
   private buildOrderBy(sort?: ProductSortOption): Prisma.ProductOrderByWithRelationInput[] {
     switch (sort) {
+      case 'price_asc':
+        return [{ regularPrice: 'asc' }, { createdAt: 'desc' }];
+      case 'price_desc':
+        return [{ regularPrice: 'desc' }, { createdAt: 'desc' }];
       case 'popularity':
         return [
           { purchaseCount: 'desc' },

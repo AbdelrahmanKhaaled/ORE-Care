@@ -8,7 +8,11 @@ import { CatalogImage } from "@/features/catalog/components/catalog-image";
 import { Price } from "@/features/catalog/components/price";
 import { Rating } from "@/features/catalog/components/rating";
 import { WishlistButton } from "@/features/catalog/components/wishlist-button";
+import { ArabicText } from "@/features/catalog/components/arabic-text";
 import { brandHref, productHref } from "@/features/catalog/lib/catalog-routes";
+import { arabicName, displayName } from "@/features/catalog/lib/localized-text";
+import { effectiveCompareAtPrice } from "@/features/catalog/lib/pricing";
+import { isPurchasable } from "@/features/product/lib/product-detail";
 import { discountPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { ProductListItem } from "@/types/catalog";
@@ -28,7 +32,11 @@ interface ProductCardProps {
 
 /** The shared product tile used by every listing, rail and grid. */
 export function ProductCard({ product, dealTone = "brand", eagerImage = false, className, footer, onWishlistToggle }: ProductCardProps) {
-  const discount = discountPercent(product.price, product.compareAtPrice);
+  const compareAtPrice = effectiveCompareAtPrice(product);
+  const discount = discountPercent(product.price, compareAtPrice);
+  const name = displayName(product);
+  const arabic = arabicName(product);
+  const soldOut = !isPurchasable(product);
 
   return (
     <article
@@ -40,7 +48,7 @@ export function ProductCard({ product, dealTone = "brand", eagerImage = false, c
       <div className="relative aspect-square overflow-hidden rounded-t-[inherit] bg-lavender">
         <CatalogImage
           src={product.primaryImage}
-          alt={product.name}
+          alt={name}
           sizes={PRODUCT_CARD_SIZES}
           eager={eagerImage}
           className="transition-transform duration-500 ease-out group-hover:scale-[1.04]"
@@ -48,6 +56,11 @@ export function ProductCard({ product, dealTone = "brand", eagerImage = false, c
         {discount ? (
           <Badge tone={dealTone} shape="tag" className="absolute top-0 left-0 px-3 py-2 text-xs font-bold">
             {discount}% OFF
+          </Badge>
+        ) : null}
+        {soldOut ? (
+          <Badge tone="danger" size="sm" className="absolute right-3 bottom-3 shadow-soft">
+            Out of stock
           </Badge>
         ) : null}
         {product.isFeatured ? (
@@ -58,7 +71,7 @@ export function ProductCard({ product, dealTone = "brand", eagerImage = false, c
         ) : null}
         <WishlistButton
           productId={product.id}
-          productName={product.name}
+          productName={name}
           onToggle={onWishlistToggle}
           className="absolute top-3 right-3"
         />
@@ -66,12 +79,16 @@ export function ProductCard({ product, dealTone = "brand", eagerImage = false, c
 
       <div className="flex flex-1 flex-col gap-1.5 p-3.5 sm:gap-2 sm:p-4">
         <div className="flex items-center justify-between gap-2">
-          <Link
-            href={brandHref(product.brand.slug)}
-            className="relative z-10 truncate text-[0.6875rem] font-bold tracking-[0.12em] text-brand-600 uppercase hover:text-brand-700"
-          >
-            {product.brand.name}
-          </Link>
+          {product.brand ? (
+            <Link
+              href={brandHref(product.brand.slug)}
+              className="relative z-10 truncate text-[0.6875rem] font-bold tracking-[0.12em] text-brand-600 uppercase hover:text-brand-700"
+            >
+              {product.brand.name}
+            </Link>
+          ) : (
+            <span aria-hidden="true" />
+          )}
           <Rating value={product.ratingAvg} count={product.ratingCount} className="shrink-0" />
         </div>
         <h3 className="line-clamp-2 text-sm leading-snug font-bold text-ink sm:text-[0.9375rem]">
@@ -79,17 +96,17 @@ export function ProductCard({ product, dealTone = "brand", eagerImage = false, c
             href={productHref(product.slug)}
             className="after:absolute after:inset-0 after:rounded-[inherit] focus-visible:outline-none"
           >
-            {product.name}
+            {name}
           </Link>
         </h3>
+        {arabic ? <ArabicText className="line-clamp-1 text-xs font-semibold text-muted">{arabic}</ArabicText> : null}
         {product.shortDescription ? (
           <p className="line-clamp-1 text-xs text-muted max-sm:hidden">{product.shortDescription}</p>
         ) : null}
         {product.price > 0 ? (
           <Price
             price={product.price}
-            compareAtPrice={product.compareAtPrice}
-            from={product.hasMultipleVariants}
+            compareAtPrice={compareAtPrice}
             className="mt-auto pt-1.5"
           />
         ) : null}

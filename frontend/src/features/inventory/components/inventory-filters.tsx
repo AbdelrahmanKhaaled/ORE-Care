@@ -78,7 +78,7 @@ export function InventoryFilters({
           <SearchInput
             value={value.search}
             onChange={(search) => onChange({ ...value, search })}
-            placeholder="Search by product name or SKU"
+            placeholder="Search by name, SKU or barcode"
             maxLength={INVENTORY_SEARCH_MAX}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? "inventory-search-error" : undefined}

@@ -2,19 +2,19 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeftIcon, ExternalLinkIcon, RotateCwIcon, SlidersHorizontalIcon } from "lucide-react";
+import { ArrowLeftIcon, ExternalLinkIcon, RotateCwIcon } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import { Can } from "@/components/shared/can";
 import { ApiErrorState } from "@/components/ui/errors";
 import { SkeletonCard } from "@/components/ui/loading";
 import { BrandButton, buttonVariants } from "@/design-system/components/buttons";
+import { ErpSyncIndicator } from "@/features/erp/components/erp-sync-indicator";
+import { ManagedByInbucoNotice } from "@/features/erp/components/managed-by-inbuco";
 import { ProductThumbnail } from "@/features/products/components/product-thumbnail";
 import { useInventoryMovements } from "../hooks/use-inventory";
-import { variantLabel } from "../utils/inventory-stock";
 import { InventoryAccessGate } from "./inventory-access-gate";
 import { MovementHistory } from "./movement-history";
-import { StockAdjustDialog } from "./stock-adjust-dialog";
-import { VariantStockOverview } from "./stock-overview";
+import { ProductStockOverview } from "./stock-overview";
 
 const PAGE_SIZE = 15;
 
@@ -27,50 +27,48 @@ function BackLink() {
   );
 }
 
-export function InventoryDetailView({ variantId }: { variantId: string }) {
+export function InventoryDetailView({ productId }: { productId: string }) {
   return (
     <InventoryAccessGate>
-      <VariantInventory variantId={variantId} />
+      <ProductInventory productId={productId} />
     </InventoryAccessGate>
   );
 }
 
-function VariantInventory({ variantId }: { variantId: string }) {
+function ProductInventory({ productId }: { productId: string }) {
   const [page, setPage] = React.useState(1);
-  const [isAdjusting, setIsAdjusting] = React.useState(false);
   const query = React.useMemo(() => ({ page, limit: PAGE_SIZE }), [page]);
-  const { data, isPending, error, refetch, isFetching, isPlaceholderData } = useInventoryMovements(variantId, query);
-  const variant = data?.variant;
+  const { data, isPending, error, refetch, isFetching, isPlaceholderData } = useInventoryMovements(productId, query);
+  const product = data?.product;
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         eyebrow="Catalog · Inventory"
         title={
-          variant ? (
+          product ? (
             <span className="flex min-w-0 items-center gap-3">
-              <ProductThumbnail src={variant.product.imageUrl} alt={variant.product.name} className="size-12 rounded-xl" />
+              <ProductThumbnail src={product.imageUrl} alt={product.name} className="size-12 rounded-xl" />
               <span className="flex min-w-0 flex-col">
-                <span className="truncate">{variant.product.name}</span>
+                <span className="truncate">{product.name}</span>
                 <span className="font-mono text-xs font-semibold tracking-normal text-muted-foreground">
-                  {variant.sku} · {variantLabel(variant)}
+                  {product.sku ?? "No SKU"}
+                  {product.barcode ? ` · ${product.barcode}` : ""}
                 </span>
               </span>
             </span>
           ) : (
-            "Variant stock"
+            "Product stock"
           )
         }
         actions={
           <>
+            <ErpSyncIndicator />
             <BackLink />
-            {variant ? (
+            {product ? (
               <>
-                <Can permission="products.update">
-                  <Link
-                    href={`/products/${variant.product.id}`}
-                    className={buttonVariants({ variant: "ghost", size: "sm" })}
-                  >
+                <Can permission="products.view">
+                  <Link href={`/products/${product.productId}`} className={buttonVariants({ variant: "ghost", size: "sm" })}>
                     <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
                     Product
                   </Link>
@@ -84,16 +82,6 @@ function VariantInventory({ variantId }: { variantId: string }) {
                 >
                   Refresh
                 </BrandButton>
-                <Can permission="inventory.update">
-                  <BrandButton
-                    variant="primary"
-                    size="sm"
-                    onClick={() => setIsAdjusting(true)}
-                    leftIcon={<SlidersHorizontalIcon className="size-3.5" />}
-                  >
-                    Adjust stock
-                  </BrandButton>
-                </Can>
               </>
             ) : null}
           </>
@@ -101,15 +89,19 @@ function VariantInventory({ variantId }: { variantId: string }) {
       />
 
       {isPending ? (
-        <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading variant stock">
+        <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading product stock">
           <SkeletonCard className="h-44" />
           <SkeletonCard className="h-96" />
         </div>
-      ) : error && !variant ? (
-        <ApiErrorState error={error} resource="this variant" onRetry={() => refetch()} isRetrying={isFetching} />
-      ) : variant ? (
+      ) : error && !product ? (
+        <ApiErrorState error={error} resource="this product" onRetry={() => refetch()} isRetrying={isFetching} />
+      ) : product ? (
         <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-          <VariantStockOverview item={variant} />
+          <ManagedByInbucoNotice>
+            ERP quantities are updated only by the INBUCO synchronisation. Reservations are created by orders and
+            released when an order is cancelled.
+          </ManagedByInbucoNotice>
+          <ProductStockOverview item={product} />
           <MovementHistory
             movements={data.items}
             isLoading={false}
@@ -125,8 +117,6 @@ function VariantInventory({ variantId }: { variantId: string }) {
           />
         </div>
       ) : null}
-
-      <StockAdjustDialog item={isAdjusting && variant ? variant : null} onClose={() => setIsAdjusting(false)} />
     </div>
   );
 }

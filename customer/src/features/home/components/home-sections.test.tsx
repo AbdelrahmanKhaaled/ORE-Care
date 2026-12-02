@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAuthStore } from "@/stores/auth.store";
-import { brand, categories, page, product, productDetail, variant } from "@/test/catalog-fixtures";
+import { brand, categories, page, product } from "@/test/catalog-fixtures";
 import { customerUser, renderWithClient } from "@/test/utils";
 import { ApiError } from "@/types/api-error";
 import type { Cart } from "@/types/cart";
@@ -31,7 +31,7 @@ const { HomeRoutine } = await import("@/features/home/components/home-routine");
 const spotlight = [
   product({ id: "plain", name: "Plain Lotion", slug: "plain-lotion", isFeatured: false, compareAtPrice: null }),
   product({ id: "star", name: "Star Serum", slug: "star-serum", isFeatured: true, price: 300, compareAtPrice: 400 }),
-  product({ id: "sale", name: "Sale Cream", slug: "sale-cream", isFeatured: false, price: 450, compareAtPrice: 500, hasMultipleVariants: true }),
+  product({ id: "sale", name: "Sale Cream", slug: "sale-cream", isFeatured: false, price: 450, compareAtPrice: 500, inStock: false, availableQuantity: 0 }),
 ];
 
 const emptyCart: Cart = { id: "cart-1", items: [], summary: { totalItems: 1, totalPrice: 300, couponDiscount: 0, total: 300 }, coupon: null };
@@ -88,38 +88,28 @@ describe("Quick Add to Cart", () => {
     expect(cart.addCartItem).not.toHaveBeenCalled();
   });
 
-  it("adds a single-size product straight to the cart", async () => {
+  it("adds the listed product straight to the cart by its id", async () => {
     useAuthStore.setState({ status: "authenticated", user: customerUser, accessToken: "token" });
     catalog.listProducts.mockResolvedValue(page(spotlight));
-    catalog.getProduct.mockResolvedValue(productDetail({ slug: "star-serum", name: "Star Serum", variants: [variant({ id: "var-star" })] }));
     cart.addCartItem.mockResolvedValue(emptyCart);
     renderWithClient(<HomeFeatured />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Add to Cart: Star Serum" }));
-    await waitFor(() => expect(cart.addCartItem).toHaveBeenCalledWith({ variantId: "var-star", quantity: 1 }));
-    expect(catalog.getProduct).toHaveBeenCalledWith("star-serum");
+    await waitFor(() => expect(cart.addCartItem).toHaveBeenCalledWith({ productId: "star", quantity: 1 }));
+    expect(catalog.getProduct).not.toHaveBeenCalled();
     await waitFor(() => expect(notify.notifySuccess).toHaveBeenCalledWith("Added to your cart", "Star Serum"));
   });
 
-  it("opens the product page to choose a size when there are several", async () => {
+  it("disables Add to Cart for an out-of-stock product", async () => {
     useAuthStore.setState({ status: "authenticated", user: customerUser, accessToken: "token" });
     catalog.listProducts.mockResolvedValue(page(spotlight));
     renderWithClient(<HomeFeatured />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Choose Size: Sale Cream" }));
-    expect(router.push).toHaveBeenCalledWith("/products/sale-cream");
-    expect(catalog.getProduct).not.toHaveBeenCalled();
-  });
-
-  it("says when the only size is sold out", async () => {
-    useAuthStore.setState({ status: "authenticated", user: customerUser, accessToken: "token" });
-    catalog.listProducts.mockResolvedValue(page(spotlight));
-    catalog.getProduct.mockResolvedValue(productDetail({ variants: [variant({ stockStatus: "OUT_OF_STOCK", availableQuantity: 0 })] }));
-    renderWithClient(<HomeFeatured />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Add to Cart: Plain Lotion" }));
-    await waitFor(() => expect(notify.notifyInfo).toHaveBeenCalledWith("Out of stock", "Plain Lotion is sold out right now."));
+    const button = (await screen.findByRole("button", { name: "Out of stock: Sale Cream" })) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
     expect(cart.addCartItem).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
   });
 });
 
@@ -173,15 +163,22 @@ describe("Home categories and brands", () => {
 });
 
 describe("HomeRoutine", () => {
-  it("switches between morning and evening steps linked to categories", () => {
+  it("switches between morning and evening steps that search the live catalog", () => {
     renderWithClient(<HomeRoutine />);
 
     const steps = () => within(screen.getByRole("tabpanel")).getAllByRole("link");
-    expect(steps().map((link) => link.getAttribute("href"))).toEqual(["/categories/cleansers", "/categories/serums", "/categories/moisturizers", "/categories/sunscreen"]);
+    expect(steps().map((link) => link.getAttribute("href"))).toEqual([
+      "/search?search=cleanser",
+      "/search?search=toner",
+      "/search?search=moisturizer",
+      "/search?search=sunscreen",
+    ]);
+    // Guidance only: no hard-coded products, brands or prices.
+    expect(within(screen.getByRole("tabpanel")).queryByText(/[$]|SAR/)).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "Evening Routine" }));
     expect(screen.getByRole("tab", { name: "Evening Routine" }).getAttribute("aria-selected")).toBe("true");
     expect(within(screen.getByRole("tabpanel")).getByText("Night Moisturizer")).toBeTruthy();
-    expect(steps()[1]!.getAttribute("href")).toBe("/categories/treatments");
+    expect(steps()[1]!.getAttribute("href")).toBe("/search?search=treatment");
   });
 });

@@ -17,7 +17,7 @@ const quantityField = (min: number) =>
     .max(MAX_CART_ITEM_QUANTITY, `Quantity cannot exceed ${MAX_CART_ITEM_QUANTITY}`);
 
 export const addCartItemSchema = z.object({
-  variantId: uuidField('Variant ID'),
+  productId: uuidField('Product ID'),
   quantity: quantityField(1),
 });
 

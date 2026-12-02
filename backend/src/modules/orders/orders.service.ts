@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { AppError } from '../../common/errors/AppError.js';
 import { logger } from '../../common/utils/logger.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
-import { resolveVariantPricing } from '../../common/utils/variant-pricing.js';
+import { resolveProductPricing } from '../../common/utils/product-pricing.js';
 import { STORE_CURRENCY } from '../../config/currency.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import {
@@ -23,7 +23,7 @@ import type { InventoryService } from '../inventory/inventory.service.js';
 import type { LoyaltyService } from '../loyalty/loyalty.service.js';
 import type { NotificationPublisher } from '../notifications/notification-events.js';
 import { buildOrderStatusNotification } from './orders.notifications.js';
-import { isQuoteUsable, quoteExpiresAt } from '../integrations/shipping-quote.service.js';
+import { isQuoteUsable, quoteExpiresAt, shippingBranchIdOf } from '../integrations/shipping-quote.service.js';
 import type {
   CheckoutAddress,
   CheckoutCartItem,
@@ -57,6 +57,28 @@ const ADMIN_STATUS_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus>> = {
   [OrderStatus.PREPARING]: OrderStatus.OUT_FOR_DELIVERY,
   [OrderStatus.OUT_FOR_DELIVERY]: OrderStatus.DELIVERED,
 };
+
+/** States an INBUCO order.cancelled may move to CANCELLED (the goods have not left the store). */
+const ERP_CANCELLABLE_STATUSES: OrderStatus[] = [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING];
+
+/** Identifies an order in an INBUCO notification: `orderId` = order.created `order.id`, `orderNumber` = `order.number`. */
+export interface ErpOrderNotification {
+  orderId: string;
+  orderNumber?: string | null;
+}
+
+export interface ErpOrderEventOutcome {
+  /** APPLIED = state changed; ALREADY_APPLIED = duplicate; RECORDED = data stored without a transition; IGNORED = not applicable. */
+  outcome: 'APPLIED' | 'ALREADY_APPLIED' | 'RECORDED' | 'IGNORED';
+  status: OrderStatus;
+  orderNumber: string;
+  reason?: string;
+  /** Units of local reservation released by this notification. */
+  released?: number;
+  fulfillmentType?: FulfillmentType;
+}
+
+const sumOf = (values: Map<string, number>) => [...values.values()].reduce((sum, value) => sum + value, 0);
 
 /** Orders still moving through fulfillment (`scope=current`). */
 export const CURRENT_ORDER_STATUSES: OrderStatus[] = [
@@ -123,7 +145,8 @@ export class OrdersService {
 
   /**
    * Creates a PENDING cash-on-delivery order from the user's cart.
-   * Stock is validated but NOT deducted; deduction happens on admin confirmation.
+   * Stock is validated and RESERVED (SALE movements) in the same transaction; the reservation is released
+   * when the order is cancelled. ERP stock values never restore a reservation.
    * Requested loyalty points and the cart's coupon are redeemed in the same transaction, so a failed
    * order never consumes either.
    */
@@ -209,6 +232,10 @@ export class OrdersService {
         tx,
       );
 
+      for (const line of lines) {
+        await this.reserveStockForLine(orderNumber, orderId, userId, line, tx);
+      }
+
       if (address) await this.ordersRepository.createOrderDelivery(
         {
           orderId,
@@ -289,7 +316,7 @@ export class OrdersService {
         landmark: address.landmark,
       } : null,
       items: lines.map((line) => ({
-        variantId: line.variantId ?? null,
+        productId: line.productId ?? null,
         productName: line.productName,
         brandName: line.brandName,
         sku: line.sku,
@@ -328,8 +355,7 @@ export class OrdersService {
   }
 
   /**
-   * Cancels the user's own PENDING order. No inventory movement is created because
-   * stock is only deducted on confirmation.
+   * Cancels the user's own PENDING order and releases its stock reservation.
    */
   async cancelOrder(userId: string, orderId: string): Promise<OrderDetailResponse> {
     return this.cancelPendingOrder(orderId, userId, 'Cancelled by customer', userId);
@@ -424,18 +450,18 @@ export class OrdersService {
       throw AppError.serviceUnavailable('Reordering is not available right now');
     }
 
-    const lines = order.items.flatMap((item) => (item.variantId ? [{ variantId: item.variantId, quantity: item.quantity }] : []));
+    const lines = order.items.flatMap((item) => (item.productId ? [{ productId: item.productId, quantity: item.quantity }] : []));
     const { cart, outcomes } = await this.cart.addLines(userId, lines);
 
-    // Several order lines of one variant share its outcome, filled in order.
-    const remaining = new Map([...outcomes].map(([variantId, outcome]) => [variantId, outcome.added]));
+    // Several order lines of one product share its outcome, filled in order.
+    const remaining = new Map([...outcomes].map(([productId, outcome]) => [productId, outcome.added]));
     const items: ReorderItemResult[] = order.items.map((item) => {
-      const outcome = item.variantId ? outcomes.get(item.variantId) : undefined;
-      const left = item.variantId ? (remaining.get(item.variantId) ?? 0) : 0;
+      const outcome = item.productId ? outcomes.get(item.productId) : undefined;
+      const left = item.productId ? (remaining.get(item.productId) ?? 0) : 0;
       const addedQuantity = Math.min(left, item.quantity);
-      if (item.variantId) remaining.set(item.variantId, left - addedQuantity);
+      if (item.productId) remaining.set(item.productId, left - addedQuantity);
 
-      const cartLine = item.variantId ? cart.items.find((line) => line.variantId === item.variantId) : undefined;
+      const cartLine = item.productId ? cart.items.find((line) => line.productId === item.productId) : undefined;
       const status: ReorderItemStatus =
         !outcome || outcome.reason === 'UNAVAILABLE'
           ? 'UNAVAILABLE'
@@ -489,8 +515,8 @@ export class OrdersService {
   }
 
   /**
-   * Confirms a PENDING order and deducts stock for every item (SALE movements),
-   * all in one transaction. Any stock shortage rolls back the whole confirmation.
+   * Sets the pickup branch of a PENDING pickup order. The branch must be an active ERP branch and, for
+   * products with ERP branch stock rows, must have enough stock of every line.
    */
   async configurePickup(orderId: string, input: { branchId: string; estimatedReadyAt?: Date }): Promise<OrderDetailResponse> {
     const branch = await this.ordersRepository.getBranch(input.branchId);
@@ -503,8 +529,13 @@ export class OrdersService {
       if (order.erpSubmission && ['PROCESSING', 'SUCCEEDED', 'UNKNOWN'].includes(order.erpSubmission.status)) {
         throw AppError.conflict('Pickup information is frozen while ERP submission is in progress or accepted');
       }
-      await this.ordersRepository.savePickup({ orderId, branchId: branch.id, branchName: branch.name,
-        branchAddress: branch.addressLine, pickupCode: order.pickup?.pickupCode ?? randomBytes(4).toString('hex').toUpperCase(),
+      await this.inventoryService.assertBranchCanFulfil(
+        branch.id,
+        order.items.map((item) => ({ productId: item.productId, quantity: item.quantity, label: item.productName })),
+        tx,
+      );
+      await this.ordersRepository.savePickup({ orderId, branchId: branch.id, branchName: branch.name.slice(0, 120),
+        branchAddress: (branch.addressLine ?? '').slice(0, 255), pickupCode: order.pickup?.pickupCode ?? randomBytes(4).toString('hex').toUpperCase(),
         estimatedReadyAt: input.estimatedReadyAt ?? null }, tx);
     });
     return this.toOrderDetailResponse(await this.getOrderOrFail(orderId));
@@ -512,21 +543,24 @@ export class OrdersService {
 
   listPickupBranches() { return this.ordersRepository.listBranches(); }
 
+  /**
+   * Confirms a PENDING order. Stock was already reserved when the order was placed, so confirmation only
+   * checks that every product still exists and, for pickup orders with a branch, that the branch can fulfil it.
+   */
   async confirmOrder(adminId: string, orderId: string): Promise<OrderDetailResponse> {
     const pending = await this.ordersRepository.getOrderById(orderId);
     if (!pending) throw AppError.notFound('Order not found');
     if (pending.status !== OrderStatus.PENDING) throw AppError.conflict('Only PENDING orders can be confirmed');
     for (const item of pending.items) {
-      if (!item.variantId) throw AppError.conflict(`Product for SKU ${item.sku} no longer exists`);
-      let stock;
-      try { stock = await this.inventoryService.getVariantInventory(item.variantId); }
-      catch (error) {
-        if (error instanceof AppError && error.statusCode === 404) throw AppError.conflict(`Product for SKU ${item.sku} is no longer available`);
-        throw error;
-      }
-      if (stock.quantityOnHand < item.quantity) throw AppError.conflict(`Insufficient stock for SKU ${item.sku}`, {
-        available: stock.quantityOnHand, requested: item.quantity,
-      });
+      if (!item.productId) throw AppError.conflict(`Product for SKU ${item.sku} no longer exists`);
+    }
+    // The branch sent to INBUCO (pickup branch, or the shipping branch of a delivery quote) must hold the stock (read-only check).
+    const fulfilmentBranchId = pending.fulfillmentType === FulfillmentType.PICKUP ? pending.pickup?.branchId : shippingBranchIdOf(pending.shipment);
+    if (fulfilmentBranchId) {
+      await this.inventoryService.assertBranchCanFulfil(
+        fulfilmentBranchId,
+        pending.items.map((item) => ({ productId: item.productId, quantity: item.quantity, label: item.productName })),
+      );
     }
     if (!this.integration) throw AppError.serviceUnavailable('Order ERP integration is not configured');
     await this.integration.confirm(pending);
@@ -542,12 +576,7 @@ export class OrdersService {
           throw AppError.conflict(`Only PENDING orders can be confirmed (current status: ${order.status})`);
         }
 
-        // Claim the transition first so a concurrent confirmation cannot deduct stock twice.
         await this.transitionOrThrow(orderId, OrderStatus.PENDING, { status: OrderStatus.CONFIRMED }, tx);
-
-        for (const item of order.items) {
-          await this.deductStockForItem(order.orderNumber, orderId, adminId, item, tx);
-        }
 
         await this.ordersRepository.clearErpError(orderId, tx);
         await this.ordersRepository.createStatusHistory(
@@ -575,11 +604,57 @@ export class OrdersService {
   }
 
   /**
-   * Cancels any customer's PENDING order on their behalf. Confirmed orders have already
-   * deducted stock, so they cannot be cancelled here.
+   * Cancels any customer's PENDING order on their behalf and releases its stock reservation.
+   * Confirmed orders are already with the ERP, so they cannot be cancelled here.
    */
   async cancelOrderAsAdmin(adminId: string, orderId: string, note?: string): Promise<OrderDetailResponse> {
+    const order = await this.ordersRepository.getOrderById(orderId);
+    if (!order) throw AppError.notFound('Order not found');
+    // INBUCO already has the order: it must cancel it first (documented outgoing order.cancelled).
+    if (order.erpSubmission?.status === 'SUCCEEDED') return this.cancelAcceptedOrder(adminId, order, note ?? 'Cancelled by admin');
     return this.cancelPendingOrder(orderId, adminId, note ?? 'Cancelled by admin');
+  }
+
+  /**
+   * Cancels an order INBUCO accepted (PENDING after a failed local confirmation, CONFIRMED or PREPARING): order.cancelled is
+   * sent to INBUCO first and the order is cancelled locally only after INBUCO answered PROCESSED. Goods that left the
+   * store (READY_FOR_PICKUP, OUT_FOR_DELIVERY) and finished orders cannot be cancelled. If the local step fails after
+   * INBUCO cancelled, retrying does not resend (the accepted cancellation is remembered) and only finishes locally.
+   */
+  private async cancelAcceptedOrder(adminId: string, order: OrderDetail, reason: string): Promise<OrderDetailResponse> {
+    if (!ERP_CANCELLABLE_STATUSES.includes(order.status)) {
+      throw AppError.conflict(`Orders that are ${order.status} cannot be cancelled`, { currentStatus: order.status });
+    }
+    if (!this.integration?.cancel) throw AppError.serviceUnavailable('ERP cancellation is not configured');
+    await this.integration.cancel(order.id);
+    await this.ordersRepository.runInTransaction(async (tx) => {
+      const current = await this.ordersRepository.getOrderById(order.id, tx);
+      if (!current) throw AppError.notFound('Order not found');
+      if (current.status === OrderStatus.CANCELLED) return; // INBUCO's own order.cancelled arrived first
+      if (!ERP_CANCELLABLE_STATUSES.includes(current.status)) {
+        throw AppError.conflict(`Orders that are ${current.status} cannot be cancelled`, { currentStatus: current.status });
+      }
+      await this.cancelWithSideEffects(current, adminId, reason, `Order ${current.orderNumber} cancelled`, tx);
+    });
+    return this.respondAndNotify(order.id, OrderStatus.CANCELLED);
+  }
+
+  /**
+   * Shared cancellation effects: status CANCELLED (+ history), pending payment cancelled, loyalty points returned, coupon
+   * use released, and whatever reservation the order still holds released. Returns the released units.
+   */
+  private async cancelWithSideEffects(order: OrderDetail, actorId: string | null, note: string, movementNote: string,
+    tx: Prisma.TransactionClient): Promise<number> {
+    await this.transitionOrThrow(order.id, order.status, { status: OrderStatus.CANCELLED, cancelledAt: new Date(), cancelReason: note.slice(0, 255) }, tx);
+    await this.ordersRepository.updateOrderPayments(order.id, PaymentStatus.PENDING, { status: PaymentStatus.CANCELLED }, tx);
+    await this.loyaltyService.reverseOrder(order, actorId, tx);
+    await this.couponsService.releaseForOrder(order.id, tx);
+    const released = await this.inventoryService.releaseOrderReservation(order, InventoryMovementType.ORDER_CANCELLED, actorId, movementNote, tx);
+    await this.ordersRepository.createStatusHistory({
+      id: generateUuidV7(), orderId: order.id, fromStatus: order.status, toStatus: OrderStatus.CANCELLED,
+      note: note.slice(0, 255), changedBy: actorId,
+    }, tx);
+    return sumOf(released);
   }
 
   /**
@@ -670,12 +745,100 @@ export class OrdersService {
   }
 
   // ---------------------------------------------------------------------------
+  // INBUCO notifications (Phase 3)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * INBUCO order.confirmed: INBUCO accepted and processed an order ORE CARE submitted with order.created.
+   * CONFIRMED -> PREPARING, the local reservation still held by the order is released (INBUCO now owns the stock
+   * deduction; local ERP stock is never decremented here), and the invoice is stored. Idempotent: an order that is
+   * already PREPARING or later is not moved again. Throws 404 for an unknown order and 409 when the notification does
+   * not match the order or the order is not in a state INBUCO can confirm.
+   */
+  async applyErpConfirmation(input: ErpOrderNotification & { branchId?: string | null; invoice?: Prisma.InputJsonValue | null }): Promise<ErpOrderEventOutcome> {
+    const outcome = await this.ordersRepository.runInTransaction(async (tx): Promise<ErpOrderEventOutcome> => {
+      const order = await this.lockErpNotifiedOrder(input, tx);
+      if (order.status === OrderStatus.CANCELLED) {
+        return { outcome: 'IGNORED', status: order.status, orderNumber: order.orderNumber, reason: 'ORDER_ALREADY_CANCELLED' };
+      }
+      if (order.status === OrderStatus.PENDING) {
+        throw AppError.conflict('The order is not confirmed in ORE CARE yet; finish the local confirmation (PATCH /orders/:id/confirm) first', {
+          reason: 'ORDER_NOT_CONFIRMED_LOCALLY', status: order.status,
+        });
+      }
+      const alreadyApplied = !!order.erpSubmission?.erpConfirmedAt;
+      const now = new Date();
+      const released = await this.inventoryService.releaseOrderReservation(order, InventoryMovementType.ERP_CONFIRMED, null,
+        `Order ${order.orderNumber} confirmed by INBUCO`, tx);
+      if (!alreadyApplied) await this.ordersRepository.recordErpConfirmation(order.id, { confirmedAt: now, invoice: input.invoice ?? null }, tx);
+      if (order.status !== OrderStatus.CONFIRMED) {
+        // PREPARING or later (e.g. moved manually): never move backwards.
+        return { outcome: alreadyApplied ? 'ALREADY_APPLIED' : 'RECORDED', status: order.status, orderNumber: order.orderNumber,
+          released: sumOf(released) };
+      }
+      await this.transitionOrThrow(order.id, OrderStatus.CONFIRMED, { status: OrderStatus.PREPARING }, tx);
+      await this.ordersRepository.createStatusHistory({
+        id: generateUuidV7(), orderId: order.id, fromStatus: OrderStatus.CONFIRMED, toStatus: OrderStatus.PREPARING,
+        note: 'Confirmed by INBUCO', changedBy: null,
+      }, tx);
+      return { outcome: 'APPLIED', status: OrderStatus.PREPARING, orderNumber: order.orderNumber, released: sumOf(released),
+        fulfillmentType: order.fulfillmentType };
+    });
+    if (outcome.outcome === 'APPLIED') await this.respondAndNotify(input.orderId, OrderStatus.PREPARING);
+    return outcome;
+  }
+
+  /**
+   * INBUCO order.cancelled ("the company rejected it"): PENDING, CONFIRMED or PREPARING -> CANCELLED with the same side
+   * effects as a local cancellation (payment cancelled, loyalty points returned, coupon use released, remaining local
+   * reservation released). Already-cancelled orders are a no-op; orders that left the store (OUT_FOR_DELIVERY,
+   * READY_FOR_PICKUP) or finished (DELIVERED, PICKED_UP) are never changed.
+   */
+  async applyErpCancellation(input: ErpOrderNotification & { reason?: string | null }): Promise<ErpOrderEventOutcome> {
+    const reason = input.reason?.replace(/\s+/g, ' ').trim().slice(0, 200) || null;
+    const outcome = await this.ordersRepository.runInTransaction(async (tx): Promise<ErpOrderEventOutcome> => {
+      const order = await this.lockErpNotifiedOrder(input, tx);
+      if (order.status === OrderStatus.CANCELLED) {
+        return { outcome: 'ALREADY_APPLIED', status: order.status, orderNumber: order.orderNumber };
+      }
+      if (!ERP_CANCELLABLE_STATUSES.includes(order.status)) {
+        return { outcome: 'IGNORED', status: order.status, orderNumber: order.orderNumber, reason: 'ORDER_NOT_CANCELLABLE' };
+      }
+      const now = new Date();
+      const released = await this.cancelWithSideEffects(order, null, `Cancelled by INBUCO${reason ? `: ${reason}` : ''}`,
+        `Order ${order.orderNumber} cancelled by INBUCO`, tx);
+      await this.ordersRepository.recordErpCancellation(order.id, { cancelledAt: now, reason }, tx);
+      return { outcome: 'APPLIED', status: OrderStatus.CANCELLED, orderNumber: order.orderNumber, released };
+    });
+    if (outcome.outcome === 'APPLIED') await this.respondAndNotify(input.orderId, OrderStatus.CANCELLED);
+    return outcome;
+  }
+
+  /**
+   * The INBUCO `orderId` is the ORE CARE order id sent as `order.id` in order.created, and `orderNumber` must match the
+   * order number sent with it. The row is locked (same-status write) so notifications serialize with admin actions.
+   */
+  private async lockErpNotifiedOrder(input: ErpOrderNotification, tx: Prisma.TransactionClient): Promise<OrderDetail> {
+    const current = await this.ordersRepository.getOrderById(input.orderId, tx);
+    if (!current) throw AppError.notFound('Order not found', { reason: 'UNKNOWN_ORDER' });
+    if (input.orderNumber && input.orderNumber !== current.orderNumber) {
+      throw AppError.conflict('The notification order number does not match the order', { reason: 'ORDER_MISMATCH' });
+    }
+    if (!current.erpSubmission || !['SUCCEEDED', 'UNKNOWN'].includes(current.erpSubmission.status)) {
+      throw AppError.conflict('This order was never accepted by INBUCO through order.created', { reason: 'ORDER_NOT_SUBMITTED' });
+    }
+    await this.transitionOrThrow(current.id, current.status, { status: current.status }, tx);
+    const order = await this.ordersRepository.getOrderById(input.orderId, tx);
+    if (!order) throw AppError.notFound('Order not found', { reason: 'UNKNOWN_ORDER' });
+    return order;
+  }
+
+  // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------
 
   /**
-   * PENDING -> CANCELLED. No inventory movement is created because stock is only
-   * deducted on confirmation. Loyalty points spent on the order are returned and the coupon use
+   * PENDING -> CANCELLED. The stock reservation (ORDER_CANCELLED movements) is released. Loyalty points spent on the order are returned and the coupon use
    * is given back. `ownerId` restricts the order to one customer.
    */
   private async cancelPendingOrder(
@@ -716,6 +879,8 @@ export class OrdersService {
 
       await this.loyaltyService.reverseOrder(order, actorId, tx);
       await this.couponsService.releaseForOrder(orderId, tx);
+      await this.inventoryService.releaseOrderReservation(order, InventoryMovementType.ORDER_CANCELLED, actorId,
+        `Order ${order.orderNumber} cancelled`, tx);
 
       await this.ordersRepository.createStatusHistory(
         {
@@ -807,24 +972,23 @@ export class OrdersService {
     const problems: UnavailableCartItem[] = [];
 
     for (const item of items) {
-      const { variant } = item;
-      const { product } = variant;
+      const { product } = item;
+      const sku = snapshotSku(product);
       const orderable =
-        variant.isActive &&
         product.deletedAt === null &&
         product.status === ProductStatus.ACTIVE &&
-        Number(variant.price) > 0;
+        resolveProductPricing(product).price > 0;
 
       if (!orderable) {
-        problems.push({ cartItemId: item.id, sku: variant.sku, reason: 'UNAVAILABLE' });
+        problems.push({ cartItemId: item.id, sku, reason: 'UNAVAILABLE' });
         continue;
       }
 
-      const available = variant.inventory?.quantityOnHand ?? 0;
+      const available = Math.max(0, (product.inventory?.erpAvailable ?? 0) - (product.inventory?.reservedQuantity ?? 0));
       if (item.quantity > available) {
         problems.push({
           cartItemId: item.id,
-          sku: variant.sku,
+          sku,
           reason: 'INSUFFICIENT_STOCK',
           available,
           requested: item.quantity,
@@ -848,9 +1012,8 @@ export class OrdersService {
     orderId: string,
     item: CheckoutCartItem,
   ): Prisma.OrderItemCreateManyInput & { lineTotalCents: number } {
-    const { variant } = item;
-    const { product } = variant;
-    const pricing = resolveVariantPricing(variant);
+    const { product } = item;
+    const pricing = resolveProductPricing(product);
     const unitPriceCents = toCents(pricing.price);
     const lineTotalCents = unitPriceCents * item.quantity;
 
@@ -858,13 +1021,12 @@ export class OrdersService {
       id: generateUuidV7(),
       orderId,
       productId: product.id,
-      variantId: variant.id,
       productName: product.name,
-      brandName: product.brand.name,
-      sku: variant.sku,
+      brandName: product.brand?.name ?? '',
+      sku: snapshotSku(product),
       sizeLabel:
-        variant.sizeValue !== null && variant.sizeUnit !== null
-          ? `${Number(variant.sizeValue)} ${variant.sizeUnit}`
+        product.sizeValue !== null && product.sizeUnit !== null
+          ? `${Number(product.sizeValue)} ${product.sizeUnit}`
           : null,
       keyIngredient: product.keyIngredient,
       imageUrl: product.images[0]?.url ?? null,
@@ -876,26 +1038,23 @@ export class OrdersService {
     };
   }
 
-  private async deductStockForItem(
+  private async reserveStockForLine(
     orderNumber: string,
     orderId: string,
-    adminId: string,
-    item: OrderDetail['items'][number],
+    userId: string,
+    line: Prisma.OrderItemCreateManyInput,
     tx: Prisma.TransactionClient,
   ): Promise<void> {
-    if (!item.variantId) {
-      throw AppError.conflict(`Product variant for SKU ${item.sku} no longer exists`);
-    }
-
+    const item = { productId: line.productId as string, sku: line.sku, quantity: line.quantity };
     try {
       await this.inventoryService.applyStockMovement(
         {
-          variantId: item.variantId,
+          productId: item.productId,
           type: InventoryMovementType.SALE,
           quantity: item.quantity,
-          performedBy: adminId,
+          performedBy: userId,
           orderId,
-          note: `Order ${orderNumber} confirmed`,
+          note: `Order ${orderNumber} placed`,
         },
         tx,
       );
@@ -907,7 +1066,7 @@ export class OrdersService {
         });
       }
       if (error instanceof AppError && (error.statusCode === 400 || error.statusCode === 404)) {
-        throw AppError.conflict(`Product variant for SKU ${item.sku} is no longer available`);
+        throw AppError.conflict(`Product for SKU ${item.sku} is no longer available`);
       }
       throw error;
     }
@@ -996,12 +1155,14 @@ export class OrdersService {
         branchAddress: order.pickup.branchAddress, pickupCode: order.pickup.pickupCode,
         estimatedReadyAt: order.pickup.estimatedReadyAt, readyAt: order.pickup.readyAt, pickedUpAt: order.pickup.pickedUpAt } : null,
       erpStatus: order.erpSubmission ? { status: order.erpSubmission.status, attempts: order.erpSubmission.attempts,
-        lastError: order.erpSubmission.lastError, acceptedAt: order.erpSubmission.acceptedAt } : null,
+        lastError: order.erpSubmission.lastError, acceptedAt: order.erpSubmission.acceptedAt,
+        providerStatus: order.erpSubmission.providerStatus, cancelStatus: order.erpSubmission.cancelStatus,
+        cancelLastError: order.erpSubmission.cancelLastError } : null,
       shipment: order.shipment ? { id: order.shipment.id, provider: order.shipment.provider,
         externalId: order.shipment.externalId, barcode: order.shipment.barcode, invoice: order.shipment.invoice,
         trackingUrl: order.shipment.trackingUrl, providerStatus: order.shipment.providerStatus,
         operationStatus: order.shipment.operationStatus, cost: order.shipment.cost === null ? null : Number(order.shipment.cost),
-        cod: order.shipment.cod === null ? null : Number(order.shipment.cod),
+        cod: order.shipment.cod === null ? null : Number(order.shipment.cod), reference: order.shipment.reference,
         quote: order.shipment.quoteStatus ? { status: order.shipment.quoteStatus, usable: isQuoteUsable(order.shipment, order.id),
           quotedAt: order.shipment.quotedAt, expiresAt: quoteExpiresAt(order.shipment.quotedAt), currency: order.shipment.quoteCurrency,
           lastError: order.shipment.lastError, configuration: order.shipment.configuration } : null } : null,
@@ -1013,6 +1174,7 @@ export class OrdersService {
       subtotalAmount: Number(order.subtotalAmount),
       discountAmount: Number(order.discountAmount),
       deliveryFee: Number(order.deliveryFee),
+      codFee: Number(order.codFee),
       coupon: order.couponCode
         ? {
             code: order.couponCode,
@@ -1053,7 +1215,6 @@ export class OrdersService {
       items: order.items.map((item) => ({
         id: item.id,
         productId: item.productId,
-        variantId: item.variantId,
         productName: item.productName,
         brandName: item.brandName,
         sku: item.sku,
@@ -1114,6 +1275,11 @@ function isAdmin(actor: OrderActor): boolean {
 }
 
 /** Human-friendly unique reference, e.g. ORE-20260928-9F3A1C7B. */
+/** OrderItem.sku is NOT NULL (64): products without a SKU fall back to their ERP id. */
+function snapshotSku(product: { sku: string | null; erpExternalId: string }): string {
+  return product.sku ?? product.erpExternalId.slice(0, 64);
+}
+
 function generateOrderNumber(now: Date = new Date()): string {
   const datePart = now.toISOString().slice(0, 10).replace(/-/g, '');
   return `ORE-${datePart}-${randomBytes(4).toString('hex').toUpperCase()}`;

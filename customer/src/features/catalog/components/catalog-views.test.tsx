@@ -61,6 +61,24 @@ describe("CategoriesView", () => {
     expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
   });
 
+  it("shows the ERP hierarchy with Arabic names and finds subcategories by search", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderWithClient(<CategoriesView />);
+    const serums = await screen.findByRole("link", { name: /^Serums/ });
+    expect(within(serums).getByText("سيروم").getAttribute("dir")).toBe("rtl");
+
+    const children = within(screen.getByRole("list", { name: "Serums subcategories" }));
+    expect(children.getByRole("link", { name: "Vitamin C" }).getAttribute("href")).toBe("/categories/vitamin-c");
+
+    fireEvent.change(screen.getByLabelText("Search categories"), { target: { value: "vitamin" } });
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    const match = screen.getByRole("link", { name: /Vitamin C/ });
+    expect(match.getAttribute("href")).toBe("/categories/vitamin-c");
+    expect(within(match).getByText("Serums")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Cleansers/ })).toBeNull();
+    vi.useRealTimers();
+  });
+
   it("filters categories locally and recovers from no matches", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     renderWithClient(<CategoriesView />);

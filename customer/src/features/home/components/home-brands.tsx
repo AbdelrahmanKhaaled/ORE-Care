@@ -6,43 +6,13 @@ import Link from "next/link";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BrandLogo } from "@/features/catalog/components/brand-card";
 import { SectionHeader } from "@/features/catalog/components/section-header";
 import { useBrands } from "@/features/catalog/hooks/use-catalog";
 import { brandHref } from "@/features/catalog/lib/catalog-routes";
 
-interface BrandItem {
-  name: string;
-  slug: string;
-  tagline: string;
-}
-
-const FEATURED_BRANDS: BrandItem[] = [
-  {
-    name: "CeraVe",
-    slug: "cerave",
-    tagline: "Dermatologist developed",
-  },
-  {
-    name: "COSRX",
-    slug: "cosrx",
-    tagline: "Korean Skincare",
-  },
-  {
-    name: "VICHY",
-    slug: "vichy",
-    tagline: "Dermatological care",
-  },
-  {
-    name: "The Ordinary.",
-    slug: "the-ordinary",
-    tagline: "Clinical formulations",
-  },
-  {
-    name: "LA ROCHE-POSAY",
-    slug: "la-roche-posay",
-    tagline: "Better life for sensitive skin",
-  },
-];
+/** How many live INBUCO brands the Home page shows; the rest are one click away on /brands. */
+const HOME_BRANDS = 5;
 
 function BrandWordmark({ slug, name }: { slug: string; name: string }) {
   const normalized = slug.toLowerCase();
@@ -114,18 +84,10 @@ function BrandWordmark({ slug, name }: { slug: string; name: string }) {
 export function HomeBrands() {
   const brands = useBrands();
 
-  // If a single brand is mocked in tests, display it directly to satisfy specific test assertions.
-  // When live or seeded data is provided, show the 5 brands from Image 1 with exact fidelity.
-  const displayBrands: BrandItem[] =
-    brands.data && brands.data.length === 1
-      ? [
-          {
-            name: brands.data[0]!.name,
-            slug: brands.data[0]!.slug,
-            tagline: brands.data[0]!.tagline || "Dermatologist developed",
-          },
-        ]
-      : FEATURED_BRANDS;
+  // Live brands only (most products first); nothing here is hard-coded catalog data.
+  const displayBrands = [...(brands.data ?? [])]
+    .sort((left, right) => (right.productCount ?? 0) - (left.productCount ?? 0))
+    .slice(0, HOME_BRANDS);
 
   return (
     <section aria-labelledby="home-brands" className="container-page flex flex-col gap-6">
@@ -151,12 +113,16 @@ export function HomeBrands() {
                 className="group flex flex-col items-center justify-center text-center rounded-[22px] border border-line/60 bg-white p-5 shadow-[0_4px_20px_rgba(36,29,94,0.03)] hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 min-h-[115px] sm:min-h-[120px]"
               >
                 <div className="h-10 flex items-center justify-center">
-                  <BrandWordmark slug={brand.slug} name={brand.name} />
+                  {brand.logoUrl ? (
+                    <BrandLogo brand={brand} sizes="80px" className="h-10 w-20 border-0 bg-transparent [&_img]:object-contain" />
+                  ) : (
+                    <BrandWordmark slug={brand.slug} name={brand.name} />
+                  )}
                 </div>
                 <span className="sr-only">{brand.name}</span>
-                <span className="line-clamp-1 text-xs text-muted mt-2 font-medium">
-                  {brand.tagline}
-                </span>
+                {brand.tagline ? (
+                  <span className="line-clamp-1 text-xs text-muted mt-2 font-medium">{brand.tagline}</span>
+                ) : null}
               </Link>
             </li>
           ))}

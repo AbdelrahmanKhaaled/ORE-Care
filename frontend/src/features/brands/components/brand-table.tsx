@@ -1,8 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import Link from "next/link";
-import { EyeIcon, GemIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { EyeIcon, GemIcon } from "lucide-react";
 import {
   DataTableContainer,
   TableEmptyState,
@@ -12,8 +11,7 @@ import {
   tableHeadClass,
 } from "@/design-system/components/tables";
 import { StatusBadge } from "@/design-system/components/badges";
-import { BrandButton, buttonVariants } from "@/design-system/components/buttons";
-import { Can } from "@/components/shared/can";
+import { BrandButton } from "@/design-system/components/buttons";
 import { ImagePreview } from "@/components/shared/image-url-field";
 import type { BrandItem } from "@/types/admin";
 
@@ -29,7 +27,6 @@ interface BrandTableProps {
   pageSize: number;
   onPageChange: (page: number) => void;
   onView: (brand: BrandItem) => void;
-  onDelete: (brand: BrandItem) => void;
   emptyTitle: string;
   emptyDescription: string;
   emptyAction?: ReactNode;
@@ -49,7 +46,6 @@ export function BrandTable({
   pageSize,
   onPageChange,
   onView,
-  onDelete,
   emptyTitle,
   emptyDescription,
   emptyAction,
@@ -104,29 +100,9 @@ export function BrandTable({
                 </td>
                 <td className="p-4 text-right">
                   <div className="flex items-center justify-end gap-1.5">
-                    <BrandButton variant="outline" size="iconSm" onClick={() => onView(brand)} title={`View ${brand.name}`}>
+                    <BrandButton variant="outline" size="iconSm" onClick={() => onView(brand)} title={`View ${brand.name}`} aria-label={`View ${brand.name}`}>
                       <EyeIcon className="size-3.5" aria-hidden="true" />
                     </BrandButton>
-                    <Can permission="brands.update">
-                      <Link
-                        href={`/brands/${brand.id}`}
-                        className={buttonVariants({ variant: "outline", size: "iconSm" })}
-                        aria-label={`Edit ${brand.name}`}
-                        title={`Edit ${brand.name}`}
-                      >
-                        <PencilIcon className="size-3.5" aria-hidden="true" />
-                      </Link>
-                    </Can>
-                    <Can permission="brands.delete">
-                      <BrandButton
-                        variant="dangerOutline"
-                        size="iconSm"
-                        onClick={() => onDelete(brand)}
-                        title={`Delete ${brand.name}`}
-                      >
-                        <Trash2Icon className="size-3.5" aria-hidden="true" />
-                      </BrandButton>
-                    </Can>
                   </div>
                 </td>
               </tr>

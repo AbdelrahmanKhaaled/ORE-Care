@@ -8,40 +8,36 @@ export interface WishlistBrandSummary {
 
 export type WishlistStockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
 
-/** A purchasable size, in the same shape as the catalog product detail's variants. */
-export interface WishlistVariantResponse {
-  id: string;
-  sku: string;
-  sizeValue: number | null;
-  sizeUnit: string | null;
-  price: number;
-  compareAtPrice: number | null;
-  isActive: boolean;
-  stockStatus: WishlistStockStatus;
-  /** On-hand stock capped at the per-line cart limit. */
-  availableQuantity: number;
-}
-
 export interface WishlistItemResponse {
   productId: string;
   name: string;
+  nameAr: string | null;
+  nameEn: string | null;
   slug: string;
   shortDescription: string | null;
   isFeatured: boolean;
-  brand: WishlistBrandSummary;
+  sku: string | null;
+  /** Null when INBUCO sent no brand for the product. */
+  brand: WishlistBrandSummary | null;
   primaryImage: string | null;
-  /** Lowest price among active variants, or null when the product has none. */
-  minPrice: number | null;
-  /** Compare-at price of that cheapest variant. */
+  sizeValue: number | null;
+  sizeUnit: string | null;
+  /** Current unit price (sale price when INBUCO provides a lower one, otherwise the regular price). */
+  price: number;
+  regularPrice: number;
+  salePrice: number | null;
   compareAtPrice: number | null;
+  onSale: boolean;
+  currency: string;
   ratingAvg: number;
   ratingCount: number;
-  hasMultipleVariants: boolean;
-  /** Active sizes, cheapest first; empty when the product is no longer ACTIVE. */
-  variants: WishlistVariantResponse[];
+  stockStatus: WishlistStockStatus;
+  inStock: boolean;
+  /** Sellable stock (ERP stock minus local reservations) capped at the per-line cart limit. */
+  availableQuantity: number;
   /**
-   * IN_STOCK: purchasable now. OUT_OF_STOCK: active but no stock on any active variant.
-   * UNAVAILABLE: product is no longer ACTIVE or has no active variants.
+   * IN_STOCK: purchasable now. OUT_OF_STOCK: active but nothing sellable.
+   * UNAVAILABLE: product is no longer ACTIVE.
    */
   availability: WishlistAvailability;
   addedAt: Date | string;

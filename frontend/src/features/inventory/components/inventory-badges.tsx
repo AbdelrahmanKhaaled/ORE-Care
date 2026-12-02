@@ -45,17 +45,17 @@ const METER_TONE: Record<StockStatus, string> = {
 
 /** Thin stock bar; the tick marks the low-stock threshold. */
 export function StockMeter({
-  quantityOnHand,
+  quantity,
   lowStockThreshold,
   status,
   className,
 }: {
-  quantityOnHand: number;
+  quantity: number;
   lowStockThreshold: number;
   status: StockStatus;
   className?: string;
 }) {
-  const percent = stockLevelPercent(quantityOnHand, lowStockThreshold);
+  const percent = stockLevelPercent(quantity, lowStockThreshold);
   const thresholdPercent = stockLevelPercent(lowStockThreshold, lowStockThreshold);
 
   return (

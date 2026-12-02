@@ -1,19 +1,14 @@
-import { get, patch } from "./client";
-import type {
-  PaginatedResult,
-  InventoryItem,
-  ManualStockMovementType,
-  StockAdjustmentResult,
-  VariantMovementsResponse,
-} from "@/types/admin";
+import { get } from "./client";
+import type { PaginatedResult, InventoryItem, ProductMovementsResponse } from "@/types/admin";
 
 export interface InventoryListQuery {
   page?: number;
   limit?: number;
+  /** Name, SKU or barcode. */
   search?: string;
-  /** At or below the threshold, including empty variants. */
+  /** Sellable at or below the threshold, including products without stock. */
   lowStock?: boolean;
-  /** `low` = 1..threshold units, `out` = no units on hand. */
+  /** `low` = 1..threshold sellable units, `out` = nothing sellable. */
   stockStatus?: "low" | "out";
 }
 
@@ -22,24 +17,14 @@ export interface MovementListQuery {
   limit?: number;
 }
 
-export interface StockAdjustmentInput {
-  /** Positive for RESTOCK/RETURN; signed, non-zero delta for ADJUSTMENT. */
-  quantity: number;
-  movementType: ManualStockMovementType;
-  note?: string;
-}
-
 export async function getInventory(query?: InventoryListQuery): Promise<PaginatedResult<InventoryItem>> {
   return get<PaginatedResult<InventoryItem>>("/admin/inventory", query as Record<string, unknown>);
 }
 
-export async function getStockMovements(
-  variantId: string,
+/** Stock summary of one product plus its local reservation history (newest first). */
+export async function getProductMovements(
+  productId: string,
   query?: MovementListQuery
-): Promise<VariantMovementsResponse> {
-  return get<VariantMovementsResponse>(`/admin/inventory/${variantId}/movements`, query as Record<string, unknown>);
-}
-
-export async function adjustStock(variantId: string, input: StockAdjustmentInput): Promise<StockAdjustmentResult> {
-  return patch<StockAdjustmentResult>(`/admin/inventory/${variantId}/adjust`, input);
+): Promise<ProductMovementsResponse> {
+  return get<ProductMovementsResponse>(`/admin/inventory/${productId}/movements`, query as Record<string, unknown>);
 }

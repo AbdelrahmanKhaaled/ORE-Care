@@ -18,7 +18,7 @@ export class DashboardService {
       this.dashboardRepository.countCustomers(),
       this.dashboardRepository.countOrdersByStatus(),
       this.dashboardRepository.sumCompletedRevenue(),
-      this.dashboardRepository.getLowStockVariants(LOW_STOCK_PREVIEW),
+      this.dashboardRepository.getLowStockProducts(LOW_STOCK_PREVIEW),
       this.ordersService.getAllOrders({ page: 1, limit: RECENT_ORDERS }),
     ]);
 
@@ -31,17 +31,22 @@ export class DashboardService {
         revenue,
         pendingOrders: countFor(OrderStatus.PENDING),
         deliveredOrders: countFor(OrderStatus.DELIVERED),
-        lowStockVariants: lowStock.total,
+        lowStockProducts: lowStock.total,
       },
       currency: ORDER_CURRENCY,
-      lowStock: lowStock.items.map((v) => ({
-        variantId: v.id,
-        sku: v.sku,
-        productId: v.product.id,
-        productName: v.product.name,
-        quantityOnHand: v.inventory?.quantityOnHand ?? 0,
-        lowStockThreshold: v.inventory?.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
-      })),
+      lowStock: lowStock.items.map((p) => {
+        const erpAvailable = p.inventory?.erpAvailable ?? 0;
+        const reservedQuantity = p.inventory?.reservedQuantity ?? 0;
+        return {
+          productId: p.id,
+          productName: p.name,
+          sku: p.sku,
+          erpAvailable,
+          reservedQuantity,
+          sellable: Math.max(0, erpAvailable - reservedQuantity),
+          lowStockThreshold: p.inventory?.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
+        };
+      }),
       recentOrders: recentOrders.items,
     };
   }

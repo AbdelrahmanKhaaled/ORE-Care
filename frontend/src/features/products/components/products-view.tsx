@@ -1,42 +1,25 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import { PackagePlusIcon, RotateCwIcon } from "lucide-react";
+import { RotateCwIcon } from "lucide-react";
 import { useProducts } from "../hooks/use-products";
 import { ProductTable } from "./product-table";
 import { ProductFilters, EMPTY_PRODUCT_FILTERS } from "./product-filters";
-import { ProductDetailSheet } from "./product-detail-sheet";
-import { DeleteProductDialog } from "./delete-product-dialog";
 import { PageHeader } from "@/components/shared/page-header";
 import { ApiErrorState } from "@/components/ui/errors";
-import { BrandButton, buttonVariants } from "@/design-system/components/buttons";
-import { Can } from "@/components/shared/can";
+import { BrandButton } from "@/design-system/components/buttons";
+import { ErpSyncIndicator } from "@/features/erp/components/erp-sync-indicator";
+import { ManagedByInbucoNotice } from "@/features/erp/components/managed-by-inbuco";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import type { ProductListQuery } from "@/services/api/products.api";
-import type { ProductSummary } from "@/types/admin";
 import type { ProductFilterValues } from "../types/product.types";
 
 const PAGE_SIZE = 10;
-
-function CreateProductLink() {
-  return (
-    <Can permission="products.create">
-      <Link href="/products/create" className={buttonVariants({ variant: "primary", size: "sm" })}>
-        <PackagePlusIcon className="size-3.5" aria-hidden="true" />
-        Create product
-      </Link>
-    </Can>
-  );
-}
 
 export function ProductsView() {
   const [filters, setFilters] = React.useState<ProductFilterValues>(EMPTY_PRODUCT_FILTERS);
   const [page, setPage] = React.useState(1);
   const debouncedSearch = useDebouncedValue(filters.search.trim());
-
-  const [viewing, setViewing] = React.useState<ProductSummary | null>(null);
-  const [deleting, setDeleting] = React.useState<ProductSummary | null>(null);
 
   const query = React.useMemo<ProductListQuery>(
     () => ({
@@ -46,8 +29,6 @@ export function ProductsView() {
       status: filters.status || undefined,
       brandId: filters.brandId || undefined,
       categoryId: filters.categoryId || undefined,
-      // Deleting soft-deletes (and archives), so deleted products only appear under the Archived filter.
-      includeDeleted: filters.status === "ARCHIVED" ? true : undefined,
     }),
     [page, debouncedSearch, filters.status, filters.brandId, filters.categoryId]
   );
@@ -66,9 +47,10 @@ export function ProductsView() {
       <PageHeader
         eyebrow="Catalog"
         title="Products"
-        description="Manage your skincare catalog, variants, pricing, and publication status."
+        description="Products, prices and stock synchronised from INBUCO. Add local details such as usage, ingredients and skin targeting."
         actions={
           <>
+            <ErpSyncIndicator />
             <BrandButton
               variant="outline"
               size="sm"
@@ -78,10 +60,14 @@ export function ProductsView() {
             >
               Refresh
             </BrandButton>
-            <CreateProductLink />
           </>
         }
       />
+
+      <ManagedByInbucoNotice>
+        Names, SKUs, barcodes, prices, brands, categories, images, status and stock come from INBUCO and cannot be
+        edited here. Only the local enrichment (how to use, ingredients, tags, skin targeting, featured) is editable.
+      </ManagedByInbucoNotice>
 
       <ProductFilters value={filters} onChange={handleFiltersChange} />
 
@@ -97,25 +83,14 @@ export function ProductsView() {
           totalItems={data?.pagination?.total ?? 0}
           pageSize={PAGE_SIZE}
           onPageChange={setPage}
-          onView={setViewing}
-          onDelete={setDeleting}
           emptyTitle={hasFilters ? "No matching products" : "No products yet"}
           emptyDescription={
             hasFilters
-              ? "No products match your search or filters. Try a different SKU, name or filter."
-              : "Create your first product to start selling."
+              ? "No products match your search or filters. Try a different name, SKU, barcode or filter."
+              : "Products appear here after an INBUCO synchronisation."
           }
-          emptyAction={hasFilters ? undefined : <CreateProductLink />}
         />
       )}
-
-      <ProductDetailSheet product={viewing} onClose={() => setViewing(null)} />
-
-      <DeleteProductDialog
-        product={deleting}
-        onClose={() => setDeleting(null)}
-        onDeleted={() => setViewing((current) => (current?.id === deleting?.id ? null : current))}
-      />
     </div>
   );
 }

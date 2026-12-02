@@ -28,9 +28,14 @@ interface BrandFixture {
 
 interface CategoryFixture {
   id: string;
+  erpExternalId: string | null;
+  erpCode: string | null;
+  erpUpdatedAt: Date | null;
   parentId: string | null;
   parent?: { id: string; name: string } | null;
   name: string;
+  nameAr: string | null;
+  nameEn: string | null;
   slug: string;
   description: string | null;
   imageUrl: string | null;
@@ -66,8 +71,13 @@ function brandFixture(overrides: Partial<BrandFixture> = {}): BrandFixture {
 function categoryFixture(overrides: Partial<CategoryFixture> = {}): CategoryFixture {
   return {
     id: generateUuidV7(),
+    erpExternalId: 'cat-erp-1',
+    erpCode: 'C1',
+    erpUpdatedAt: NOW,
     parentId: null,
     name: 'Serums',
+    nameAr: 'سيروم',
+    nameEn: 'Serums',
     slug: 'serums',
     description: null,
     imageUrl: null,
@@ -81,72 +91,75 @@ function categoryFixture(overrides: Partial<CategoryFixture> = {}): CategoryFixt
   };
 }
 
-function variantRecord(overrides: Record<string, unknown> = {}) {
+function productSummaryRecord(brand: BrandFixture | null, overrides: Record<string, unknown> = {}) {
   return {
     id: generateUuidV7(),
-    sku: 'SKU-1',
-    sizeValue: '30.00',
-    sizeUnit: 'ML',
-    price: '350.00',
-    compareAtPrice: null,
-    isActive: true,
-    inventory: { quantityOnHand: 7 },
-    ...overrides,
-  };
-}
-
-function productDetailRecord(brand: BrandFixture, overrides: Record<string, unknown> = {}) {
-  return {
-    id: generateUuidV7(),
+    erpExternalId: 'erp-prod-1',
     name: 'Hydra Boost Serum',
+    nameAr: 'سيروم هيدرا',
+    nameEn: 'Hydra Boost Serum',
     slug: 'hydra-boost-serum',
-    status: 'DRAFT',
+    sku: 'HBS-30',
+    barcode: '6221234567890',
+    status: 'ACTIVE',
     isFeatured: false,
+    regularPrice: '350.00',
+    salePrice: null,
+    compareAtPrice: null,
+    currency: 'SAR',
+    erpUpdatedAt: NOW,
+    erpSyncedAt: NOW,
     ratingAvg: '4.50',
     ratingCount: 2,
     publishedAt: null,
     createdAt: NOW,
     updatedAt: NOW,
     deletedAt: null,
-    brand: { id: brand.id, name: brand.name },
-    shortDescription: null,
-    description: null,
-    howToUse: null,
-    ingredients: null,
-    keyIngredient: 'Hyaluronic acid',
-    images: [{ id: generateUuidV7(), url: 'https://cdn.example.com/a.jpg', altText: null, sortOrder: 0, isPrimary: true }],
-    variants: [variantRecord()],
+    brand: brand ? { id: brand.id, name: brand.name } : null,
+    images: [{ url: 'https://cdn.example.com/a.jpg' }],
+    inventory: { erpAvailable: 12, reservedQuantity: 2, lowStockThreshold: 5 },
     categories: [],
-    skinTypes: [],
-    skinConcerns: [],
-    beautyGoals: [],
     ...overrides,
   };
 }
 
-/** Serves `findUnique` by id / slug / name from a fixture list. */
-function serveFindUnique<T extends { id: string; slug?: string; name?: string }>(fn: Mock | undefined, rows: T[]) {
-  fn!.mockImplementation(async ({ where }: { where: { id?: string; slug?: string; name?: string } }) => {
-    const row = rows.find(
-      (r) =>
-        (where.id !== undefined && r.id === where.id) ||
-        (where.slug !== undefined && r.slug === where.slug) ||
-        (where.name !== undefined && r.name === where.name),
-    );
+function productDetailRecord(brand: BrandFixture | null, overrides: Record<string, unknown> = {}) {
+  return {
+    ...productSummaryRecord(brand),
+    shortDescription: null,
+    description: 'Serum',
+    descriptionAr: 'سيروم',
+    descriptionEn: 'Serum',
+    erpPrice: '350.00',
+    pricesIncludeVat: true,
+    vatRate: '15.00',
+    sizeValue: '30.00',
+    sizeUnit: 'ML',
+    howToUse: null,
+    ingredients: null,
+    keyIngredient: 'Hyaluronic acid',
+    images: [{ id: generateUuidV7(), url: 'https://cdn.example.com/a.jpg', altText: null, sortOrder: 0, isPrimary: true }],
+    categories: [],
+    tags: [],
+    skinTypes: [],
+    skinConcerns: [],
+    beautyGoals: [],
+    branchStock: [{ branchId: generateUuidV7(), erpAvailable: 12, branch: { name: 'Riyadh' } }],
+    ...overrides,
+  };
+}
+
+/** Serves `findUnique` by id from a fixture list. */
+function serveFindUnique<T extends { id: string }>(fn: Mock | undefined, rows: T[]) {
+  fn!.mockImplementation(async ({ where }: { where: { id?: string } }) => {
+    const row = rows.find((r) => where.id !== undefined && r.id === where.id);
     return row ? structuredClone(row) : null;
   });
 }
 
-const validProductBody = (brandId: string) => ({
-  brandId,
-  name: 'Hydra Boost Serum',
-  keyIngredient: 'Hyaluronic acid',
-  variants: [{ sku: 'HBS-30', sizeValue: 30, sizeUnit: 'ML', price: 350, compareAtPrice: 420 }],
-});
-
 // -----------------------------------------------------------------------------
 
-describe('Admin Module – catalog management', () => {
+describe('Admin Module – ERP catalog (read-only) and local enrichment', () => {
   let app: Express;
   let db: PrismaStub;
   let admin: ReturnType<typeof makeUser>;
@@ -154,11 +167,9 @@ describe('Admin Module – catalog management', () => {
   let brands: BrandFixture[];
   let categories: CategoryFixture[];
 
-  const post = (path: string, body: unknown) => request(app).post(`/api/admin${path}`).set(bearer(admin.token)).send(body as object);
   const patch = (path: string, body: unknown) =>
     request(app).patch(`/api/admin${path}`).set(bearer(admin.token)).send(body as object);
   const get = (path: string) => request(app).get(`/api/admin${path}`).set(bearer(admin.token));
-  const del = (path: string) => request(app).delete(`/api/admin${path}`).set(bearer(admin.token));
   const auditWrites = () =>
     db.adminAuditLog!.create!.mock.calls.map(([args]) => (args as { data: Record<string, unknown> }).data);
 
@@ -174,11 +185,6 @@ describe('Admin Module – catalog management', () => {
     serveFindUnique(db.brand!.findUnique, brands);
     serveFindUnique(db.category!.findUnique, categories);
 
-    db.productVariant!.findMany!.mockResolvedValue([]);
-    db.category!.findMany!.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) =>
-      categories.filter((c) => where.id.in.includes(c.id) && !c.deletedAt).map((c) => ({ id: c.id })),
-    );
-
     app = buildFullApp(db);
   });
 
@@ -186,54 +192,71 @@ describe('Admin Module – catalog management', () => {
   // PRODUCTS
   // ===========================================================================
   describe('Products', () => {
-    let created: ReturnType<typeof productDetailRecord> | null;
+    let existing: ReturnType<typeof productDetailRecord>;
 
     beforeEach(() => {
-      created = null;
-      db.product!.create!.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
-        created = productDetailRecord(brand, { ...data, images: [], variants: [] });
-        return { id: data.id };
-      });
-      db.product!.findUnique!.mockImplementation(async ({ where }: { where: { id?: string; slug?: string } }) =>
-        where.id !== undefined && created?.id === where.id ? created : null,
+      existing = productDetailRecord(brand);
+      db.product!.findUnique!.mockImplementation(async ({ where }: { where: { id?: string } }) =>
+        where.id === existing.id ? structuredClone(existing) : null,
       );
     });
 
-    it('lists products with computed price, stock and primary image', async () => {
+    it('lists ERP products with price fields, availability and ERP identifiers', async () => {
       db.product!.findMany!.mockResolvedValue([
-        productDetailRecord(brand, {
-          variants: [
-            variantRecord({ price: '350.00', inventory: { quantityOnHand: 4 } }),
-            variantRecord({ price: '199.99', inventory: { quantityOnHand: 6 } }),
-            variantRecord({ price: '10.00', isActive: false, inventory: { quantityOnHand: 100 } }),
-          ],
+        productSummaryRecord(brand, {
+          categories: [{ category: { id: 'c1', name: 'Serums' } }],
+          salePrice: '300.00',
+          compareAtPrice: '400.00',
         }),
       ]);
       db.product!.count!.mockResolvedValue(1);
 
-      const res = await get('/products?status=DRAFT&search=serum');
+      const res = await get('/products?status=ACTIVE&search=serum');
 
       expect(res.status).toBe(200);
       expect(res.body.data.items[0]).toMatchObject({
+        erpExternalId: 'erp-prod-1',
         name: 'Hydra Boost Serum',
+        nameAr: 'سيروم هيدرا',
+        nameEn: 'Hydra Boost Serum',
+        sku: 'HBS-30',
+        barcode: '6221234567890',
+        status: 'ACTIVE',
         brand: { id: brand.id, name: 'Glow Lab' },
         primaryImage: 'https://cdn.example.com/a.jpg',
-        variantCount: 3,
-        skus: ['SKU-1', 'SKU-1', 'SKU-1'],
-        categories: [],
-        minPrice: 199.99,
-        maxPrice: 350,
-        totalStock: 10,
+        categories: [{ id: 'c1', name: 'Serums' }],
+        price: 300,
+        regularPrice: 350,
+        salePrice: 300,
+        compareAtPrice: 400,
+        onSale: true,
+        currency: 'SAR',
+        availability: { erpAvailable: 12, reservedQuantity: 2, sellable: 10, lowStockThreshold: 5, stockStatus: 'IN_STOCK' },
+        erpUpdatedAt: NOW.toISOString(),
+        erpSyncedAt: NOW.toISOString(),
         ratingAvg: 4.5,
       });
+      expect(res.body.data.items[0]).not.toHaveProperty('variants');
       expect(res.body.data.pagination).toEqual({ page: 1, limit: 20, total: 1, totalPages: 1 });
-      expect(db.product!.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({ deletedAt: null, status: 'DRAFT', OR: expect.any(Array) }),
-        }),
-      );
       const where = db.product!.findMany!.mock.calls[0]![0].where;
-      expect(where.OR).toContainEqual({ variants: { some: { sku: { contains: 'serum' } } } });
+      expect(where).toMatchObject({ deletedAt: null, status: 'ACTIVE' });
+      expect(where.OR).toContainEqual({ sku: { contains: 'serum' } });
+      expect(where.OR).toContainEqual({ barcode: { contains: 'serum' } });
+      expect(where.OR).toContainEqual({ nameAr: { contains: 'serum' } });
+    });
+
+    it('lists brand-less products and products without a stock row as out of stock', async () => {
+      db.product!.findMany!.mockResolvedValue([productSummaryRecord(null, { inventory: null, sku: null })]);
+      db.product!.count!.mockResolvedValue(1);
+
+      const res = await get('/products');
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.items[0]).toMatchObject({
+        brand: null,
+        sku: null,
+        availability: { erpAvailable: 0, reservedQuantity: 0, sellable: 0, stockStatus: 'OUT_OF_STOCK' },
+      });
     });
 
     it('can include soft-deleted products', async () => {
@@ -246,161 +269,98 @@ describe('Admin Module – catalog management', () => {
       expect(where).not.toHaveProperty('deletedAt');
     });
 
-    it('creates a draft product with variants, images and relations', async () => {
-      const category = categoryFixture();
-      categories.push(category);
+    it('gets product details with ERP data, enrichment and branch stock', async () => {
+      const res = await get(`/products/${existing.id}`);
 
-      const res = await post('/products', {
-        ...validProductBody(brand.id),
-        categoryIds: [category.id],
-        images: [
-          { url: 'https://cdn.example.com/1.jpg' },
-          { url: 'https://cdn.example.com/2.jpg', altText: 'Back' },
-        ],
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        id: existing.id,
+        erpPrice: 350,
+        pricesIncludeVat: true,
+        vatRate: 15,
+        sizeValue: 30,
+        sizeUnit: 'ML',
+        descriptionAr: 'سيروم',
+        keyIngredient: 'Hyaluronic acid',
+        tags: [],
+        branches: [{ branchId: expect.any(String), name: 'Riyadh', erpAvailable: 12 }],
       });
-
-      expect(res.status).toBe(201);
-      expect(res.body.data).toMatchObject({ slug: 'hydra-boost-serum', status: 'DRAFT', publishedAt: null });
-
-      const productData = db.product!.create!.mock.calls[0]![0].data;
-      expect(productData).toMatchObject({ brandId: brand.id, slug: 'hydra-boost-serum', status: 'DRAFT', publishedAt: null });
-
-      expect(db.productCategory!.createMany).toHaveBeenCalledWith({
-        data: [{ productId: productData.id, categoryId: category.id }],
-      });
-      expect(db.productVariant!.createMany).toHaveBeenCalledWith({
-        data: [
-          expect.objectContaining({ id: expect.any(String), productId: productData.id, sku: 'HBS-30', price: 350 }),
-        ],
-      });
-      expect(db.productImage!.createMany!.mock.calls[0]![0].data).toEqual([
-        expect.objectContaining({ url: 'https://cdn.example.com/1.jpg', isPrimary: true, sortOrder: 0 }),
-        expect.objectContaining({ url: 'https://cdn.example.com/2.jpg', isPrimary: false, sortOrder: 1, altText: 'Back' }),
-      ]);
-      expect(db.$transaction).toHaveBeenCalledTimes(1);
-      expect(auditWrites()).toEqual([
-        expect.objectContaining({
-          admin: { connect: { id: admin.user.id } },
-          action: 'PRODUCT_CREATED',
-          module: 'PRODUCTS',
-          entityId: productData.id,
-        }),
-      ]);
+      expect(res.body.data).not.toHaveProperty('variants');
     });
 
-    it('sets publishedAt when created as ACTIVE', async () => {
-      const res = await post('/products', { ...validProductBody(brand.id), status: 'ACTIVE' });
-
-      expect(res.status).toBe(201);
-      expect(db.product!.create!.mock.calls[0]![0].data.publishedAt).toBeInstanceOf(Date);
+    it('returns 404 for an unknown product', async () => {
+      expect((await get(`/products/${generateUuidV7()}`)).status).toBe(404);
     });
 
-    it('rejects an unknown or deleted brand (400)', async () => {
-      brand.deletedAt = new Date();
-      const res = await post('/products', validProductBody(brand.id));
+    describe('local enrichment update', () => {
+      it('updates only enrichment fields and replaces skin attributes and tags', async () => {
+        const skinTypeId = generateUuidV7();
+        db.skinType!.findMany!.mockResolvedValue([{ id: skinTypeId }]);
+        db.tag!.upsert!.mockImplementation(async ({ create }: { create: { id: string } }) => ({ id: create.id }));
 
-      expect(res.status).toBe(400);
-      expect(db.product!.create).not.toHaveBeenCalled();
-    });
-
-    it('rejects unknown category ids (400)', async () => {
-      const missing = generateUuidV7();
-      const res = await post('/products', { ...validProductBody(brand.id), categoryIds: [missing] });
-
-      expect(res.status).toBe(400);
-      expect(res.body.error.details).toEqual({ missing: [missing] });
-    });
-
-    it('rejects a taken slug (409)', async () => {
-      db.product!.findUnique!.mockImplementation(async ({ where }: { where: { slug?: string } }) =>
-        where.slug === 'hydra-boost-serum' ? { id: generateUuidV7() } : null,
-      );
-      const res = await post('/products', validProductBody(brand.id));
-      expect(res.status).toBe(409);
-    });
-
-    it('rejects a SKU already used by another product (409)', async () => {
-      db.productVariant!.findMany!.mockResolvedValue([{ id: generateUuidV7(), sku: 'HBS-30', productId: generateUuidV7() }]);
-      const res = await post('/products', validProductBody(brand.id));
-
-      expect(res.status).toBe(409);
-      expect(res.body.error.details).toEqual({ skus: ['HBS-30'] });
-    });
-
-    it('maps a unique-constraint race to 409', async () => {
-      db.product!.create!.mockRejectedValue(Object.assign(new Error('dup'), { code: 'P2002' }));
-      const res = await post('/products', validProductBody(brand.id));
-      expect(res.status).toBe(409);
-    });
-
-    it('requires a slug when the name has no latin characters (400)', async () => {
-      const res = await post('/products', { ...validProductBody(brand.id), name: 'سيروم مرطب' });
-      expect(res.status).toBe(400);
-    });
-
-    it.each([
-      ['no variants', { variants: [] }],
-      ['compare-at not above price', { variants: [{ sku: 'A-1', price: 100, compareAtPrice: 90 }] }],
-      ['duplicate SKUs', { variants: [{ sku: 'A-1', price: 100 }, { sku: 'a-1', price: 120 }] }],
-      ['price with 3 decimals', { variants: [{ sku: 'A-1', price: 10.123 }] }],
-      ['two primary images', { images: [{ url: 'https://x.io/1.jpg', isPrimary: true }, { url: 'https://x.io/2.jpg', isPrimary: true }] }],
-      ['non-http image url', { images: [{ url: 'ftp://x.io/1.jpg' }] }],
-      ['invalid status', { status: 'PUBLISHED' }],
-    ])('validates product data: %s (422)', async (_label, override) => {
-      const res = await post('/products', { ...validProductBody(brand.id), ...override });
-      expect(res.status).toBe(422);
-    });
-
-    describe('update', () => {
-      let existing: ReturnType<typeof productDetailRecord>;
-      let keptVariant: ReturnType<typeof variantRecord>;
-
-      beforeEach(() => {
-        keptVariant = variantRecord({ sku: 'HBS-30' });
-        existing = productDetailRecord(brand, { variants: [keptVariant, variantRecord({ sku: 'HBS-50' })] });
-        created = existing;
-      });
-
-      it('changes status, upserts variants and replaces images', async () => {
         const res = await patch(`/products/${existing.id}`, {
-          status: 'ACTIVE',
-          variants: [
-            { id: keptVariant.id, sku: 'HBS-30', price: 360 },
-            { sku: 'HBS-100', price: 600 },
-          ],
-          images: [{ url: 'https://cdn.example.com/new.jpg' }],
+          howToUse: 'Apply twice daily',
+          ingredients: 'Aqua, Glycerin',
+          keyIngredient: 'Niacinamide',
+          isFeatured: true,
+          tags: ['Hydrating', 'Vegan'],
+          skinTypeIds: [skinTypeId],
         });
 
         expect(res.status).toBe(200);
-        expect(db.product!.update!.mock.calls[0]![0]).toMatchObject({
+        expect(db.product!.update).toHaveBeenCalledWith({
           where: { id: existing.id },
-          data: { status: 'ACTIVE', publishedAt: expect.any(Date) },
+          data: {
+            howToUse: 'Apply twice daily',
+            ingredients: 'Aqua, Glycerin',
+            keyIngredient: 'Niacinamide',
+            isFeatured: true,
+          },
+          select: { id: true },
         });
-        expect(db.productVariant!.update).toHaveBeenCalledWith(
-          expect.objectContaining({ where: { id: keptVariant.id }, data: { sku: 'HBS-30', price: 360 } }),
-        );
-        const newVariant = db.productVariant!.createMany!.mock.calls[0]![0].data[0];
-        expect(newVariant).toMatchObject({ sku: 'HBS-100', productId: existing.id });
-        expect(db.productVariant!.updateMany).toHaveBeenCalledWith({
-          where: { productId: existing.id, id: { notIn: [keptVariant.id, newVariant.id] } },
-          data: { isActive: false },
-        });
-        expect(db.productImage!.deleteMany).toHaveBeenCalledWith({ where: { productId: existing.id } });
-        expect(db.productVariant!.delete).not.toHaveBeenCalled();
+        expect(db.productSkinType!.createMany).toHaveBeenCalledWith({ data: [{ productId: existing.id, skinTypeId }] });
+        expect(db.tag!.upsert!.mock.calls.map(([args]) => (args as { where: { slug: string } }).where.slug)).toEqual([
+          'hydrating',
+          'vegan',
+        ]);
+        expect(db.productTag!.createMany!.mock.calls[0]![0].data).toHaveLength(2);
+        expect(auditWrites()).toEqual([
+          expect.objectContaining({
+            admin: { connect: { id: admin.user.id } },
+            action: 'PRODUCT_UPDATED',
+            module: 'PRODUCTS',
+            entityId: existing.id,
+          }),
+        ]);
       });
 
-      it('keeps the original publishedAt on later activations', async () => {
-        existing.publishedAt = new Date('2026-01-01T00:00:00Z') as never;
-        await patch(`/products/${existing.id}`, { status: 'ACTIVE' });
+      it.each([
+        ['name', { name: 'Renamed' }],
+        ['sku', { sku: 'NEW-SKU' }],
+        ['barcode', { barcode: '1' }],
+        ['price', { regularPrice: 1 }],
+        ['brand', { brandId: generateUuidV7() }],
+        ['categories', { categoryIds: [generateUuidV7()] }],
+        ['images', { images: [{ url: 'https://x.io/1.jpg' }] }],
+        ['status', { status: 'ARCHIVED' }],
+        ['variants', { variants: [{ sku: 'A', price: 1 }] }],
+      ])('rejects ERP-owned field "%s" (422) without writing', async (_field, body) => {
+        const res = await patch(`/products/${existing.id}`, { isFeatured: true, ...body });
 
-        expect(db.product!.update!.mock.calls[0]![0].data).not.toHaveProperty('publishedAt');
+        expect(res.status).toBe(422);
+        expect(db.product!.update).not.toHaveBeenCalled();
+        expect(db.productImage!.createMany).not.toHaveBeenCalled();
       });
 
-      it('rejects variants that belong to another product (400)', async () => {
-        const res = await patch(`/products/${existing.id}`, {
-          variants: [{ id: generateUuidV7(), sku: 'X-1', price: 10 }],
-        });
+      it('rejects unknown skin attribute ids (400)', async () => {
+        const missing = generateUuidV7();
+        db.skinConcern!.findMany!.mockResolvedValue([]);
+
+        const res = await patch(`/products/${existing.id}`, { skinConcernIds: [missing] });
+
         expect(res.status).toBe(400);
+        expect(res.body.error.details).toEqual({ missing: [missing] });
+        expect(db.product!.update).not.toHaveBeenCalled();
       });
 
       it('returns 404 for a deleted product', async () => {
@@ -413,157 +373,64 @@ describe('Admin Module – catalog management', () => {
         const res = await patch(`/products/${existing.id}`, {});
         expect(res.status).toBe(422);
       });
-
-      it('gets product details', async () => {
-        const res = await get(`/products/${existing.id}`);
-
-        expect(res.status).toBe(200);
-        expect(res.body.data.variants).toHaveLength(2);
-        expect(res.body.data.variants[0]).toMatchObject({ sku: 'HBS-30', price: 350, sizeValue: 30, quantityOnHand: 7 });
-      });
-
-      it('soft-deletes (archives) a product', async () => {
-        const res = await del(`/products/${existing.id}`);
-
-        expect(res.status).toBe(200);
-        expect(db.product!.update).toHaveBeenCalledWith({
-          where: { id: existing.id },
-          data: { deletedAt: expect.any(Date), status: 'ARCHIVED', isFeatured: false },
-          select: { id: true },
-        });
-        expect(db.product!.delete).not.toHaveBeenCalled();
-        expect(auditWrites()).toEqual([
-          expect.objectContaining({ action: 'PRODUCT_DELETED', module: 'PRODUCTS', entityId: existing.id }),
-        ]);
-      });
-    });
-
-    it('returns 404 for an unknown product', async () => {
-      expect((await get(`/products/${generateUuidV7()}`)).status).toBe(404);
-      expect((await del(`/products/${generateUuidV7()}`)).status).toBe(404);
     });
   });
 
   // ===========================================================================
-  // CATEGORIES
+  // CATEGORIES (read-only)
   // ===========================================================================
   describe('Categories', () => {
-    beforeEach(() => {
-      db.category!.create!.mockImplementation(async ({ data }: { data: Partial<CategoryFixture> }) => categoryFixture(data));
-      db.category!.update!.mockImplementation(async ({ where, data }: { where: { id: string }; data: Partial<CategoryFixture> }) => ({
-        ...categories.find((c) => c.id === where.id)!,
-        ...data,
-      }));
-    });
-
-    it('lists categories with product and child counts', async () => {
+    it('lists ERP categories with hierarchy, product and child counts', async () => {
       const parent = { id: generateUuidV7(), name: 'Skincare' };
       db.category!.findMany!.mockResolvedValue([
         categoryFixture({ parentId: parent.id, parent, _count: { productCategories: 4, children: 1 } }),
-        categoryFixture({ slug: 'skincare' }),
+        categoryFixture({ slug: 'skincare', name: 'Skincare' }),
       ]);
       db.category!.count!.mockResolvedValue(2);
 
       const res = await get('/categories?isActive=true');
 
       expect(res.status).toBe(200);
-      expect(res.body.data.items[0]).toMatchObject({ name: 'Serums', productCount: 4, childCount: 1, parent });
+      expect(res.body.data.items[0]).toMatchObject({
+        name: 'Serums',
+        nameAr: 'سيروم',
+        nameEn: 'Serums',
+        erpExternalId: 'cat-erp-1',
+        productCount: 4,
+        childCount: 1,
+        parentId: parent.id,
+        parent,
+      });
       expect(res.body.data.items[1].parent).toBeNull();
       expect(res.body.data.items[0]).not.toHaveProperty('deletedAt');
     });
 
-    it('creates a category with a generated slug', async () => {
-      const res = await post('/categories', { name: 'Face Masks', sortOrder: 2 });
-
-      expect(res.status).toBe(201);
-      expect(res.body.data).toMatchObject({ name: 'Face Masks', slug: 'face-masks', sortOrder: 2, isActive: true });
-      expect(auditWrites()).toEqual([
-        expect.objectContaining({
-          admin: { connect: { id: admin.user.id } },
-          action: 'CATEGORY_CREATED',
-          module: 'CATEGORIES',
-          entityId: res.body.data.id,
-          newValue: { name: 'Face Masks', slug: 'face-masks', isActive: true },
-        }),
-      ]);
-    });
-
-    it('rejects an unknown parent (400) and a taken slug (409)', async () => {
-      categories.push(categoryFixture({ slug: 'face-masks' }));
-
-      expect((await post('/categories', { name: 'Other', parentId: generateUuidV7() })).status).toBe(400);
-      expect((await post('/categories', { name: 'Face Masks' })).status).toBe(409);
-      expect(auditWrites()).toHaveLength(0);
-    });
-
-    it('prevents hierarchy cycles (400)', async () => {
-      const parent = categoryFixture({ slug: 'skin-care' });
-      const child = categoryFixture({ slug: 'serums', parentId: parent.id });
-      categories.push(parent, child);
-
-      const res = await patch(`/categories/${parent.id}`, { parentId: child.id });
-
-      expect(res.status).toBe(400);
-      expect(db.category!.update).not.toHaveBeenCalled();
-    });
-
-    it('updates a category', async () => {
+    it('gets a category and returns 404 for unknown or deleted ones', async () => {
       const category = categoryFixture();
-      categories.push(category);
-
-      const res = await patch(`/categories/${category.id}`, { isActive: false, description: 'Concentrated care' });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data).toMatchObject({ isActive: false, description: 'Concentrated care' });
-      expect(auditWrites()).toEqual([
-        expect.objectContaining({
-          action: 'CATEGORY_UPDATED',
-          entityId: category.id,
-          oldValue: expect.objectContaining({ isActive: true }),
-          newValue: expect.objectContaining({ isActive: false }),
-        }),
-      ]);
-    });
-
-    it('soft-deletes a leaf category and refuses one with children (409)', async () => {
-      const leaf = categoryFixture();
-      const withChildren = categoryFixture({ slug: 'skin-care', _count: { productCategories: 0, children: 2 } });
-      categories.push(leaf, withChildren);
-
-      expect((await del(`/categories/${withChildren.id}`)).status).toBe(409);
-
-      const res = await del(`/categories/${leaf.id}`);
-      expect(res.status).toBe(200);
-      expect(db.category!.update).toHaveBeenCalledWith({
-        where: { id: leaf.id },
-        data: { deletedAt: expect.any(Date), isActive: false },
-        select: { id: true },
-      });
-      expect(auditWrites()).toEqual([expect.objectContaining({ action: 'CATEGORY_DELETED', entityId: leaf.id })]);
-    });
-
-    it('returns 404 for unknown or deleted categories', async () => {
       const deleted = categoryFixture({ deletedAt: NOW });
-      categories.push(deleted);
+      categories.push(category, deleted);
 
+      expect((await get(`/categories/${category.id}`)).status).toBe(200);
       expect((await get(`/categories/${deleted.id}`)).status).toBe(404);
       expect((await get(`/categories/${generateUuidV7()}`)).status).toBe(404);
+    });
+
+    it('has no write endpoints', async () => {
+      const post = await request(app).post('/api/admin/categories').set(bearer(admin.token)).send({ name: 'X' });
+      const del = await request(app).delete(`/api/admin/categories/${generateUuidV7()}`).set(bearer(admin.token));
+
+      expect(post.status).toBe(404);
+      expect(del.status).toBe(404);
+      expect(db.category!.create).not.toHaveBeenCalled();
+      expect(db.category!.update).not.toHaveBeenCalled();
     });
   });
 
   // ===========================================================================
-  // BRANDS
+  // BRANDS (read-only)
   // ===========================================================================
   describe('Brands', () => {
-    beforeEach(() => {
-      db.brand!.create!.mockImplementation(async ({ data }: { data: Partial<BrandFixture> }) => brandFixture(data));
-      db.brand!.update!.mockImplementation(async ({ where, data }: { where: { id: string }; data: Partial<BrandFixture> }) => ({
-        ...brands.find((b) => b.id === where.id)!,
-        ...data,
-      }));
-    });
-
-    it('lists brands', async () => {
+    it('lists brands with product counts', async () => {
       db.brand!.findMany!.mockResolvedValue([brandFixture({ _count: { products: 3 } })]);
       db.brand!.count!.mockResolvedValue(1);
 
@@ -573,43 +440,101 @@ describe('Admin Module – catalog management', () => {
       expect(res.body.data.items[0]).toMatchObject({ name: 'Glow Lab', productCount: 3 });
     });
 
-    it('creates a brand', async () => {
-      const res = await post('/brands', { name: 'Pure Derm', logoUrl: 'https://cdn.example.com/logo.png' });
-
-      expect(res.status).toBe(201);
-      expect(res.body.data).toMatchObject({ name: 'Pure Derm', slug: 'pure-derm', logoUrl: 'https://cdn.example.com/logo.png' });
+    it('gets a brand and returns 404 for an unknown one', async () => {
+      expect((await get(`/brands/${brand.id}`)).status).toBe(200);
+      expect((await get(`/brands/${generateUuidV7()}`)).status).toBe(404);
     });
 
-    it('rejects a duplicate name or slug (409)', async () => {
-      expect((await post('/brands', { name: 'Glow Lab' })).status).toBe(409);
-      expect((await post('/brands', { name: 'Glow Lab 2', slug: 'glow-lab' })).status).toBe(409);
-    });
+    it('has no write endpoints', async () => {
+      const post = await request(app).post('/api/admin/brands').set(bearer(admin.token)).send({ name: 'X' });
+      const patched = await patch(`/brands/${brand.id}`, { tagline: 'x' });
+      const del = await request(app).delete(`/api/admin/brands/${brand.id}`).set(bearer(admin.token));
 
-    it('updates a brand', async () => {
-      const res = await patch(`/brands/${brand.id}`, { tagline: 'Science of glow', isActive: false });
+      expect([post.status, patched.status, del.status]).toEqual([404, 404, 404]);
+      expect(db.brand!.create).not.toHaveBeenCalled();
+      expect(db.brand!.update).not.toHaveBeenCalled();
+    });
+  });
+
+  // ===========================================================================
+  // BRANCHES (read-only)
+  // ===========================================================================
+  describe('Branches', () => {
+    it('lists ERP branches with numeric coordinates', async () => {
+      db.branch!.findMany!.mockResolvedValue([
+        {
+          id: generateUuidV7(),
+          erpExternalId: 'b-1',
+          code: 'RYD',
+          name: 'Riyadh Main',
+          nameAr: 'الرياض',
+          nameEn: 'Riyadh Main',
+          isDefault: true,
+          addressLine: 'King Fahd Rd',
+          district: 'Olaya',
+          city: 'Riyadh',
+          phone: '+966110000000',
+          latitude: '24.7135520',
+          longitude: '46.6752960',
+          isActive: true,
+          erpSyncedAt: NOW,
+        },
+        {
+          id: generateUuidV7(),
+          erpExternalId: 'b-2',
+          code: null,
+          name: 'Jeddah',
+          nameAr: null,
+          nameEn: 'Jeddah',
+          isDefault: false,
+          addressLine: null,
+          district: null,
+          city: null,
+          phone: null,
+          latitude: null,
+          longitude: null,
+          isActive: false,
+          erpSyncedAt: null,
+        },
+      ]);
+
+      const res = await get('/branches');
 
       expect(res.status).toBe(200);
-      expect(res.body.data).toMatchObject({ tagline: 'Science of glow', isActive: false });
-    });
-
-    it('refuses to delete a brand with products (409) and soft-deletes an empty one', async () => {
-      const empty = brandFixture({ name: 'Empty', slug: 'empty' });
-      brands.push(empty);
-      brand._count.products = 2;
-
-      expect((await del(`/brands/${brand.id}`)).status).toBe(409);
-
-      const res = await del(`/brands/${empty.id}`);
-      expect(res.status).toBe(200);
-      expect(db.brand!.update).toHaveBeenCalledWith({
-        where: { id: empty.id },
-        data: { deletedAt: expect.any(Date), isActive: false },
-        select: { id: true },
+      expect(res.body.data).toHaveLength(2);
+      expect(res.body.data[0]).toEqual({
+        id: expect.any(String),
+        erpExternalId: 'b-1',
+        code: 'RYD',
+        name: 'Riyadh Main',
+        nameAr: 'الرياض',
+        nameEn: 'Riyadh Main',
+        isDefault: true,
+        address: 'King Fahd Rd',
+        district: 'Olaya',
+        city: 'Riyadh',
+        phone: '+966110000000',
+        latitude: 24.713552,
+        longitude: 46.675296,
+        isActive: true,
+        erpSyncedAt: NOW.toISOString(),
       });
+      expect(res.body.data[1]).toMatchObject({ latitude: null, longitude: null, isActive: false, erpSyncedAt: null });
+      expect(db.branch!.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { deletedAt: null } }));
     });
 
-    it('returns 404 for an unknown brand', async () => {
-      expect((await patch(`/brands/${generateUuidV7()}`, { tagline: 'x' })).status).toBe(404);
+    it.each([
+      ['ORDERS_VIEW', 200],
+      ['INVENTORY_VIEW', 200],
+      ['PRODUCTS_VIEW', 403],
+    ])('is gated by the orders/inventory read permission (%s -> %i)', async (granted, status) => {
+      db.adminPermission!.findFirst!.mockImplementation(
+        async ({ where }: { where: { permission: { code: string } } }) =>
+          where.permission.code === granted ? { id: 'p' } : null,
+      );
+      db.branch!.findMany!.mockResolvedValue([]);
+
+      expect((await get('/branches')).status).toBe(status);
     });
   });
 });

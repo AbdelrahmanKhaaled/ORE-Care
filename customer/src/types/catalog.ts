@@ -1,8 +1,14 @@
-/** Shapes returned by the public `/catalog/*` endpoints (backend `catalog.types.ts`). */
+/**
+ * Shapes returned by the public `/catalog/*` endpoints (backend `catalog.types.ts`).
+ * INBUCO ERP is the source of truth: products carry their own SKU, price and stock; there are no variants.
+ */
 
 export interface CategorySummary {
   id: string;
+  /** Display name (English when INBUCO sent one). */
   name: string;
+  nameAr: string | null;
+  nameEn: string | null;
   slug: string;
   description: string | null;
   imageUrl: string | null;
@@ -15,6 +21,13 @@ export interface CategoryDetail extends CategorySummary {
   isActive: boolean;
   parent?: CategorySummary | null;
   children?: CategorySummary[];
+}
+
+/** Node of the ERP category hierarchy returned by `GET /catalog/categories` (active categories only). */
+export interface CategoryTreeNode extends CategorySummary {
+  parentId: string | null;
+  sortOrder: number;
+  children: CategoryTreeNode[];
 }
 
 export interface BrandSummary {
@@ -39,38 +52,51 @@ export interface ProductRef {
   slug: string;
 }
 
-export interface ProductListItem {
-  id: string;
-  name: string;
-  slug: string;
-  shortDescription: string | null;
-  /** Lowest active variant price. */
-  price: number;
-  /** Compare-at price of that same variant. */
-  compareAtPrice: number | null;
-  ratingAvg: number;
-  ratingCount: number;
-  isFeatured: boolean;
-  brand: ProductRef;
-  categories: ProductRef[];
-  primaryImage: string | null;
-  hasMultipleVariants: boolean;
+export interface ProductCategoryRef extends ProductRef {
+  nameAr: string | null;
+  nameEn: string | null;
 }
 
 export type SizeUnit = "ML" | "G" | "OZ" | "PCS";
-export type VariantStockStatus = "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK";
+export type StockStatus = "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK";
 
-export interface ProductVariant {
+/**
+ * ERP pricing of one product (backend `resolveProductPricing`): `price` (what is charged) is
+ * `salePrice ?? regularPrice`; `compareAtPrice` is the struck-through price when there is one.
+ */
+export interface ProductPricing {
+  price: number;
+  regularPrice: number;
+  salePrice: number | null;
+  compareAtPrice: number | null;
+  onSale: boolean;
+  currency: string;
+}
+
+/** Sellable ERP stock minus local reservations; `availableQuantity` is capped at the per-line limit (99). */
+export interface ProductAvailability {
+  inStock: boolean;
+  availableQuantity: number;
+}
+
+export interface ProductListItem extends ProductPricing, ProductAvailability {
   id: string;
-  sku: string;
+  name: string;
+  nameAr: string | null;
+  nameEn: string | null;
+  slug: string;
+  sku: string | null;
+  barcode: string | null;
+  shortDescription: string | null;
   sizeValue: number | null;
   sizeUnit: SizeUnit | null;
-  price: number;
-  compareAtPrice: number | null;
-  isActive: boolean;
-  stockStatus: VariantStockStatus;
-  /** On-hand stock capped at the per-line cart limit (99). */
-  availableQuantity: number;
+  ratingAvg: number;
+  ratingCount: number;
+  isFeatured: boolean;
+  /** Null when INBUCO sent no brand. */
+  brand: ProductRef | null;
+  categories: ProductCategoryRef[];
+  primaryImage: string | null;
 }
 
 export interface ProductImage {
@@ -87,13 +113,19 @@ export interface ProductTargetLabel {
   name: string;
 }
 
-/** `GET /catalog/products/:slug`; only ACTIVE products with their active variants are returned. */
-export interface ProductDetail {
+/** `GET /catalog/products/:slug`; only ACTIVE products are returned. */
+export interface ProductDetail extends ProductPricing, ProductAvailability {
   id: string;
   name: string;
+  nameAr: string | null;
+  nameEn: string | null;
   slug: string;
+  sku: string | null;
+  barcode: string | null;
   shortDescription: string | null;
   description: string | null;
+  descriptionAr: string | null;
+  descriptionEn: string | null;
   howToUse: string | null;
   ingredients: string | null;
   keyIngredient: string | null;
@@ -101,10 +133,13 @@ export interface ProductDetail {
   ratingAvg: number;
   ratingCount: number;
   purchaseCount: number;
-  brand: ProductRef & { logoUrl: string | null };
-  categories: ProductRef[];
+  sizeValue: number | null;
+  sizeUnit: SizeUnit | null;
+  stockStatus: StockStatus;
+  /** Null when INBUCO sent no brand. */
+  brand: (ProductRef & { logoUrl: string | null }) | null;
+  categories: ProductCategoryRef[];
   images: ProductImage[];
-  variants: ProductVariant[];
   skinTypes: ProductTargetLabel[];
   skinConcerns: ProductTargetLabel[];
   beautyGoals: ProductTargetLabel[];

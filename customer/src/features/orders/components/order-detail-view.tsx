@@ -195,7 +195,7 @@ function OrderDetailContent({ order }: { order: OrderDetail }) {
                     <CatalogImage src={item.imageUrl} alt="" sizes="80px" eager={index < 2} />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-xs font-semibold tracking-wide text-muted uppercase">{item.brandName}</span>
+                    {item.brandName ? <span className="truncate text-xs font-semibold tracking-wide text-muted uppercase">{item.brandName}</span> : null}
                     <span className="line-clamp-2 text-[0.9375rem] leading-snug font-bold text-ink">{item.productName}</span>
                     <span className="text-xs text-muted">{[item.sizeLabel, `SKU ${item.sku}`].filter(Boolean).join(" • ")}</span>
                     <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 pt-0.5">
@@ -252,6 +252,12 @@ function OrderDetailContent({ order }: { order: OrderDetail }) {
                   {order.deliveryFee === 0 ? "Free" : formatPrice(order.deliveryFee)}
                 </dd>
               </div>
+              {order.codFee && order.codFee > 0 ? (
+                <div className="flex justify-between gap-4">
+                  <dt className="text-muted">Cash-on-delivery fee</dt>
+                  <dd className="font-semibold tabular-nums text-ink">{formatPrice(order.codFee)}</dd>
+                </div>
+              ) : null}
               <div aria-hidden="true" className="border-t border-dashed border-line-strong" />
               <div className="flex items-center justify-between gap-4">
                 <dt className="text-base font-bold text-ink">Total</dt>

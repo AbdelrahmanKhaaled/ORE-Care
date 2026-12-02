@@ -80,25 +80,25 @@ export function MovementHistory({
   onPageChange: (page: number) => void;
 }) {
   return (
-    <section className="flex flex-col gap-4" aria-label="Movement history">
+    <section className="flex flex-col gap-4" aria-label="Reservation history">
       <CardHeading
         icon={HistoryIcon}
         tone="violet"
-        title="Movement history"
-        description="Restocks, sales, returns, cancellations and manual adjustments — newest first"
+        title="Reservation history"
+        description="Local reservations by orders and releases on cancellation — newest first. ERP stock changes arrive through the sync."
         className="border-b-0 pb-0"
       />
 
       {error && movements.length === 0 && !isLoading ? (
         <ApiErrorState error={error} resource="stock movements" onRetry={onRetry} isRetrying={isRetrying} />
       ) : (
-        <DataTableContainer label="Stock movements" isRefreshing={isRefreshing}>
+        <DataTableContainer label="Reservation movements" isRefreshing={isRefreshing}>
           <table className="w-full min-w-[820px] text-left text-xs">
             <thead className={tableHeadClass}>
               <tr>
                 <th scope="col" className="p-4">Type</th>
-                <th scope="col" className="p-4 text-right">Change</th>
-                <th scope="col" className="p-4 text-right">Stock after</th>
+                <th scope="col" className="p-4 text-right">Sellable change</th>
+                <th scope="col" className="p-4 text-right">Sellable after</th>
                 <th scope="col" className="p-4">Note</th>
                 <th scope="col" className="p-4">Performed by</th>
                 <th scope="col" className="p-4 text-right">Date</th>
@@ -111,8 +111,8 @@ export function MovementHistory({
               <TableStateRow colSpan={COLUMN_COUNT}>
                 <TableEmptyState
                   icon={HistoryIcon}
-                  title="No movements yet"
-                  description="Stock changes for this variant will appear here once it is restocked or sold."
+                  title="No reservations yet"
+                  description="Reservations appear here when orders for this product are placed or cancelled."
                 />
               </TableStateRow>
             ) : (

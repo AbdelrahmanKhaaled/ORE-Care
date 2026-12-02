@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { API_URL, displayName, inStockProducts, projectProduct } from "./support/catalog";
+
 /**
- * Runs against the real backend and seeded catalog (seeded password Customer@123456).
- * `cerave-foaming-facial-cleanser` is seeded with two in-stock sizes (236 ml and 473 ml).
+ * Runs against the real backend (seeded password Customer@123456) and the catalog synced from INBUCO.
+ * Products have no sizes to choose: the product page adds the product itself.
  */
 const CUSTOMER_PASSWORD = "Customer@123456";
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
-const PRODUCT_PATH = "/products/cerave-foaming-facial-cleanser";
 
 function cartCustomerPhone(projectName: string) {
   // Separate from the auth spec's customers so parallel runs never share a cart.
@@ -21,8 +21,6 @@ async function signIn(page: Page, phone: string) {
   await expect(page).toHaveURL(/\/account$/);
 }
 
-const sizeCard = (page: Page, size: string) => page.locator("label").filter({ hasText: size });
-
 /** Starts every run from an empty cart so stock limits are never reached across runs. */
 async function clearCart(page: Page) {
   await page.evaluate(async (apiUrl) => {
@@ -32,22 +30,23 @@ async function clearCart(page: Page) {
 }
 
 test.describe("product details", () => {
-  test("opens from a product card and shows real catalog data", async ({ page }) => {
-    await page.goto("/categories/cleansers");
-    const card = page.getByRole("link", { name: "CeraVe Foaming Facial Cleanser" });
-    await card.click();
-    await expect(page).toHaveURL(new RegExp(`${PRODUCT_PATH}$`));
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("CeraVe Foaming Facial Cleanser");
-    await expect(page.getByRole("radio", { name: /236 ml/ })).toBeAttached();
-    await expect(page.getByRole("radio", { name: /236 ml/ })).not.toBeChecked();
+  test("opens from a product card and shows real ERP catalog data without a size selector", async ({ page, request }) => {
+    const [product] = await inStockProducts(request, 1);
+    const name = displayName(product!);
+    await page.goto(`/search?search=${encodeURIComponent(product!.sku ?? name)}`);
+    await page.getByRole("link", { name, exact: true }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/products/${product!.slug}$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
+    await expect(page.getByRole("radio")).toHaveCount(0);
+    await expect(page.getByText("Currently out of stock")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "You may also like" })).toBeVisible();
   });
 
-  test("guests are asked to sign in before adding to the cart", async ({ page }) => {
-    await page.goto(PRODUCT_PATH);
-    await sizeCard(page, "236 ml").click();
+  test("guests are asked to sign in before adding to the cart", async ({ page, request }) => {
+    const [product] = await inStockProducts(request, 1);
+    await page.goto(`/products/${product!.slug}`);
     await page.getByRole("main").getByRole("button", { name: "Add to cart" }).first().click();
-    await expect(page).toHaveURL(/\/login\?next=%2Fproducts%2Fcerave-foaming-facial-cleanser$/);
+    await expect(page).toHaveURL(new RegExp(`/login\\?next=%2Fproducts%2F${product!.slug}$`));
   });
 
   test("an unknown product shows the not-found state", async ({ page }) => {
@@ -55,21 +54,16 @@ test.describe("product details", () => {
     await expect(page.getByRole("heading", { name: "We couldn't find this product" })).toBeVisible();
   });
 
-  test("a customer chooses a size and adds it to the cart", async ({ page }, testInfo) => {
+  test("a customer adds the product and a quantity to the cart", async ({ page, request }, testInfo) => {
+    const product = await projectProduct(request, testInfo.project.name, 2);
     await signIn(page, cartCustomerPhone(testInfo.project.name));
     await clearCart(page);
-    await page.goto(PRODUCT_PATH);
+    await page.goto(`/products/${product.slug}`);
 
-    const addButton = page.getByRole("main").getByRole("button", { name: "Add to cart" }).first();
-    await addButton.click();
-    await expect(page.getByText("Choose a size to continue")).toBeVisible();
-
-    await sizeCard(page, "236 ml").click();
-    await expect(page.getByRole("radio", { name: /236 ml/ })).toBeChecked();
     await page.getByRole("button", { name: "Increase quantity" }).click();
-    await addButton.click();
+    await page.getByRole("main").getByRole("button", { name: "Add to cart" }).first().click();
 
-    await expect(page.getByRole("main").getByText(/Added 2 × CeraVe Foaming Facial Cleanser \(236 ml\)/)).toBeVisible();
+    await expect(page.getByRole("main").getByText(`Added 2 × ${displayName(product)}.`, { exact: false })).toBeVisible();
     await expect(page.getByRole("link", { name: "Cart, 2 items" }).first()).toBeAttached();
   });
 });

@@ -19,6 +19,8 @@ export type NavPermission =
   | "products.view"
   | "categories.view"
   | "brands.view"
+  | "branches.view"
+  | "erp.view"
   | "banners.view"
   | "inventory.view"
   | "orders.view"
@@ -47,6 +49,8 @@ export const MAIN_NAV: NavItem[] = [
   { title: "Categories", href: "/categories", group: "Catalog", enabled: true, permission: "categories.view" },
   { title: "Brands", href: "/brands", group: "Catalog", enabled: true, permission: "brands.view" },
   { title: "Inventory", href: "/inventory", group: "Catalog", enabled: true, permission: "inventory.view" },
+  { title: "Branches", href: "/branches", group: "Catalog", enabled: true, permission: "branches.view" },
+  { title: "ERP Sync", href: "/erp-sync", group: "Catalog", enabled: true, permission: "erp.view" },
   { title: "Home Banners", href: "/banners", group: "Storefront", enabled: true, permission: "banners.view" },
   { title: "Orders", href: "/orders", group: "Operations", enabled: true, permission: "orders.view" },
   { title: "Users", href: "/users", group: "Operations", enabled: true, permission: "users.view" },

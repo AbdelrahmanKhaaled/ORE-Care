@@ -19,8 +19,8 @@ backend/src/modules/admin/
 ├── admin.validation.ts    # Zod schemas (UUIDs, pagination, statuses, product data)
 ├── admin.types.ts         # response DTOs
 ├── admin.utils.ts         # pagination, slug and number helpers
-├── dashboard/   products/   categories/   brands/   orders/
-└── users/       inventory/  reviews/      analytics/
+├── dashboard/   products/   categories/   brands/   branches/   orders/
+└── users/       inventory/  reviews/      analytics/   carts/
 ```
 
 Existing modules are reused instead of duplicating business rules:
@@ -28,11 +28,11 @@ Existing modules are reused instead of duplicating business rules:
 | Admin sub-module | Reuses |
 |---|---|
 | `orders` | `OrdersService.getAllOrders`, `getOrderDetails`, `confirmOrder`, `updateOrderStatus` |
-| `inventory` | `InventoryService.adjustStock`, `getVariantMovements` |
+| `inventory` | `InventoryService.getProductMovements` (reservation history); stock lists are read directly |
 | `reviews` | `ReviewsService.moderateReview` (refreshes product rating) |
 | `dashboard` | `OrdersService.getAllOrders` (recent orders) |
 
-No schema changes and no new tables were introduced.
+INBUCO ERP is the source of truth: products, brands, categories, branches, prices and stock are **read-only** here. Only local product enrichment (how to use, ingredients, key ingredient, featured flag, tags, skin attributes) can be edited. There is no `ProductVariant`: every line is a product.
 
 ---
 
@@ -66,7 +66,7 @@ Suspending a user also revokes all of their active refresh tokens.
 - Success envelope: `{ "success": true, "message": "...", "data": ... }`
 - List endpoints accept `page` (default 1) and `limit` (default 20, max 100) and return
   `{ items, pagination: { page, limit, total, totalPages } }`.
-- All `:id` / `:variantId` params must be UUIDs; otherwise `422 VALIDATION_ERROR`.
+- All `:id` / `:productId` params must be UUIDs; otherwise `422 VALIDATION_ERROR`.
 - Money is returned as numbers (EGP), e.g. `350.5`.
 - Deletes are **soft deletes** (`deletedAt` is set); history such as orders remains intact.
 
@@ -75,7 +75,7 @@ Suspending a user also revokes all of their active refresh tokens.
 | 400 | Business rule violated (unknown reference, cycle, negative stock...) |
 | 401 / 403 | Authentication / authorization failure |
 | 404 | Resource not found (or soft-deleted) |
-| 409 | Conflict (slug / SKU / name taken, resource still in use, invalid order transition, stock race) |
+| 409 | Conflict (invalid order transition, stock race) |
 | 422 | Request validation error |
 
 ---
@@ -92,11 +92,11 @@ Suspending a user also revokes all of their active refresh tokens.
     "revenue": 1500.5,
     "pendingOrders": 3,
     "deliveredOrders": 5,
-    "lowStockVariants": 2
+    "lowStockProducts": 2
   },
   "currency": "EGP",
   "lowStock": [
-    { "variantId": "…", "sku": "SERUM-30", "productId": "…", "productName": "Serum", "quantityOnHand": 2, "lowStockThreshold": 5 }
+    { "productId": "…", "productName": "Serum", "sku": "SERUM-30", "erpAvailable": 4, "reservedQuantity": 2, "sellable": 2, "lowStockThreshold": 5 }
   ],
   "recentOrders": [ { "id": "…", "orderNumber": "ORE-20260928-…", "status": "PENDING", "totalAmount": 250, "currency": "EGP", "itemCount": 2, "paymentStatus": "PENDING", "placedAt": "…" } ]
 }
@@ -107,8 +107,8 @@ Suspending a user also revokes all of their active refresh tokens.
 | `users` | Non-deleted `CUSTOMER` accounts |
 | `orders` | All orders (any status) |
 | `revenue` | Sum of `totalAmount` for `DELIVERED` + `PICKED_UP` orders |
-| `lowStockVariants` | Active variants of non-deleted products with `quantityOnHand <= lowStockThreshold`, or no inventory record |
-| `lowStock` | Up to 10 of those variants, lowest stock first |
+| `lowStockProducts` | ACTIVE, non-deleted products with `sellable <= lowStockThreshold` (`sellable = max(0, erpAvailable - reservedQuantity)`), or no inventory record |
+| `lowStock` | Up to 10 of those products, lowest stock first (`sku` may be `null`) |
 | `recentOrders` | Latest 5 orders |
 
 ### `GET /api/admin/analytics`
@@ -144,71 +144,48 @@ Query: `from`, `to` (ISO dates, optional, `from <= to`), `top` (1–50, default 
 
 ---
 
-## 5. Products
+## 5. Products (ERP owned, read-only + local enrichment)
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/admin/products` | List (all statuses). Filters: `search`, `status`, `brandId`, `categoryId`, `includeDeleted` |
-| POST | `/api/admin/products` | Create product with variants, images and skin attributes → `201` |
-| GET | `/api/admin/products/:id` | Product details |
-| PATCH | `/api/admin/products/:id` | Update fields, status, variants, images, relations |
-| DELETE | `/api/admin/products/:id` | Soft delete: `deletedAt` set, `status = ARCHIVED`, `isFeatured = false` |
+| GET | `/api/admin/products` | List (all statuses). Filters: `search` (name AR/EN, SKU, barcode, slug, ERP id), `status` (`ACTIVE`/`ARCHIVED`), `brandId`, `categoryId`, `includeDeleted` |
+| GET | `/api/admin/products/:id` | Product details (ERP fields, price, availability, branch stock, enrichment) |
+| PATCH | `/api/admin/products/:id` | Update **local enrichment only** (`PRODUCTS_UPDATE`) |
 
-### Create body
+Removed (INBUCO owns the data): `POST /api/admin/products`, `DELETE /api/admin/products/:id`, status changes, variants and image management. Authorised admins get `404` for these routes.
+
+List/detail fields: `erpExternalId`, `name`/`nameAr`/`nameEn`, `sku`, `barcode`, `status`, `brand` (nullable), `categories`, `price`/`regularPrice`/`salePrice`/`compareAtPrice`/`onSale`/`currency` (shared pricing rule: `price = salePrice ?? regularPrice`), `availability { erpAvailable, reservedQuantity, sellable, lowStockThreshold, stockStatus }`, `erpUpdatedAt`, `erpSyncedAt`. The detail adds `erpPrice`, VAT fields, size, `descriptionAr/En`, images (read-only), `tags`, skin attributes and `branches [{ branchId, name, erpAvailable }]`. Exact shapes: [inbuco-phase1-design.md](../implementation/inbuco-phase1-design.md#catalog--admin-api-contract-as-implemented).
+
+### Enrichment body (`PATCH`)
 
 ```json
 {
-  "brandId": "uuid",
-  "name": "Hydra Boost Serum",
-  "slug": "hydra-boost-serum",
-  "shortDescription": "…", "description": "…", "howToUse": "…", "ingredients": "…",
-  "keyIngredient": "Hyaluronic acid",
-  "status": "DRAFT",
-  "isFeatured": false,
-  "categoryIds": ["uuid"], "skinTypeIds": ["uuid"], "skinConcernIds": ["uuid"], "beautyGoalIds": ["uuid"],
-  "images": [ { "url": "https://cdn.example.com/1.jpg", "altText": "Front", "isPrimary": true } ],
-  "variants": [ { "sku": "HBS-30", "sizeValue": 30, "sizeUnit": "ML", "price": 350, "compareAtPrice": 420, "isActive": true } ]
+  "howToUse": "…", "ingredients": "…", "keyIngredient": "Niacinamide",
+  "isFeatured": true,
+  "tags": ["Hydrating", "Vegan"],
+  "skinTypeIds": ["uuid"], "skinConcernIds": ["uuid"], "beautyGoalIds": ["uuid"]
 }
 ```
 
-Rules:
-
-- `slug` is optional; it is generated from a latin `name`. An Arabic-only name requires an explicit slug (`400`).
-- `variants`: 1–50 with unique SKUs. `price` > 0 with at most 2 decimals, and `compareAtPrice` > `price`.
-- `images`: up to 10 http(s) URLs, at most one `isPrimary`. When none is marked, the first image becomes primary. `sortOrder` follows array order.
-- Brand, categories, skin types, concerns and goals must exist (`400` with `details.missing`).
-- Slug or SKU already used → `409`.
-- `publishedAt` is set the first time a product becomes `ACTIVE`.
-- Stock is **not** set here. Use the inventory adjust endpoint.
-
-### Update semantics (`PATCH`)
-
-- Every field is optional, but at least one is required.
-- `categoryIds`, `skinTypeIds`, `skinConcernIds`, `beautyGoalIds` and `images` **replace** the current set when sent.
-- `variants` is an upsert list:
-  - An item with `id` updates that variant, which must belong to this product (`400` otherwise).
-  - An item without `id` creates a new variant.
-  - Existing variants missing from the list are **deactivated** (`isActive = false`), never deleted, because orders reference them.
-- Renaming keeps the current slug unless a new `slug` is sent.
+- At least one field is required; the schema is strict, so any other key (name, sku, barcode, prices, brand, categories, images, status, variants...) returns `422`.
+- `tags` (names, max 30) and the skin attribute ids **replace** the current set when sent. Unknown skin attribute ids return `400` with `details.missing`.
+- Soft-deleted products return `404`.
 
 ---
 
-## 6. Categories & Brands
+## 6. Categories, Brands & Branches (ERP owned, read-only)
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/admin/categories` | Filters: `search`, `parentId`, `isActive` |
-| POST | `/api/admin/categories` | `{ name, slug?, parentId?, description?, imageUrl?, sortOrder?, isActive? }` |
+| GET | `/api/admin/categories` | Hierarchy via `parentId`/`parent`. Filters: `search` (name AR/EN, slug), `parentId`, `isActive` |
 | GET | `/api/admin/categories/:id` | |
-| PATCH | `/api/admin/categories/:id` | Rejects unknown parents and hierarchy cycles (`400`) |
-| DELETE | `/api/admin/categories/:id` | Soft delete. `409` if it still has sub-categories |
 | GET | `/api/admin/brands` | Filters: `search`, `isActive` |
-| POST | `/api/admin/brands` | `{ name, slug?, logoUrl?, bannerUrl?, tagline?, description?, sortOrder?, isActive? }` |
 | GET | `/api/admin/brands/:id` | |
-| PATCH | `/api/admin/brands/:id` | |
-| DELETE | `/api/admin/brands/:id` | Soft delete. `409` if it still has non-deleted products |
+| GET | `/api/admin/branches` | ERP branches (not paginated). Requires `ORDERS_VIEW` **or** `INVENTORY_VIEW` |
 
-Responses include `productCount` (and `childCount` for categories). Duplicate slug or name → `409`.
+Categories return `erpExternalId`, `erpCode`, `name`/`nameAr`/`nameEn`, `productCount`, `childCount`, `erpUpdatedAt`. Brands return `productCount`. Branches return `id, erpExternalId, code, name, nameAr, nameEn, isDefault, address, district, city, phone, latitude, longitude, isActive, erpSyncedAt`.
+
+Create/update/delete endpoints for categories and brands were removed; brands are derived from ERP product data and categories come from the ERP hierarchy.
 
 ---
 
@@ -247,15 +224,16 @@ Responses include `productCount` (and `childCount` for categories). Duplicate sl
 
 ---
 
-## 9. Inventory
+## 9. Inventory (ERP stock, read-only)
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/admin/inventory` | Variant stock list. Filters: `search` (SKU / product name), `lowStock=true` |
-| GET | `/api/admin/inventory/:variantId/movements` | Movement history (paginated) |
-| PATCH | `/api/admin/inventory/:variantId/adjust` | `{ "quantity": 10, "movementType": "RESTOCK" \| "ADJUSTMENT" \| "RETURN", "note"? }` |
+| GET | `/api/admin/inventory` | Product stock list. Filters: `search` (name AR/EN, SKU, barcode), `lowStock=true` (sellable at or below threshold, ACTIVE products), `stockStatus=low\|out` |
+| GET | `/api/admin/inventory/:productId/movements` | Product stock summary plus paginated reservation history |
 
-Adjustments are recorded with the admin as `performedBy`. The Inventory module rules apply: stock never goes negative, inactive or archived variants are rejected, and concurrent changes return `409`.
+Rows: `{ productId, name, sku, barcode, imageUrl, erpAvailable, reservedQuantity, sellable, lowStockThreshold, isLowStock, stockStatus, status, branches: [{ branchId, name, erpAvailable }], erpSyncedAt }`. `erpAvailable` is set by the ERP synchronisation, `reservedQuantity` by local orders, and `sellable = max(0, erpAvailable - reservedQuantity)`.
+
+Movement history only contains local reservations (`SALE` reserves, `ORDER_CANCELLED` releases). The manual adjust endpoint (`PATCH /api/admin/inventory/:variantId/adjust`) was removed because INBUCO owns stock.
 
 ---
 
@@ -287,9 +265,9 @@ Definition, timer rules and response shapes: [abandoned-carts.md](./abandoned-ca
 
 | File | Covers |
 |---|---|
-| `admin-access.test.ts` | 401/403 on all 28 routes, suspended admin, ADMIN & SUPER_ADMIN allowed, dashboard stats |
-| `admin-catalog.test.ts` | Product create/update/variants/images/soft delete, category & brand CRUD, conflicts, validation |
-| `admin-operations.test.ts` | Order list/details/status via Orders module, user management & permission rules, inventory, review moderation |
+| `admin-access.test.ts` | 401/403 on all admin routes, removed write routes return 404, suspended admin, ADMIN & SUPER_ADMIN allowed, dashboard stats and low-stock catalog display |
+| `admin-catalog.test.ts` | Read-only ERP products/categories/brands, brand-less products, enrichment-only edit and rejection of ERP-owned fields, ERP branches list |
+| `admin-operations.test.ts` | Order list/details/status via Orders module, user management & permission rules, product-based inventory, review moderation |
 | `admin-analytics.test.ts` | Sales summary, top products/categories, customer and skin statistics, date range |
 | `admin-abandoned-carts.test.ts` | Abandoned-cart timer rules, one-hour boundary, eligibility, list/detail contract, `CARTS_VIEW` |
 

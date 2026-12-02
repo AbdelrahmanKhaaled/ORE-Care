@@ -1,6 +1,6 @@
-import { ProductEditView } from "@/features/products/components/product-editor-views";
+import { ProductDetailView } from "@/features/products/components/product-detail-view";
 
-export default async function EditProductPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ProductDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return <ProductEditView id={id} />;
+  return <ProductDetailView id={id} />;
 }

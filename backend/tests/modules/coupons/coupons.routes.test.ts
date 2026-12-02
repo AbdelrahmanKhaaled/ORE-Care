@@ -18,7 +18,7 @@ import {
   seedAddress,
   seedCoupon,
   seedUser,
-  seedVariant,
+  seedProduct,
 } from '../orders/orders.test-helpers.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -37,7 +37,7 @@ describe('Coupons', () => {
   const couponRow = (id: string) => db.state.coupons.find((c) => c.id === id) as Row;
 
   const cartOf = (userId: string, price: string, quantity = 1) =>
-    addToCart(db, userId, seedVariant(db, { price, stock: 50 }), quantity);
+    addToCart(db, userId, seedProduct(db, { price, stock: 50 }), quantity);
 
   const apply = (code: string, token = customer.token) =>
     request(app).post('/api/cart/coupon').set(auth(token)).send({ code });

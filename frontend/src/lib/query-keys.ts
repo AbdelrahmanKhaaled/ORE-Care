@@ -30,8 +30,8 @@ export const adminKeys = {
   inventory: {
     all: ["admin", "inventory"] as const,
     list: (query: object) => ["admin", "inventory", "list", query] as const,
-    movements: (variantId: string | null, query?: object) =>
-      ["admin", "inventory", "movements", variantId, query ?? {}] as const,
+    movements: (productId: string | null, query?: object) =>
+      ["admin", "inventory", "movements", productId, query ?? {}] as const,
   },
 
   users: {
@@ -81,6 +81,17 @@ export const adminKeys = {
     all: ["admin", "brands"] as const,
     list: (query: object) => ["admin", "brands", "list", query] as const,
     detail: (id: string | null) => ["admin", "brands", "detail", id] as const,
+  },
+
+  branches: {
+    all: ["admin", "branches"] as const,
+    list: () => ["admin", "branches", "list"] as const,
+  },
+
+  erp: {
+    all: ["admin", "erp"] as const,
+    status: () => ["admin", "erp", "status"] as const,
+    runs: (limit: number) => ["admin", "erp", "runs", limit] as const,
   },
 
   banners: {

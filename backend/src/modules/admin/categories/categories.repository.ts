@@ -3,8 +3,13 @@ import type { PrismaClient } from '../../../database/prisma.js';
 
 const categorySelect = {
   id: true,
+  erpExternalId: true,
+  erpCode: true,
+  erpUpdatedAt: true,
   parentId: true,
   name: true,
+  nameAr: true,
+  nameEn: true,
   slug: true,
   description: true,
   imageUrl: true,
@@ -32,8 +37,7 @@ export interface CategoryListFilters {
   isActive?: boolean;
 }
 
-export type CategoryWriteData = Omit<Prisma.CategoryUncheckedCreateInput, 'id'>;
-
+/** Categories are owned by INBUCO and written only by the synchronisation; the admin only reads them. */
 export class AdminCategoriesRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -43,7 +47,12 @@ export class AdminCategoriesRepository {
       ...(filters.parentId !== undefined && { parentId: filters.parentId }),
       ...(filters.isActive !== undefined && { isActive: filters.isActive }),
       ...(filters.search !== undefined && {
-        OR: [{ name: { contains: filters.search } }, { slug: { contains: filters.search } }],
+        OR: [
+          { name: { contains: filters.search } },
+          { nameAr: { contains: filters.search } },
+          { nameEn: { contains: filters.search } },
+          { slug: { contains: filters.search } },
+        ],
       }),
     };
 
@@ -63,29 +72,5 @@ export class AdminCategoriesRepository {
 
   async findById(id: string): Promise<AdminCategoryRecord | null> {
     return this.prisma.category.findUnique({ where: { id }, select: categorySelect });
-  }
-
-  async findBySlug(slug: string): Promise<{ id: string } | null> {
-    return this.prisma.category.findUnique({ where: { slug }, select: { id: true } });
-  }
-
-  async findParentId(id: string): Promise<{ parentId: string | null; deletedAt: Date | null } | null> {
-    return this.prisma.category.findUnique({ where: { id }, select: { parentId: true, deletedAt: true } });
-  }
-
-  async create(id: string, data: CategoryWriteData): Promise<AdminCategoryRecord> {
-    return this.prisma.category.create({ data: { ...data, id }, select: categorySelect });
-  }
-
-  async update(id: string, data: Partial<CategoryWriteData>): Promise<AdminCategoryRecord> {
-    return this.prisma.category.update({ where: { id }, data, select: categorySelect });
-  }
-
-  async softDelete(id: string): Promise<void> {
-    await this.prisma.category.update({
-      where: { id },
-      data: { deletedAt: new Date(), isActive: false },
-      select: { id: true },
-    });
   }
 }

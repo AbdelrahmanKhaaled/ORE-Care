@@ -11,6 +11,7 @@ import { Breadcrumbs } from "@/features/catalog/components/breadcrumbs";
 import { CatalogImage } from "@/features/catalog/components/catalog-image";
 import { ProductBrowser } from "@/features/catalog/components/product-browser";
 import { useBrand, useCategories } from "@/features/catalog/hooks/use-catalog";
+import { categoryFilterOptions } from "@/features/catalog/lib/category-tree";
 import { isNotFoundError } from "@/features/catalog/lib/catalog-errors";
 
 /** Brand Store screen: banner card with logo and tagline, category chips, sort and the brand's products. */
@@ -117,7 +118,7 @@ export function BrandStoreView({ slug }: { slug: string }) {
           scope={{ brand: slug }}
           categoryOptions={[
             { value: null, label: "All" },
-            ...(categories.data ?? []).map((category) => ({ value: category.slug, label: category.name })),
+            ...categoryFilterOptions(categories.data),
           ]}
           searchPlaceholder={detail ? `Search ${detail.name}…` : "Search products…"}
           resultsLabel={detail ? `${detail.name} products` : "Brand products"}

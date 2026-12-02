@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAuthStore } from "@/stores/auth.store";
-import { page, product, productDetail, variant } from "@/test/catalog-fixtures";
+import { page, product, productDetail, SOLD_OUT } from "@/test/catalog-fixtures";
 import { customerUser, renderWithClient } from "@/test/utils";
 import { ApiError } from "@/types/api-error";
 import type { Cart } from "@/types/cart";
@@ -44,8 +44,7 @@ function renderProduct() {
   );
 }
 
-const addButton = () => screen.getByRole("button", { name: /Add to cart|Adding…|Size unavailable|Out of stock/ });
-const chooseSize = (size: RegExp) => fireEvent.click(screen.getByRole("radio", { name: size }));
+const addButton = () => screen.getByRole("button", { name: /Add to cart|Adding…|Out of stock/ });
 
 beforeEach(() => {
   router.push.mockReset();
@@ -75,8 +74,15 @@ describe("ProductView loading and errors", () => {
     );
     expect(screen.getByText("Rated 4.8 out of 5 from 12 reviews")).toBeTruthy();
     expect(screen.getByText("40 purchases")).toBeTruthy();
-    expect(screen.getByText("From")).toBeTruthy();
+    expect(screen.queryByText("From")).toBeNull();
     expect(screen.getByText("Save 10%")).toBeTruthy();
+    expect(screen.getByText("480 SAR").className).toContain("line-through");
+    const arabic = screen.getByText("غسول مرطب");
+    expect(arabic.getAttribute("dir")).toBe("rtl");
+    expect(arabic.getAttribute("lang")).toBe("ar");
+    expect(screen.getByText("CRV-HYD-236")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Description (Arabic)" })).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.getByText("Featured")).toBeTruthy();
     expect(screen.getByRole("img", { name: "Hydrating Cleanser bottle" }).getAttribute("src")).toBe("https://cdn.test/cleanser.jpg");
     expect(screen.getByText("Dry Skin")).toBeTruthy();
@@ -114,65 +120,75 @@ describe("ProductView loading and errors", () => {
   });
 });
 
-describe("ProductView variants and quantity", () => {
-  it("never preselects a size when there are several, and asks for one before adding", async () => {
-    signIn();
-    renderProduct();
-    await screen.findByRole("heading", { level: 1 });
-
-    const radios = screen.getAllByRole("radio") as HTMLInputElement[];
-    expect(radios.every((radio) => !radio.checked)).toBe(true);
-    expect(screen.getByText("Choose a size to see availability")).toBeTruthy();
-
-    fireEvent.click(addButton());
-    expect(screen.getByRole("alert").textContent).toBe("Choose a size to continue");
-    expect(cart.addCartItem).not.toHaveBeenCalled();
-
-    chooseSize(/473 ml/);
-    expect(screen.queryByText("Choose a size to continue")).toBeNull();
-    expect(screen.queryByText("From")).toBeNull();
-    expect(screen.getByText("Hurry, only 3 left")).toBeTruthy();
-  });
-
-  it("preselects the only size of a single-variant product", async () => {
-    catalog.getProduct.mockResolvedValue(productDetail({ variants: [variant()] }));
+describe("ProductView stock and quantity", () => {
+  it("buys the product directly: no size selector, its own size and stock", async () => {
     renderProduct();
     await screen.findByRole("heading", { level: 1 });
 
     expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("group", { name: /Size/ })).toBeNull();
     expect(screen.getByText("236 ml")).toBeTruthy();
     expect(screen.getByText("In stock, ready to ship")).toBeTruthy();
+    expect((addButton() as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("blocks adding a sold-out size", async () => {
-    signIn();
-    catalog.getProduct.mockResolvedValue(
-      productDetail({ variants: [variant(), variant({ id: "var-473", sizeValue: 473, stockStatus: "OUT_OF_STOCK", availableQuantity: 0 })] }),
-    );
+  it("shows the sale price with the regular price struck through when INBUCO sends a sale price", async () => {
+    catalog.getProduct.mockResolvedValue(productDetail({ price: 29, regularPrice: 34, salePrice: 29, compareAtPrice: null, onSale: true }));
     renderProduct();
     await screen.findByRole("heading", { level: 1 });
 
-    chooseSize(/473 ml/);
-    expect(screen.getByText("This size is out of stock")).toBeTruthy();
-    expect(addButton().textContent).toContain("Size unavailable");
-    expect((addButton() as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByLabelText("Quantity") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText("29 SAR")).toBeTruthy();
+    expect(screen.getByText("34 SAR").className).toContain("line-through");
+    expect(screen.getByText("Save 15%")).toBeTruthy();
   });
 
-  it("shows an unavailable product when every size is sold out", async () => {
-    catalog.getProduct.mockResolvedValue(productDetail({ variants: [variant({ stockStatus: "OUT_OF_STOCK", availableQuantity: 0 })] }));
+  it("shows a single price without a discount when there is none", async () => {
+    catalog.getProduct.mockResolvedValue(productDetail({ compareAtPrice: null }));
+    renderProduct();
+    await screen.findByRole("heading", { level: 1 });
+
+    expect(screen.getByText("430 SAR")).toBeTruthy();
+    expect(screen.queryByText(/^Save/)).toBeNull();
+    expect(document.querySelector(".line-through")).toBeNull();
+  });
+
+  it("renders a product without a brand or size", async () => {
+    catalog.getProduct.mockResolvedValue(productDetail({ brand: null, sizeValue: null, sizeUnit: null, sku: null, categories: [] }));
+    renderProduct();
+    await screen.findByRole("heading", { level: 1, name: "Hydrating Cleanser" });
+
+    expect(screen.queryByRole("link", { name: "CeraVe" })).toBeNull();
+    expect(screen.queryByText("Size")).toBeNull();
+    expect(await screen.findByText("More to explore")).toBeTruthy();
+    expect(catalog.listProducts).toHaveBeenCalledWith({ page: 1, limit: 5, sort: "popularity" });
+  });
+
+  it("warns when stock is low", async () => {
+    catalog.getProduct.mockResolvedValue(productDetail({ stockStatus: "LOW_STOCK", availableQuantity: 3 }));
+    renderProduct();
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.getByText("Hurry, only 3 left")).toBeTruthy();
+  });
+
+  it("blocks adding an out-of-stock product with a clear message", async () => {
+    signIn();
+    catalog.getProduct.mockResolvedValue(productDetail({ ...SOLD_OUT, stockStatus: "OUT_OF_STOCK" }));
     renderProduct();
     await screen.findByRole("heading", { level: 1 });
 
     expect(screen.getByText("Currently unavailable")).toBeTruthy();
+    expect(screen.getByText("Currently out of stock")).toBeTruthy();
     expect(addButton().textContent).toContain("Out of stock");
     expect((addButton() as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Quantity") as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(addButton());
+    expect(cart.addCartItem).not.toHaveBeenCalled();
   });
 
   it("keeps the quantity between 1 and the stock left", async () => {
+    catalog.getProduct.mockResolvedValue(productDetail({ stockStatus: "LOW_STOCK", availableQuantity: 3 }));
     renderProduct();
     await screen.findByRole("heading", { level: 1 });
-    chooseSize(/473 ml/);
 
     const input = screen.getByLabelText("Quantity") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "50" } });
@@ -197,14 +213,13 @@ describe("ProductView add to cart", () => {
   it("sends guests to sign in and back to this product", async () => {
     renderProduct();
     await screen.findByRole("heading", { level: 1 });
-    chooseSize(/236 ml/);
 
     fireEvent.click(addButton());
     expect(router.push).toHaveBeenCalledWith("/login?next=%2Fproducts%2Fhydrating-cleanser");
     expect(cart.addCartItem).not.toHaveBeenCalled();
   });
 
-  it("adds the chosen size and quantity once, then updates the cart badge", async () => {
+  it("adds the product and quantity once, then updates the cart badge", async () => {
     signIn();
     let resolveAdd: (value: Cart) => void = () => undefined;
     cart.addCartItem.mockImplementation(() => new Promise<Cart>((resolve) => (resolveAdd = resolve)));
@@ -212,17 +227,16 @@ describe("ProductView add to cart", () => {
     await screen.findByRole("heading", { level: 1 });
     expect((await screen.findByRole("link", { name: "Cart, 0 items" })).getAttribute("href")).toBe("/cart");
 
-    chooseSize(/236 ml/);
     fireEvent.click(screen.getByRole("button", { name: "Increase quantity" }));
     fireEvent.click(addButton());
     await waitFor(() => expect(addButton().getAttribute("aria-busy")).toBe("true"));
     fireEvent.click(addButton());
 
     expect(cart.addCartItem).toHaveBeenCalledTimes(1);
-    expect(cart.addCartItem).toHaveBeenCalledWith({ variantId: "var-236", quantity: 2 });
+    expect(cart.addCartItem).toHaveBeenCalledWith({ productId: "prod-1", quantity: 2 });
 
     resolveAdd(cartWith(2));
-    expect(await screen.findByText("Added 2 × Hydrating Cleanser (236 ml). Your cart now has 2 items.")).toBeTruthy();
+    expect(await screen.findByText("Added 2 × Hydrating Cleanser. Your cart now has 2 items.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Cart, 2 items" })).toBeTruthy();
     expect((screen.getByLabelText("Quantity") as HTMLInputElement).value).toBe("1");
   });
@@ -233,24 +247,23 @@ describe("ProductView add to cart", () => {
     renderProduct();
     await screen.findByRole("heading", { level: 1 });
 
-    chooseSize(/236 ml/);
     fireEvent.click(addButton());
 
-    expect(await screen.findByText("Only 2 of this size are in stock, including any already in your cart.")).toBeTruthy();
+    expect(await screen.findByText("Only 2 of this product are in stock, including any already in your cart.")).toBeTruthy();
     await waitFor(() => expect(catalog.getProduct).toHaveBeenCalledTimes(2));
   });
 
-  it("shows other API errors without losing the selection", async () => {
+  it("shows other API errors without losing the chosen quantity", async () => {
     signIn();
     cart.addCartItem.mockRejectedValue(new ApiError("Quantity per item cannot exceed 99", 400, "BAD_REQUEST"));
     renderProduct();
     await screen.findByRole("heading", { level: 1 });
 
-    chooseSize(/236 ml/);
+    fireEvent.click(screen.getByRole("button", { name: "Increase quantity" }));
     fireEvent.click(addButton());
 
     expect(await screen.findByText("Quantity per item cannot exceed 99")).toBeTruthy();
-    expect((screen.getByRole("radio", { name: /236 ml/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Quantity") as HTMLInputElement).value).toBe("2");
   });
 });
 

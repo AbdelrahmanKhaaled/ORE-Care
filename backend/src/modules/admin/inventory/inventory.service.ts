@@ -1,36 +1,27 @@
 import { AppError } from '../../../common/errors/AppError.js';
 import type { InventoryService } from '../../inventory/inventory.service.js';
-import type { AuditService } from '../../audit/audit.service.js';
-import type { AuditActorContext } from '../../audit/audit.types.js';
-import { stockAdjustmentAuditEntry } from '../../inventory/inventory.audit.js';
-import type { StockAdjustmentResult } from '../../inventory/inventory.types.js';
 import type {
-  AdminActor,
   AdminInventoryItem,
+  AdminProductMovementsResponse,
   AdminStockStatus,
-  AdminVariantMovementsResponse,
   Paginated,
 } from '../admin.types.js';
-import { toNullableNumber, toNumber, toPagination, toSkipTake } from '../admin.utils.js';
-import type {
-  InventoryListQueryInput,
-  MovementListQueryInput,
-  StockAdjustmentBodyInput,
-} from '../admin.validation.js';
+import { toPagination, toSkipTake } from '../admin.utils.js';
+import type { InventoryListQueryInput, MovementListQueryInput } from '../admin.validation.js';
 import type { AdminInventoryRecord, AdminInventoryRepository } from './inventory.repository.js';
 
-/** Mirrors the `@default(5)` of `Inventory.lowStockThreshold` for variants without a record yet. */
+/** Mirrors the `@default(5)` of `Inventory.lowStockThreshold` for products without a record yet. */
 const DEFAULT_LOW_STOCK_THRESHOLD = 5;
 
+/** Read-only: stock is owned by INBUCO, the history only lists local reservations. */
 export class AdminInventoryService {
   constructor(
     private readonly adminInventoryRepository: AdminInventoryRepository,
     private readonly inventoryService: InventoryService,
-    private readonly auditService: AuditService,
   ) {}
 
   async listInventory(query: InventoryListQueryInput): Promise<Paginated<AdminInventoryItem>> {
-    const { items, total } = await this.adminInventoryRepository.listVariants({
+    const { items, total } = await this.adminInventoryRepository.listProducts({
       ...toSkipTake(query),
       search: query.search,
       lowStock: query.lowStock,
@@ -39,13 +30,13 @@ export class AdminInventoryService {
     return { items: items.map(toInventoryItem), pagination: toPagination(query, total) };
   }
 
-  async getMovements(variantId: string, query: MovementListQueryInput): Promise<AdminVariantMovementsResponse> {
-    const variant = await this.adminInventoryRepository.findVariant(variantId);
-    if (!variant) {
-      throw AppError.notFound('Product variant not found');
+  async getMovements(productId: string, query: MovementListQueryInput): Promise<AdminProductMovementsResponse> {
+    const product = await this.adminInventoryRepository.findProduct(productId);
+    if (!product) {
+      throw AppError.notFound('Product not found');
     }
 
-    const history = await this.inventoryService.getVariantMovements(variantId, query);
+    const history = await this.inventoryService.getProductMovements(productId, query);
     const performerIds = [
       ...new Set(history.items.map((m) => m.performedBy).filter((id): id is string => id !== null)),
     ];
@@ -54,7 +45,7 @@ export class AdminInventoryService {
     );
 
     return {
-      variant: toInventoryItem(variant),
+      product: toInventoryItem(product),
       items: history.items.map((movement) => ({
         ...movement,
         performer: movement.performedBy ? (performers.get(movement.performedBy) ?? null) : null,
@@ -62,41 +53,37 @@ export class AdminInventoryService {
       pagination: history.pagination,
     };
   }
-
-  async adjustStock(
-    actor: AdminActor,
-    variantId: string,
-    input: StockAdjustmentBodyInput,
-    audit: AuditActorContext,
-  ): Promise<StockAdjustmentResult> {
-    const result = await this.inventoryService.adjustStock(variantId, input, actor.id);
-    await this.auditService.log({ ...audit, ...stockAdjustmentAuditEntry(variantId, result) });
-    return result;
-  }
 }
 
-function toStockStatus(quantityOnHand: number, lowStockThreshold: number): AdminStockStatus {
-  if (quantityOnHand <= 0) return 'OUT_OF_STOCK';
-  if (quantityOnHand <= lowStockThreshold) return 'LOW_STOCK';
+function toStockStatus(sellable: number, lowStockThreshold: number): AdminStockStatus {
+  if (sellable <= 0) return 'OUT_OF_STOCK';
+  if (sellable <= lowStockThreshold) return 'LOW_STOCK';
   return 'IN_STOCK';
 }
 
-function toInventoryItem(variant: AdminInventoryRecord): AdminInventoryItem {
-  const quantityOnHand = variant.inventory?.quantityOnHand ?? 0;
-  const lowStockThreshold = variant.inventory?.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
-  const { images, ...product } = variant.product;
+function toInventoryItem(product: AdminInventoryRecord): AdminInventoryItem {
+  const erpAvailable = product.inventory?.erpAvailable ?? 0;
+  const reservedQuantity = product.inventory?.reservedQuantity ?? 0;
+  const lowStockThreshold = product.inventory?.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
+  const sellable = Math.max(0, erpAvailable - reservedQuantity);
   return {
-    variantId: variant.id,
-    sku: variant.sku,
-    sizeValue: toNullableNumber(variant.sizeValue),
-    sizeUnit: variant.sizeUnit,
-    price: toNumber(variant.price),
-    isActive: variant.isActive,
-    product: { ...product, imageUrl: images[0]?.url ?? null },
-    quantityOnHand,
+    productId: product.id,
+    name: product.name,
+    sku: product.sku,
+    barcode: product.barcode,
+    imageUrl: product.images[0]?.url ?? null,
+    erpAvailable,
+    reservedQuantity,
+    sellable,
     lowStockThreshold,
-    isLowStock: quantityOnHand <= lowStockThreshold,
-    stockStatus: toStockStatus(quantityOnHand, lowStockThreshold),
-    updatedAt: variant.inventory?.updatedAt ?? null,
+    isLowStock: sellable <= lowStockThreshold,
+    stockStatus: toStockStatus(sellable, lowStockThreshold),
+    status: product.status,
+    branches: product.branchStock.map((row) => ({
+      branchId: row.branchId,
+      name: row.branch.name,
+      erpAvailable: row.erpAvailable,
+    })),
+    erpSyncedAt: product.inventory?.erpSyncedAt ?? null,
   };
 }

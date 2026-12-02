@@ -12,13 +12,14 @@ describe("hasPermission", () => {
   });
 
   it("grants an ADMIN exactly the mapped backend codes", () => {
-    const perms = admin("PRODUCTS_VIEW", "ORDERS_UPDATE_STATUS", "INVENTORY_ADJUST");
+    const perms = admin("PRODUCTS_VIEW", "ORDERS_UPDATE_STATUS", "ERP_VIEW");
 
     expect(hasPermission("ADMIN", perms, "products.view")).toBe(true);
     expect(hasPermission("ADMIN", perms, "orders.update")).toBe(true);
     expect(hasPermission("ADMIN", perms, "orders.cancel")).toBe(true);
-    expect(hasPermission("ADMIN", perms, "inventory.update")).toBe(true);
-    expect(hasPermission("ADMIN", perms, "products.create")).toBe(false);
+    expect(hasPermission("ADMIN", perms, "erp.view")).toBe(true);
+    expect(hasPermission("ADMIN", perms, "erp.sync")).toBe(false);
+    expect(hasPermission("ADMIN", perms, "products.update")).toBe(false);
     expect(hasPermission("ADMIN", perms, "orders.view")).toBe(false);
   });
 
@@ -27,7 +28,13 @@ describe("hasPermission", () => {
   });
 
   it("never grants SUPER_ADMIN-only permissions to an ADMIN, whatever the payload says", () => {
-    expect(hasPermission("ADMIN", { fullAccess: true, codes: new Set(Object.values(PERMISSION_CODES).filter(Boolean) as string[]) }, "users.manage_admins")).toBe(false);
+    expect(hasPermission("ADMIN", { fullAccess: true, codes: new Set<string>(Object.values(PERMISSION_CODES).flat().filter((code) => code !== null)) }, "users.manage_admins")).toBe(false);
+  });
+
+  it("grants branches.view with either INVENTORY_VIEW or ORDERS_VIEW", () => {
+    expect(hasPermission("ADMIN", admin("INVENTORY_VIEW"), "branches.view")).toBe(true);
+    expect(hasPermission("ADMIN", admin("ORDERS_VIEW"), "branches.view")).toBe(true);
+    expect(hasPermission("ADMIN", admin("PRODUCTS_VIEW"), "branches.view")).toBe(false);
   });
 
   it.each(["CUSTOMER", undefined, null, "OWNER"])("denies role %s", (role) => {
@@ -40,13 +47,12 @@ describe("requiredPermission", () => {
     ["/", "dashboard.view"],
     ["/analytics", "analytics.view"],
     ["/products", "products.view"],
-    ["/products/create", "products.create"],
-    ["/products/0190a000-0000-7000-8000-000000000001", "products.update"],
-    ["/categories/create", "categories.create"],
-    ["/categories/abc", "categories.update"],
+    ["/products/0190a000-0000-7000-8000-000000000001", "products.view"],
+    ["/categories", "categories.view"],
     ["/brands", "brands.view"],
-    ["/brands/abc", "brands.update"],
-    ["/inventory/variant-1", "inventory.view"],
+    ["/branches", "branches.view"],
+    ["/erp-sync", "erp.view"],
+    ["/inventory/0190a000-0000-7000-8000-000000000001", "inventory.view"],
     ["/orders/order-1", "orders.view"],
     ["/users/user-1", "users.view"],
     ["/reviews", "reviews.view"],

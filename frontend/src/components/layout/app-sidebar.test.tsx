@@ -32,6 +32,8 @@ const ALL_MODULES = [
   "Categories",
   "Brands",
   "Inventory",
+  "Branches",
+  "ERP Sync",
   "Orders",
   "Users",
   "Reviews",
@@ -66,7 +68,7 @@ describe("<AppSidebar> navigation filtering", () => {
   it("shows an ADMIN only the modules they can view", () => {
     renderSidebar({ fullAccess: false, codes: new Set(["PRODUCTS_VIEW", "ORDERS_VIEW", "REVIEWS_VIEW", "PRODUCTS_CREATE"]) });
 
-    expect(navLinks()).toEqual(["Products", "Orders", "Reviews"]);
+    expect(navLinks()).toEqual(["Products", "Branches", "Orders", "Reviews"]);
     expect(screen.queryByText("Overview")).toBeNull();
   });
 
@@ -86,6 +88,14 @@ describe("<AppSidebar> navigation filtering", () => {
     cleanup();
     renderSidebar({ fullAccess: false, codes: new Set(["COUPONS_VIEW"]) });
     expect(navLinks()).toEqual(["Coupons"]);
+  });
+
+  it("shows ERP Sync only with ERP_VIEW and Branches with orders or inventory access", () => {
+    renderSidebar({ fullAccess: false, codes: new Set(["ERP_SYNC"]) });
+    expect(navLinks()).toEqual([]);
+    cleanup();
+    renderSidebar({ fullAccess: false, codes: new Set(["ERP_VIEW", "INVENTORY_VIEW"]) });
+    expect(navLinks()).toEqual(["Inventory", "Branches", "ERP Sync"]);
   });
 
   it("shows no module to an ADMIN without permissions", () => {

@@ -1,17 +1,23 @@
 import { ChevronDown, FlaskConical } from "lucide-react";
 
+import { arabicDescription, displayDescription } from "@/features/catalog/lib/localized-text";
 import type { ProductDetail } from "@/types/catalog";
 
 interface Section {
   id: string;
   title: string;
   body: string;
+  /** Arabic text from INBUCO, rendered right-to-left. */
+  rtl?: boolean;
 }
 
 /** Description, usage and ingredients as native disclosures; only fields the product actually has are shown. */
 export function ProductDetailsSections({ product }: { product: ProductDetail }) {
+  const description = displayDescription(product);
+  const descriptionAr = arabicDescription(product);
   const sections: Section[] = [
-    product.description ? { id: "description", title: "Description", body: product.description } : null,
+    description ? { id: "description", title: "Description", body: description } : null,
+    descriptionAr ? { id: "description-ar", title: "Description (Arabic)", body: descriptionAr, rtl: true } : null,
     product.howToUse ? { id: "how-to-use", title: "How to use", body: product.howToUse } : null,
     product.ingredients ? { id: "ingredients", title: "Ingredients", body: product.ingredients } : null,
   ].filter((section): section is Section => section !== null);
@@ -50,7 +56,13 @@ export function ProductDetailsSections({ product }: { product: ProductDetail }) 
                 <h3>{section.title}</h3>
                 <ChevronDown aria-hidden="true" className="size-5 shrink-0 text-brand-600 transition-transform duration-200 group-open:rotate-180" />
               </summary>
-              <p className="px-5 pb-5 text-[0.9375rem] leading-relaxed whitespace-pre-line text-muted sm:px-6">{section.body}</p>
+              <p
+                lang={section.rtl ? "ar" : undefined}
+                dir={section.rtl ? "rtl" : undefined}
+                className="px-5 pb-5 text-start text-[0.9375rem] leading-relaxed whitespace-pre-line text-muted sm:px-6"
+              >
+                {section.body}
+              </p>
             </details>
           ))}
         </div>

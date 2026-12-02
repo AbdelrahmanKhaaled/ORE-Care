@@ -25,9 +25,15 @@ interface ProductFixture {
   isFeatured: boolean;
   ratingAvg: number;
   purchaseCount: number;
-  brand: { id: string; name: string; slug: string };
+  brand: { id: string; name: string; slug: string } | null;
   categories: Array<{ id: string; name: string; slug: string }>;
-  variants: Array<{ price: number; compareAtPrice?: number | null; isActive: boolean; quantityOnHand: number }>;
+  sku: string | null;
+  regularPrice: number;
+  salePrice: number | null;
+  compareAtPrice: number | null;
+  currency: string;
+  erpAvailable: number;
+  reservedQuantity: number;
   skinTypeIds: string[];
   concernIds: string[];
   goals: Label[];
@@ -109,12 +115,11 @@ function createInMemoryRecommendationsPrisma() {
       findMany: vi.fn(async ({ where, take }: { where: ProductWhere; take: number }) =>
         products
           .filter((p) => p.status === where.status && p.deletedAt === where.deletedAt)
-          .filter((p) => p.variants.some((v) => v.isActive))
           .filter((p) => where.OR.some((clause) => matchesRelevance(p, clause)))
           .filter(
             (p) => !where.categories || p.categories.some((c) => where.categories?.some.category.slug.in.includes(c.slug)),
           )
-          .filter((p) => !where.brand || p.brand.slug === where.brand.slug)
+          .filter((p) => !where.brand || p.brand?.slug === where.brand.slug)
           .slice(0, take)
           .map((p) => ({
             id: p.id,
@@ -129,13 +134,12 @@ function createInMemoryRecommendationsPrisma() {
             brand: p.brand,
             categories: p.categories.map((category) => ({ category })),
             images: [{ url: `https://cdn.orecare.test/${p.slug}.jpg` }],
-            variants: p.variants
-              .filter((v) => v.isActive)
-              .map((v) => ({
-                price: v.price,
-                compareAtPrice: v.compareAtPrice ?? null,
-                inventory: { quantityOnHand: v.quantityOnHand },
-              })),
+            sku: p.sku,
+            regularPrice: p.regularPrice,
+            salePrice: p.salePrice,
+            compareAtPrice: p.compareAtPrice,
+            currency: p.currency,
+            inventory: { erpAvailable: p.erpAvailable, reservedQuantity: p.reservedQuantity },
             skinTypes: p.skinTypeIds.map((skinTypeId) => ({ skinTypeId })),
             skinConcerns: p.concernIds.map((skinConcernId) => ({ skinConcernId })),
             beautyGoals: p.goals.map((beautyGoal) => ({ beautyGoal })),
@@ -180,7 +184,7 @@ describe('Recommendations Module Integration Tests', () => {
   const creams = { id: generateUuidV7(), name: 'Creams', slug: 'creams' };
 
   const ids = {} as Record<
-    'oilGel' | 'hydraCream' | 'acneSpot' | 'draft' | 'archived' | 'deleted' | 'noVariant' | 'glowSerum',
+    'oilGel' | 'hydraCream' | 'acneSpot' | 'draft' | 'archived' | 'deleted' | 'bare' | 'glowSerum',
     string
   >;
 
@@ -198,7 +202,13 @@ describe('Recommendations Module Integration Tests', () => {
       purchaseCount: 0,
       brand: brandA,
       categories: [serums],
-      variants: [{ price: 250, isActive: true, quantityOnHand: 10 }],
+      sku: `SKU-${key}`,
+      regularPrice: 250,
+      salePrice: null,
+      compareAtPrice: null,
+      currency: 'SAR',
+      erpAvailable: 10,
+      reservedQuantity: 0,
       skinTypeIds: [],
       concernIds: [],
       goals: [],
@@ -247,7 +257,7 @@ describe('Recommendations Module Integration Tests', () => {
       brand: brandB,
       categories: [creams],
     });
-    addProduct('acneSpot', { concernIds: [C.acne.id], variants: [{ price: 90, isActive: true, quantityOnHand: 0 }] });
+    addProduct('acneSpot', { concernIds: [C.acne.id], regularPrice: 90, erpAvailable: 0 });
     addProduct('glowSerum', { goals: [G.brightening] });
     const matchesEverything = {
       skinTypeIds: [T.oily.id, T.dry.id],
@@ -257,7 +267,6 @@ describe('Recommendations Module Integration Tests', () => {
     addProduct('draft', { ...matchesEverything, status: 'DRAFT' });
     addProduct('archived', { ...matchesEverything, status: 'ARCHIVED' });
     addProduct('deleted', { ...matchesEverything, deletedAt: new Date() });
-    addProduct('noVariant', { ...matchesEverything, variants: [{ price: 100, isActive: false, quantityOnHand: 5 }] });
 
     db.fixtures.profiles.push({ userId: userA.id, skinType: T.oily, concerns: [C.acne, C.pores], goals: [G.oilControl] });
     db.fixtures.profiles.push({ userId: userC.id, skinType: T.dry, concerns: [C.dryness], goals: [G.hydration] });
@@ -306,40 +315,62 @@ describe('Recommendations Module Integration Tests', () => {
       expect(second.product).toEqual({
         id: ids.acneSpot,
         name: 'acneSpot',
+        sizeValue: null,
+        sizeUnit: null,
         slug: 'acne-spot',
         shortDescription: 'acneSpot description',
         keyIngredient: null,
+        sku: 'SKU-acneSpot',
         brand: brandA,
         categories: [serums],
         primaryImage: 'https://cdn.orecare.test/acne-spot.jpg',
-        minPrice: 90,
+        price: 90,
+        regularPrice: 90,
+        salePrice: null,
         compareAtPrice: null,
-        hasMultipleVariants: false,
+        onSale: false,
+        currency: 'SAR',
         inStock: false,
+        availableQuantity: 0,
         ratingAvg: 4,
         ratingCount: 3,
       });
     });
 
-    it('prices from the cheapest active variant and flags multi-variant and featured products', async () => {
+    it('prices with the ERP rule and derives stock from ERP minus reservations', async () => {
       db.fixtures.products.splice(0, db.fixtures.products.length);
       addProduct('oilGel', {
         skinTypeIds: [T.oily.id],
         isFeatured: true,
-        variants: [
-          { price: 400, compareAtPrice: 480, isActive: true, quantityOnHand: 2 },
-          { price: 220, compareAtPrice: 260, isActive: true, quantityOnHand: 2 },
-          { price: 100, compareAtPrice: 150, isActive: false, quantityOnHand: 2 },
-        ],
+        regularPrice: 300,
+        salePrice: 220,
+        erpAvailable: 5,
+        reservedQuantity: 3,
       });
 
       const res = await getRecs(userA.token);
+      const product = res.body.data.items[0].product;
 
-      expect(res.body.data.items[0].product).toMatchObject({
-        minPrice: 220,
-        compareAtPrice: 260,
-        hasMultipleVariants: true,
+      expect(product).toMatchObject({
+        price: 220,
+        regularPrice: 300,
+        salePrice: 220,
+        compareAtPrice: 300,
+        onSale: true,
+        inStock: true,
+        availableQuantity: 2,
       });
+      expect(product.minPrice).toBeUndefined();
+      expect(product.hasMultipleVariants).toBeUndefined();
+    });
+
+    it('returns products without a brand or SKU with null values', async () => {
+      db.fixtures.products.splice(0, db.fixtures.products.length);
+      addProduct('bare', { skinTypeIds: [T.oily.id], brand: null, sku: null });
+
+      const res = await getRecs(userA.token);
+
+      expect(res.body.data.items[0].product).toMatchObject({ id: ids.bare, brand: null, sku: null });
     });
 
     it('returns an empty result for a user without a skin profile', async () => {
@@ -354,18 +385,18 @@ describe('Recommendations Module Integration Tests', () => {
       expect(db.product.findMany).not.toHaveBeenCalled();
     });
 
-    it('only returns ACTIVE, non-deleted products with an active variant', async () => {
+    it('only returns ACTIVE, non-deleted products', async () => {
       const res = await getRecs(userA.token);
       const returned = itemIds(res);
 
-      for (const excluded of [ids.draft, ids.archived, ids.deleted, ids.noVariant]) {
+      for (const excluded of [ids.draft, ids.archived, ids.deleted]) {
         expect(returned).not.toContain(excluded);
       }
       expect(db.product.findMany.mock.calls[0]?.[0].where).toMatchObject({
         status: 'ACTIVE',
         deletedAt: null,
-        variants: { some: { isActive: true } },
       });
+      expect(db.product.findMany.mock.calls[0]?.[0].where).not.toHaveProperty('variants');
     });
 
     it('is also reachable under the configured API prefix', async () => {

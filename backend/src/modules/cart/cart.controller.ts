@@ -25,7 +25,7 @@ export class CartController {
   };
 
   /**
-   * Adds a product variant to the current user's cart.
+   * Adds a product to the current user's cart.
    * POST /api/cart/items
    */
   addItem = async (req: Request, res: Response): Promise<void> => {

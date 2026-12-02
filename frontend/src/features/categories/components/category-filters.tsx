@@ -21,7 +21,7 @@ export function CategoryFilters({
       <SearchInput
         value={value.search}
         onChange={(search) => onChange({ ...value, search })}
-        placeholder="Search categories by name or slug"
+        placeholder="Search categories by name"
         wrapperClassName="w-full sm:max-w-sm"
       />
       <div className="flex items-center gap-2">
@@ -32,7 +32,7 @@ export function CategoryFilters({
         >
           <option value="">All statuses</option>
           <option value="active">Active</option>
-          <option value="hidden">Hidden</option>
+          <option value="hidden">Inactive</option>
         </FilterSelect>
         {hasFilters ? (
           <BrandButton

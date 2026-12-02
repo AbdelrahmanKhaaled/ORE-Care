@@ -1,5 +1,5 @@
 import { AppError } from '../../../common/errors/AppError.js';
-import { resolveVariantPricing } from '../../../common/utils/variant-pricing.js';
+import { resolveProductPricing } from '../../../common/utils/product-pricing.js';
 import { STORE_CURRENCY } from '../../../config/currency.js';
 import { fromCents, stockOf, subtotalCentsOf, toCents, unavailableReasonOf } from '../../cart/cart-lines.js';
 import { MAX_CART_ITEM_QUANTITY } from '../../cart/cart.validation.js';
@@ -47,19 +47,18 @@ export class AdminCartsService {
       abandonedSince: summary.abandonedSince,
       currency: summary.currency,
       items: cart.items.map((item) => {
-        const { variant } = item;
-        const pricing = resolveVariantPricing(variant);
+        const { product } = item;
+        const pricing = resolveProductPricing(product);
         const unitPriceCents = toCents(pricing.price);
         const unavailableReason = unavailableReasonOf(item);
         return {
-          productId: variant.product.id,
-          productName: variant.product.name,
-          brand: { id: variant.product.brand.id, name: variant.product.brand.name },
-          variantId: variant.id,
-          sku: variant.sku,
-          sizeValue: variant.sizeValue !== null ? Number(variant.sizeValue) : null,
-          sizeUnit: variant.sizeUnit,
-          image: variant.product.images[0]?.url ?? null,
+          productId: product.id,
+          productName: product.name,
+          brand: product.brand ? { id: product.brand.id, name: product.brand.name } : null,
+          sku: product.sku,
+          sizeValue: product.sizeValue !== null ? Number(product.sizeValue) : null,
+          sizeUnit: product.sizeUnit,
+          image: product.images[0]?.url ?? null,
           quantity: item.quantity,
           unitPrice: fromCents(unitPriceCents),
           compareAtPrice: pricing.compareAtPrice,

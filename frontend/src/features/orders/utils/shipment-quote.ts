@@ -3,6 +3,7 @@ import type { OrderDetail, ShipmentQuote, ShipmentQuoteRequest } from "@/types/a
 /** Dashboard form state. Provider IDs are Logestechs IDs, never ORE Care address IDs. */
 export interface ShipmentForm {
   originBranchId: string;
+  shipmentReference: string;
   originRegionId: number | null;
   destinationRegionId: number | null;
   destinationCityId: number | null;
@@ -17,19 +18,24 @@ export interface ShipmentForm {
 }
 
 export const EMPTY_SHIPMENT_FORM: ShipmentForm = {
-  originBranchId: "", originRegionId: null, destinationRegionId: null, destinationCityId: null, destinationVillageId: null,
+  originBranchId: "", shipmentReference: "", originRegionId: null, destinationRegionId: null, destinationCityId: null, destinationVillageId: null,
   parcelTypeId: null, serviceTypeId: null, vehicleTypeId: null, weight: "", length: "", width: "", depth: "",
 };
 
 const MEASURES = ["weight", "length", "width", "depth"] as const;
 
+/** Same rule as the backend: exactly 4 ASCII letters followed by exactly 4 digits. */
+export const SHIPMENT_REFERENCE_PATTERN = /^[A-Za-z]{4}[0-9]{4}$/;
+export const SHIPMENT_REFERENCE_HINT = "Exactly 4 letters followed by 4 digits, e.g. ABCD1234";
+
 /** Restores the inputs behind the last saved quote, so the section reopens exactly as it was quoted. */
-export function formFromQuote(quote: ShipmentQuote | null | undefined, fallback: Partial<ShipmentForm> = {}): ShipmentForm {
+export function formFromQuote(quote: ShipmentQuote | null | undefined, fallback: Partial<ShipmentForm> = {}, reference?: string | null): ShipmentForm {
   const config = quote?.configuration;
-  if (!config) return { ...EMPTY_SHIPMENT_FORM, ...fallback };
+  if (!config) return { ...EMPTY_SHIPMENT_FORM, ...fallback, shipmentReference: reference ?? "" };
   const request = config.request;
   return {
     originBranchId: config.origin.branch?.id ?? "",
+    shipmentReference: reference ?? "",
     originRegionId: request.originRegionId,
     destinationRegionId: request.destinationRegionId,
     destinationCityId: config.destination.city.id,
@@ -50,6 +56,10 @@ export type QuoteRequestResult =
 
 export function toQuoteRequest(form: ShipmentForm): QuoteRequestResult {
   const errors: Partial<Record<keyof ShipmentForm, string>> = {};
+  const reference = form.shipmentReference.trim();
+  if (!form.originBranchId) errors.originBranchId = "Select the shipping branch";
+  if (!reference) errors.shipmentReference = "Enter the shipment reference";
+  else if (!SHIPMENT_REFERENCE_PATTERN.test(reference)) errors.shipmentReference = SHIPMENT_REFERENCE_HINT;
   if (!form.originRegionId) errors.originRegionId = "Select the origin region";
   if (!form.destinationRegionId) errors.destinationRegionId = "Select the destination region";
   if (!form.destinationCityId) errors.destinationCityId = "Select the destination city";
@@ -66,7 +76,8 @@ export function toQuoteRequest(form: ShipmentForm): QuoteRequestResult {
   return {
     ok: true,
     value: {
-      ...(form.originBranchId && { originBranchId: form.originBranchId }),
+      originBranchId: form.originBranchId,
+      shipmentReference: reference.toUpperCase(),
       originRegionId: form.originRegionId!,
       destinationRegionId: form.destinationRegionId!,
       destinationCityId: form.destinationCityId!,
@@ -80,14 +91,15 @@ export function toQuoteRequest(form: ShipmentForm): QuoteRequestResult {
 }
 
 /** True when the form no longer matches the inputs of the saved successful quote. */
-export function isFormDirty(form: ShipmentForm, quote: ShipmentQuote | null | undefined): boolean {
+export function isFormDirty(form: ShipmentForm, quote: ShipmentQuote | null | undefined, reference?: string | null): boolean {
   if (!quote || quote.status !== "VALID" || !quote.configuration) return true;
-  const saved = formFromQuote(quote);
+  const saved = formFromQuote(quote, {}, reference);
   return (Object.keys(saved) as Array<keyof ShipmentForm>).some((key) => normalize(saved[key]) !== normalize(form[key]));
 }
 
 const normalize = (value: string | number | null) => {
   if (value === null || value === "") return "";
+  if (typeof value === "string" && /[A-Za-z]/.test(value)) return value.trim().toUpperCase();
   const asNumber = Number(value);
   return Number.isFinite(asNumber) && String(value).trim() !== "" ? String(asNumber) : String(value);
 };
@@ -99,5 +111,7 @@ export function confirmBlockedReason(order: Pick<OrderDetail, "fulfillmentType" 
   if (!quote || quote.status !== "VALID") return "Calculate the shipping cost before confirming this order.";
   if (!quote.usable) return "The shipping quote has expired. Recalculate the shipping cost before confirming.";
   if (dirty) return "Shipment details changed. Recalculate the shipping cost before confirming.";
+  const reference = order.shipment?.reference;
+  if (!reference || !SHIPMENT_REFERENCE_PATTERN.test(reference)) return "Enter the shipment reference (e.g. ABCD1234) and recalculate the shipping cost before confirming.";
   return undefined;
 }

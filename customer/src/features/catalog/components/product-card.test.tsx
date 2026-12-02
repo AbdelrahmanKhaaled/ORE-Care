@@ -22,8 +22,29 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ProductCard", () => {
+  it("shows a sale price with the regular price struck through", () => {
+    renderWithClient(<ProductCard product={product({ price: 29, regularPrice: 34, salePrice: 29, compareAtPrice: null, onSale: true })} />);
+
+    expect(screen.getByText("29 SAR")).toBeTruthy();
+    expect(screen.getByText("34 SAR").className).toContain("line-through");
+    expect(screen.getByText("15% OFF")).toBeTruthy();
+  });
+
+  it("renders a product without a brand", () => {
+    renderWithClient(<ProductCard product={product({ brand: null })} />);
+
+    expect(screen.getByRole("heading", { name: "Hydrating Cleanser" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "CeraVe" })).toBeNull();
+    expect(screen.getByText("430 SAR")).toBeTruthy();
+  });
+
+  it("marks an out-of-stock product", () => {
+    renderWithClient(<ProductCard product={product({ inStock: false, availableQuantity: 0 })} />);
+    expect(screen.getByText("Out of stock")).toBeTruthy();
+  });
+
   it("shows image, brand, name, rating, price, compare-at price and badges", () => {
-    renderWithClient(<ProductCard product={product({ isFeatured: true, hasMultipleVariants: true })} />);
+    renderWithClient(<ProductCard product={product({ isFeatured: true })} />);
 
     expect(screen.getByRole("img", { name: "Hydrating Cleanser" }).getAttribute("src")).toBe("https://cdn.test/cleanser.jpg");
     expect(screen.getByRole("link", { name: "CeraVe" }).getAttribute("href")).toBe("/brands/cerave");
@@ -32,8 +53,13 @@ describe("ProductCard", () => {
     expect(screen.getByLabelText("Rated 4.8 out of 5 from 12 reviews")).toBeTruthy();
     expect(screen.getByText("430 SAR")).toBeTruthy();
     expect(screen.getByText("480 SAR")).toBeTruthy();
-    expect(screen.getByText("From")).toBeTruthy();
+    expect(screen.getByText("480 SAR").className).toContain("line-through");
+    expect(screen.queryByText("From")).toBeNull();
     expect(screen.getByText("10% OFF")).toBeTruthy();
+    expect(screen.queryByText("Out of stock")).toBeNull();
+    const arabic = screen.getByText("غسول مرطب");
+    expect(arabic.getAttribute("dir")).toBe("rtl");
+    expect(arabic.getAttribute("lang")).toBe("ar");
     expect(screen.getByText("Featured")).toBeTruthy();
   });
 

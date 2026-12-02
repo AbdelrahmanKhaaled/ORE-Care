@@ -23,6 +23,8 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "prisma db seed",
     "create:super-admin": "tsx scripts/create-super-admin.ts",
+    "erp:sync": "tsx scripts/erp-sync.ts",
+    "cleanup:dummy-catalog": "tsx scripts/cleanup-dummy-catalog.ts",
     "reviews:backfill": "tsx prisma/scripts/backfill-order-reviews.ts",
     "prisma:studio": "prisma studio",
     "postinstall": "prisma generate"

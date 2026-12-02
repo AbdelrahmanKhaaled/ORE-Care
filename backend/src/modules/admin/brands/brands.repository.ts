@@ -26,8 +26,7 @@ export interface BrandListFilters {
   isActive?: boolean;
 }
 
-export type BrandWriteData = Omit<Prisma.BrandUncheckedCreateInput, 'id'>;
-
+/** Brands are derived from INBUCO products by the synchronisation; the admin only reads them. */
 export class AdminBrandsRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -56,29 +55,5 @@ export class AdminBrandsRepository {
 
   async findById(id: string): Promise<AdminBrandRecord | null> {
     return this.prisma.brand.findUnique({ where: { id }, select: brandSelect });
-  }
-
-  async findBySlug(slug: string): Promise<{ id: string } | null> {
-    return this.prisma.brand.findUnique({ where: { slug }, select: { id: true } });
-  }
-
-  async findByName(name: string): Promise<{ id: string } | null> {
-    return this.prisma.brand.findUnique({ where: { name }, select: { id: true } });
-  }
-
-  async create(id: string, data: BrandWriteData): Promise<AdminBrandRecord> {
-    return this.prisma.brand.create({ data: { ...data, id }, select: brandSelect });
-  }
-
-  async update(id: string, data: Partial<BrandWriteData>): Promise<AdminBrandRecord> {
-    return this.prisma.brand.update({ where: { id }, data, select: brandSelect });
-  }
-
-  async softDelete(id: string): Promise<void> {
-    await this.prisma.brand.update({
-      where: { id },
-      data: { deletedAt: new Date(), isActive: false },
-      select: { id: true },
-    });
   }
 }

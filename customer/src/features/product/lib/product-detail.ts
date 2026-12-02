@@ -1,5 +1,5 @@
 import { isApiError } from "@/types/api-error";
-import type { ProductDetail, ProductImage, ProductQuery, ProductVariant, SizeUnit } from "@/types/catalog";
+import type { ProductAvailability, ProductDetail, ProductImage, ProductQuery, SizeUnit } from "@/types/catalog";
 
 /** Backend per-line cart limit (`MAX_CART_ITEM_QUANTITY`). */
 export const MAX_QUANTITY_PER_LINE = 99;
@@ -8,42 +8,22 @@ export const RELATED_PRODUCTS_SIZE = 4;
 const UNIT_LABELS: Record<SizeUnit, string> = { ML: "ml", G: "g", OZ: "oz", PCS: "pcs" };
 const sizeFormatter = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 
-/** "30 ml", "1.7 oz"; variants without a size fall back to their position so options stay distinct. */
-export function variantLabel(variant: Pick<ProductVariant, "sizeValue" | "sizeUnit">, index = 0): string {
-  if (variant.sizeValue !== null && variant.sizeUnit) {
-    return `${sizeFormatter.format(variant.sizeValue)} ${UNIT_LABELS[variant.sizeUnit]}`;
-  }
-  return index === 0 ? "Standard" : `Option ${index + 1}`;
+/** "30 ml", "1.7 oz"; null when INBUCO sent no size. */
+export function sizeLabel(size: { sizeValue: number | null; sizeUnit: SizeUnit | string | null }): string | null {
+  if (size.sizeValue === null || !size.sizeUnit) return null;
+  const unit = UNIT_LABELS[size.sizeUnit as SizeUnit] ?? size.sizeUnit.toLowerCase();
+  return `${sizeFormatter.format(size.sizeValue)} ${unit}`;
 }
 
-export function isPurchasable(variant: ProductVariant): boolean {
-  return variant.isActive && variant.stockStatus !== "OUT_OF_STOCK" && variant.availableQuantity > 0;
+/** A product can be added to the cart only while it has sellable stock. */
+export function isPurchasable(product: ProductAvailability): boolean {
+  return product.inStock && product.availableQuantity > 0;
 }
 
-export function isProductAvailable(product: ProductDetail): boolean {
-  return product.variants.some(isPurchasable);
-}
-
-/**
- * A single size is the only possible choice, so it is preselected. With several sizes the
- * customer picks one: nothing is chosen for them.
- */
-export function initialVariantId(product: ProductDetail): string | null {
-  return product.variants.length === 1 ? (product.variants[0]?.id ?? null) : null;
-}
-
-/** Price shown before a size is chosen: the cheapest size, flagged so it reads "From …". */
-export function priceSummary(product: ProductDetail, selected: ProductVariant | null) {
-  if (selected) return { price: selected.price, compareAtPrice: selected.compareAtPrice, from: false };
-  const cheapest = [...product.variants].sort((a, b) => a.price - b.price)[0];
-  if (!cheapest) return null;
-  const distinctPrices = new Set(product.variants.map((variant) => variant.price)).size;
-  return { price: cheapest.price, compareAtPrice: cheapest.compareAtPrice, from: distinctPrices > 1 };
-}
-
-export function maxQuantityFor(variant: ProductVariant | null): number {
-  if (!variant || !isPurchasable(variant)) return 1;
-  return Math.max(1, Math.min(variant.availableQuantity, MAX_QUANTITY_PER_LINE));
+/** Highest quantity a customer can pick: sellable stock, never above the per-line limit. */
+export function maxQuantityFor(product: ProductAvailability): number {
+  if (!isPurchasable(product)) return 1;
+  return Math.max(1, Math.min(product.availableQuantity, MAX_QUANTITY_PER_LINE));
 }
 
 export function clampQuantity(value: number, max: number): number {
@@ -51,23 +31,24 @@ export function clampQuantity(value: number, max: number): number {
   return Math.min(Math.max(1, Math.trunc(value)), Math.max(1, max));
 }
 
-/** Primary image first, then the admin's order; mirrors how listings choose the cover. */
+/** Primary image first, then the ERP order; mirrors how listings choose the cover. */
 export function orderedImages(images: ProductImage[]): ProductImage[] {
   return [...images].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.sortOrder - b.sortOrder);
 }
 
 /**
- * There is no recommendation endpoint, so related products come from the same catalog listing:
- * best sellers in the product's first category, or from its brand when it has no category.
+ * Related products come from the same catalog listing: best sellers in the product's first
+ * category, or from its brand when it has no category (or nothing narrower when it has neither).
  * One extra item is requested because the current product is filtered out.
  */
 export function relatedProductsQuery(product: Pick<ProductDetail, "categories" | "brand">): ProductQuery {
   const category = product.categories[0]?.slug;
+  const brand = product.brand?.slug;
   return {
     page: 1,
     limit: RELATED_PRODUCTS_SIZE + 1,
     sort: "popularity",
-    ...(category ? { category } : { brand: product.brand.slug }),
+    ...(category ? { category } : brand ? { brand } : {}),
   };
 }
 

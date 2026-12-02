@@ -1,8 +1,7 @@
 # ORÈ CARE — Inventory Module API Specification
 
-**Document Version:** 1.0.0  
-**Status:** Implemented  
-**Date:** 2026-09-28  
+**Document Version:** 2.0.0  
+**Status:** Implemented (INBUCO phase 1)  
 **Base Path:** `/api/inventory` (also mounted under `/api/v1/inventory`)  
 **Security:** Bearer JWT Access Token (`authenticate` middleware required on all endpoints)  
 
@@ -10,17 +9,18 @@
 
 ## 1. Overview
 
-The **Inventory Module** manages stock availability of product variants and records every quantity change as an immutable movement history entry.
-
-It uses the existing Prisma models only — no schema changes:
+INBUCO ERP owns stock. The **Inventory Module** exposes the **sellable** quantity of a product and keeps the local reservation ledger for orders that INBUCO has not yet reflected in its stock. Stock is tracked per **product** (there are no variants).
 
 | Model | Usage |
 |---|---|
-| `ProductVariant` | Existence and status validation (`isActive`, parent `Product.status`, `Product.deletedAt`) |
-| `Inventory` | Current stock per variant (`quantityOnHand`, `lowStockThreshold`) — 1:1 with variant |
-| `InventoryMovement` | Audit trail of every stock change (`type`, `quantityDelta`, `quantityAfter`, `performedBy`, `orderId`, `note`) |
+| `Product` | Existence and status validation (`status = ACTIVE`, `deletedAt = null`) |
+| `Inventory` | One row per product: `erpAvailable` (SET only by the ERP synchronisation, equals the sum of the branch rows), `reservedQuantity` (local, the synchronisation never touches it), `lowStockThreshold` |
+| `ProductBranchStock` | INBUCO stock of one product in one branch (`productId`, `branchId`, `erpAvailable`) |
+| `InventoryMovement` | Audit log of **local reservation changes** (`type`, `quantityDelta`, `quantityAfter`, `performedBy`, `orderId`, `note`) |
 
-Out of scope: product management, cart, orders, payments, admin UI.
+**Sellable = `max(0, erpAvailable − reservedQuantity)`.**
+
+There is no manual stock editing: restock, adjustment and return movements were removed because INBUCO owns stock.
 
 ---
 
@@ -28,31 +28,30 @@ Out of scope: product management, cart, orders, payments, admin UI.
 
 | Method | Endpoint | Description | Access |
 |---|---|---|---|
-| `GET` | `/api/inventory/variants/:variantId` | Stock availability of a variant | Authenticated |
-| `PATCH` | `/api/inventory/variants/:variantId/adjust` | Manual stock change (RESTOCK / ADJUSTMENT / RETURN) | `ADMIN`, `SUPER_ADMIN` |
-| `GET` | `/api/inventory/variants/:variantId/movements` | Paginated movement history | `ADMIN`, `SUPER_ADMIN` |
+| `GET` | `/api/inventory/products/:productId` | Sellable stock of a product | Authenticated |
+| `GET` | `/api/inventory/products/:productId/movements` | Paginated reservation history | `ADMIN`, `SUPER_ADMIN` with `INVENTORY_VIEW` |
 
-All `:variantId` values must be valid UUIDs; otherwise the API returns `422 VALIDATION_ERROR`.
+All `:productId` values must be valid UUIDs; otherwise the API returns `422 VALIDATION_ERROR`.
+
+**Removed:** `GET /api/inventory/variants/:variantId`, `PATCH /api/inventory/variants/:variantId/adjust` and `GET /api/inventory/variants/:variantId/movements`. Stock adjustment no longer exists; the old paths return `404`.
 
 ---
 
 ## 3. Endpoint Specifications
 
-### 3.1 Get Variant Inventory (`GET /api/inventory/variants/:variantId`)
+### 3.1 Get Product Inventory (`GET /api/inventory/products/:productId`)
 
-#### Request
 ```http
-GET /api/inventory/variants/01923e38-1234-7abc-8901-abcdef012345
+GET /api/inventory/products/01923e30-0000-7000-8000-00000000p001
 Authorization: Bearer <jwt-access-token>
 ```
 
-#### Response (`200 OK`)
 ```json
 {
   "success": true,
   "message": "Inventory retrieved successfully",
   "data": {
-    "variantId": "01923e38-1234-7abc-8901-abcdef012345",
+    "productId": "01923e30-0000-7000-8000-00000000p001",
     "quantityOnHand": 10,
     "lowStockThreshold": 5,
     "inStock": true
@@ -60,101 +59,24 @@ Authorization: Bearer <jwt-access-token>
 }
 ```
 
-- A variant that has no `Inventory` record yet is reported with `quantityOnHand: 0`, `lowStockThreshold: 5`, `inStock: false`.
-- Variants that are inactive, or whose product is not `ACTIVE` or is soft-deleted, return `404` so their stock is never exposed.
+- `quantityOnHand` is the **sellable** quantity (ERP stock minus local reservations, never negative). `inStock` is `quantityOnHand > 0`.
+- A product without an `Inventory` row is reported with `quantityOnHand: 0`, `lowStockThreshold: 5`, `inStock: false`.
+- Products that are not `ACTIVE` or are soft-deleted return `404` so their stock is never exposed.
+- `erpAvailable` and `reservedQuantity` are not exposed on this endpoint.
 
-#### Errors
-| Status | Code | Reason |
+| Status | Code | Condition |
 |---|---|---|
-| `401` | `UNAUTHORIZED` | Missing / invalid token |
-| `404` | `NOT_FOUND` | Variant does not exist or is not publicly available |
-| `422` | `VALIDATION_ERROR` | `variantId` is not a UUID |
+| `401` | `UNAUTHORIZED` | Missing/invalid token |
+| `404` | `NOT_FOUND` | Product does not exist or is not publicly available |
+| `422` | `VALIDATION_ERROR` | `productId` is not a UUID |
 
----
+### 3.2 Product Movement History (`GET /api/inventory/products/:productId/movements`)
 
-### 3.2 Adjust Stock (`PATCH /api/inventory/variants/:variantId/adjust`)
-
-#### Request
 ```http
-PATCH /api/inventory/variants/01923e38-1234-7abc-8901-abcdef012345/adjust
-Authorization: Bearer <admin-jwt-access-token>
-Content-Type: application/json
+GET /api/inventory/products/01923e30-0000-7000-8000-00000000p001/movements?page=1&limit=20
+Authorization: Bearer <admin-token>
 ```
 
-```json
-{
-  "quantity": 15,
-  "movementType": "RESTOCK",
-  "note": "Supplier delivery #1042"
-}
-```
-
-| Field | Type | Rules |
-|---|---|---|
-| `quantity` | integer | Non-zero, `|quantity| ≤ 1,000,000`. Must be **positive** for `RESTOCK` and `RETURN`. For `ADJUSTMENT` it is a **signed delta** (e.g. `-4` removes 4 units). |
-| `movementType` | string | `RESTOCK` \| `ADJUSTMENT` \| `RETURN` |
-| `note` | string? | 1–255 characters |
-
-Correction example (remove 4 damaged units):
-```json
-{ "quantity": -4, "movementType": "ADJUSTMENT", "note": "Damaged in warehouse" }
-```
-
-#### Response (`200 OK`)
-```json
-{
-  "success": true,
-  "message": "Stock adjusted successfully",
-  "data": {
-    "inventory": {
-      "variantId": "01923e38-1234-7abc-8901-abcdef012345",
-      "quantityOnHand": 25,
-      "lowStockThreshold": 5,
-      "inStock": true
-    },
-    "movement": {
-      "id": "01923e40-aaaa-7bbb-8ccc-dddddddddddd",
-      "variantId": "01923e38-1234-7abc-8901-abcdef012345",
-      "type": "RESTOCK",
-      "quantityDelta": 15,
-      "quantityAfter": 25,
-      "orderId": null,
-      "performedBy": "01923e11-0000-7000-8000-000000000001",
-      "note": "Supplier delivery #1042",
-      "createdAt": "2026-09-28T13:20:00.000Z"
-    }
-  }
-}
-```
-
-`performedBy` is always the ID of the authenticated admin who made the change.
-
-#### Errors
-| Status | Code | Reason |
-|---|---|---|
-| `400` | `BAD_REQUEST` | Resulting stock would be negative, or the variant is inactive / archived / deleted |
-| `401` | `UNAUTHORIZED` | Missing / invalid token |
-| `403` | `FORBIDDEN` | Caller is not `ADMIN` / `SUPER_ADMIN` |
-| `404` | `NOT_FOUND` | Variant does not exist |
-| `409` | `CONFLICT` | Inventory was modified concurrently — retry the request |
-| `422` | `VALIDATION_ERROR` | Invalid body or `variantId` |
-
----
-
-### 3.3 Variant Movement History (`GET /api/inventory/variants/:variantId/movements`)
-
-#### Request
-```http
-GET /api/inventory/variants/01923e38-1234-7abc-8901-abcdef012345/movements?page=1&limit=20
-Authorization: Bearer <admin-jwt-access-token>
-```
-
-| Query | Default | Rules |
-|---|---|---|
-| `page` | `1` | integer ≥ 1 |
-| `limit` | `20` | integer 1–100 |
-
-#### Response (`200 OK`)
 ```json
 {
   "success": true,
@@ -162,57 +84,54 @@ Authorization: Bearer <admin-jwt-access-token>
   "data": {
     "items": [
       {
-        "id": "01923e40-aaaa-7bbb-8ccc-dddddddddddd",
-        "variantId": "01923e38-1234-7abc-8901-abcdef012345",
-        "type": "RESTOCK",
-        "quantityDelta": 15,
-        "quantityAfter": 25,
-        "orderId": null,
-        "performedBy": "01923e11-0000-7000-8000-000000000001",
-        "note": "Supplier delivery #1042",
-        "createdAt": "2026-09-28T13:20:00.000Z"
+        "id": "01923f20-0000-7000-8000-00000000m002",
+        "productId": "01923e30-0000-7000-8000-00000000p001",
+        "type": "ORDER_CANCELLED",
+        "quantityDelta": 2,
+        "quantityAfter": 10,
+        "orderId": "01923f10-0000-7000-8000-00000000o001",
+        "performedBy": "01923e10-0000-7000-8000-00000000u001",
+        "note": "Order ORE-20260928-1A2B3C4D cancelled",
+        "createdAt": "2026-09-28T14:00:00.000Z"
       }
     ],
-    "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+    "pagination": { "page": 1, "limit": 20, "total": 2, "totalPages": 1 }
   }
 }
 ```
 
-Items are sorted newest first. History is available for any existing variant (including inactive ones).
+Items are newest first. `quantityDelta` is the change of the **sellable** quantity (`SALE` is negative, `ORDER_CANCELLED` positive) and `quantityAfter` is the sellable quantity after the change. History is available for any existing product, including inactive ones.
 
 ---
 
 ## 4. Movement Types
 
-Uses the existing Prisma enum `InventoryMovementType`:
+The `InventoryMovementType` enum keeps its legacy values (it is a DB enum), but the application only creates two:
 
 | Type | Effect | Source |
 |---|---|---|
-| `RESTOCK` | `+quantity` | Admin via adjust endpoint |
-| `RETURN` | `+quantity` | Admin via adjust endpoint |
-| `ADJUSTMENT` | `±quantity` (signed manual correction) | Admin via adjust endpoint |
-| `SALE` | `−quantity` | Internal only (`InventoryService.applyStockMovement`) — for the future Orders module |
-| `ORDER_CANCELLED` | `+quantity` | Internal only (`InventoryService.applyStockMovement`) — for the future Orders module |
+| `SALE` | Reserves stock: `reservedQuantity += quantity`. Fails with `409` when `quantity` exceeds the sellable quantity. | Order creation (`InventoryService.applyStockMovement`) |
+| `ORDER_CANCELLED` | Releases a reservation: `reservedQuantity −= quantity`, floored at 0. | Order cancellation |
+| `RESTOCK`, `ADJUSTMENT`, `RETURN` | **Not created by any API or service.** `applyStockMovement` rejects them with `400`. | — |
 
-`SALE` and `ORDER_CANCELLED` are rejected by the adjust endpoint (`422`); they can only be applied from backend code, where `orderId` can be linked to the movement.
+Reservations placed by an order are released only by cancelling the order. Releasing them when INBUCO confirms the order is planned for phase 2 (webhooks).
 
 ---
 
 ## 5. Business Rules
 
-1. **Variant validation** — the variant must exist. Stock changes are rejected for inactive variants and for archived or deleted products. Variants of `DRAFT` products may be stocked before launch.
-2. **Availability visibility** — stock is exposed only for active variants of `ACTIVE`, non-deleted products.
-3. **No negative stock** — any change resulting in `quantityOnHand < 0` is rejected (`400`). For `SALE`, selling more than available returns `409 CONFLICT` with `{ available, requested }` details.
-4. **Atomicity** — the inventory update and the `InventoryMovement` insert run inside one Prisma interactive transaction; if either fails, nothing is persisted.
-5. **Concurrency safety** — the quantity update is conditional on the value read inside the transaction (`WHERE quantity_on_hand = <read value>`). If another operation changed the stock in between, the request fails with `409` instead of silently overwriting it.
-6. **Lazy inventory records** — if a variant has no `Inventory` row, it is created with quantity `0` on its first stock movement.
-7. **Full audit trail** — every quantity change creates an `InventoryMovement` with `quantityDelta`, `quantityAfter`, `performedBy` (authenticated admin ID for manual changes), optional `orderId` and `note`.
+1. **ERP owns stock** — `Inventory.erpAvailable` is written only by the synchronisation. Application code only writes `reservedQuantity`; a changed ERP quantity never restores or removes a reservation.
+2. **Product validation** — reserving requires an `ACTIVE`, non-deleted product (`400` otherwise). Releasing is always allowed.
+3. **No overselling** — a reservation larger than the sellable quantity returns `409 CONFLICT` with `{ available, requested }`.
+4. **Atomicity** — the reservation update and its `InventoryMovement` insert run in one Prisma transaction (or the caller's transaction, e.g. order creation); if either fails nothing is persisted.
+5. **Concurrency safety** — the update is conditional on the reserved quantity read inside the transaction. A concurrent change fails the request with `409` instead of overwriting it.
+6. **Lazy records** — a product without an `Inventory` row gets one (zero stock) the first time a release is applied. A reservation on such a product fails with `409` (nothing is sellable).
+7. **Branch stock** — `InventoryService.getBranchStock(productId)` returns `[{ branchId, name, erpAvailable }]` from `ProductBranchStock`. `InventoryService.assertBranchCanFulfil(branchId, lines)` is used by the orders module when a pickup branch is assigned or confirmed: for every product that has branch stock rows, the branch must have at least the requested quantity (`409` otherwise). Products without branch rows are not checked.
 
 ---
 
 ## 6. Security
 
 - All routes require a valid Bearer token (`401` otherwise); suspended or deleted users are rejected by the `authenticate` middleware.
-- Stock modification and movement history require `requireRole('ADMIN', 'SUPER_ADMIN')`; `CUSTOMER` receives `403`.
-- The role check runs before body validation, so non-admins cannot probe validation rules.
-- Responses contain only the documented fields — no product internals or user details besides the `performedBy` ID (admin-only endpoints).
+- Movement history requires `requireRole('ADMIN', 'SUPER_ADMIN')` plus the `INVENTORY_VIEW` permission; `CUSTOMER` receives `403`.
+- Responses contain only the documented fields.

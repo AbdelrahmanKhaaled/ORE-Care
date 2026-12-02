@@ -16,34 +16,26 @@ const checkoutCartSelect = {
     select: {
       id: true,
       quantity: true,
-      variant: {
+      product: {
         select: {
           id: true,
+          name: true,
           sku: true,
+          erpExternalId: true,
           sizeValue: true,
           sizeUnit: true,
-          price: true,
+          regularPrice: true,
+          salePrice: true,
           compareAtPrice: true,
-          discountType: true,
-          discountValue: true,
-          discountStartDate: true,
-          discountEndDate: true,
-          isActive: true,
-          inventory: { select: { quantityOnHand: true } },
-          product: {
-            select: {
-              id: true,
-              name: true,
-              status: true,
-              deletedAt: true,
-              keyIngredient: true,
-              brand: { select: { name: true } },
-              images: {
-                select: { url: true },
-                orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
-                take: 1,
-              },
-            },
+          status: true,
+          deletedAt: true,
+          keyIngredient: true,
+          inventory: { select: { erpAvailable: true, reservedQuantity: true } },
+          brand: { select: { name: true } },
+          images: {
+            select: { url: true },
+            orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+            take: 1,
           },
         },
       },
@@ -88,6 +80,7 @@ export const orderDetailSelect = {
   subtotalAmount: true,
   discountAmount: true,
   deliveryFee: true,
+  codFee: true,
   couponCode: true,
   couponRedemption: { select: { discountAmount: true } },
   loyaltyPointsRedeemed: true,
@@ -111,7 +104,6 @@ export const orderDetailSelect = {
       id: true,
       productId: true,
       product: { select: { erpExternalId: true } },
-      variantId: true,
       productName: true,
       brandName: true,
       sku: true,
@@ -343,6 +335,18 @@ export class OrdersRepository {
       lastError: 'ERP accepted the order, but local confirmation failed. Retry the same order; ERP will not be resubmitted.',
     } });
     return result.count > 0;
+  }
+
+  /** Stores INBUCO's order.confirmed data on the order's ERP submission (created if the row is missing). */
+  async recordErpConfirmation(orderId: string, data: { confirmedAt: Date; invoice: Prisma.InputJsonValue | null }, db: OrdersDbClient): Promise<void> {
+    const fields = { erpConfirmedAt: data.confirmedAt, ...(data.invoice !== null && { erpInvoice: data.invoice }) };
+    await db.erpOrderSubmission.upsert({ where: { orderId }, create: { orderId, status: 'SUCCEEDED', ...fields }, update: fields });
+  }
+
+  /** Stores INBUCO's order.cancelled data on the order's ERP submission (created if the row is missing). */
+  async recordErpCancellation(orderId: string, data: { cancelledAt: Date; reason: string | null }, db: OrdersDbClient): Promise<void> {
+    const fields = { erpCancelledAt: data.cancelledAt, erpCancelReason: data.reason };
+    await db.erpOrderSubmission.upsert({ where: { orderId }, create: { orderId, ...fields }, update: fields });
   }
 
   async clearErpError(orderId: string, db: OrdersDbClient): Promise<void> {

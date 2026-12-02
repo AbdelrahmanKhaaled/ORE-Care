@@ -17,7 +17,7 @@ import {
   type Row,
   seedAddress,
   seedUser,
-  seedVariant,
+  seedProduct,
 } from '../orders/orders.test-helpers.js';
 
 describe('Loyalty points', () => {
@@ -39,7 +39,7 @@ describe('Loyalty points', () => {
   };
 
   const cartOf = (userId: string, price: string, quantity = 1, compareAtPrice: string | null = null) => {
-    addToCart(db, userId, seedVariant(db, { price, compareAtPrice, stock: 50 }), quantity);
+    addToCart(db, userId, seedProduct(db, { price, compareAtPrice, stock: 50 }), quantity);
   };
 
   const preview = (body: Record<string, unknown>, token = customer.token) =>

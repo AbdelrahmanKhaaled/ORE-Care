@@ -39,9 +39,6 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
   return patch<OrderDetail>(`/admin/orders/${id}/status`, input);
 }
 
-export function getPickupBranches() {
-  return get<Array<{ id: string; name: string; addressLine: string }>>("/orders/admin/pickup-branches");
-}
 export function savePickup(id: string, branchId: string, estimatedReadyAt?: string) {
   return put<OrderDetail>(`/orders/${id}/pickup`, { branchId, estimatedReadyAt });
 }

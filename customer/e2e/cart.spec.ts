@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { API_URL, displayName, inStockProducts, type CatalogProduct } from "./support/catalog";
+
 /**
- * Runs against the real backend and seeded catalog (seeded password Customer@123456).
- * `cerave-foaming-facial-cleanser` is seeded with two in-stock sizes (236 ml and 473 ml).
+ * Runs against the real backend (seeded password Customer@123456) and the catalog synced from INBUCO.
+ * Cart lines are per product (no variants); the spec uses two in-stock products from the live catalog.
  */
 const CUSTOMER_PASSWORD = "Customer@123456";
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
-const PRODUCT_SLUG = "cerave-foaming-facial-cleanser";
 
 // The tests share one customer's cart per project, so they run in order.
 test.describe.configure({ mode: "serial" });
@@ -39,22 +39,19 @@ async function cartApi(page: Page, method: "DELETE" | "POST", path: string, body
   );
 }
 
-/** Empties the cart, then adds the seeded cleanser's two sizes. */
-async function seedCart(page: Page, request: Page["request"]) {
+/** Empties the cart, then adds one unit each of two in-stock products (by productId). */
+async function seedCart(page: Page, request: Page["request"]): Promise<[CatalogProduct, CatalogProduct]> {
   await cartApi(page, "DELETE", "/cart/clear");
-  const detail = (await (await request.get(`${API_URL}/catalog/products/${PRODUCT_SLUG}`)).json()) as {
-    data: { variants: { id: string; sizeValue: number }[] };
-  };
-  const [small, large] = [...detail.data.variants].sort((a, b) => a.sizeValue - b.sizeValue);
-  if (!small || !large) throw new Error("Seeded product needs two sizes");
-  await cartApi(page, "POST", "/cart/items", { variantId: small.id, quantity: 1 });
-  await cartApi(page, "POST", "/cart/items", { variantId: large.id, quantity: 1 });
+  const [first, second] = await inStockProducts(request, 2, 2);
+  await cartApi(page, "POST", "/cart/items", { productId: first!.id, quantity: 1 });
+  await cartApi(page, "POST", "/cart/items", { productId: second!.id, quantity: 1 });
+  return [first!, second!];
 }
 
 const cartLink = (page: Page, count: number) =>
   page.getByRole("link", { name: `Cart, ${count} item${count === 1 ? "" : "s"}` }).first();
-const line = (page: Page, size: string) =>
-  page.getByRole("main").getByRole("article").filter({ hasText: size });
+const line = (page: Page, product: CatalogProduct) =>
+  page.getByRole("main").getByRole("article", { name: displayName(product) });
 
 test.describe("cart", () => {
   test("guests are asked to sign in and come back to the cart", async ({ page }, testInfo) => {
@@ -77,22 +74,22 @@ test.describe("cart", () => {
   test("a customer updates quantities, removes and clears with live badges", async ({ page, request }, testInfo) => {
     await signIn(page, cartCustomerPhone(testInfo.project.name));
     await expect(page).toHaveURL(/\/account$/);
-    await seedCart(page, request);
+    const [first, second] = await seedCart(page, request);
 
     await page.goto("/");
     await cartLink(page, 2).click();
     await expect(page).toHaveURL(/\/cart$/);
     await expect(page.getByRole("heading", { level: 1, name: "My cart" })).toBeVisible();
 
-    const small = line(page, "236 ml");
-    await expect(small.getByText("CeraVe", { exact: true })).toBeVisible();
+    const small = line(page, first);
+    if (first.brand) await expect(small.getByText(first.brand.name, { exact: true })).toBeVisible();
     await small.getByRole("button", { name: /Increase quantity/ }).click();
     await expect(small.getByLabel(/Quantity of/)).toHaveValue("2");
     await expect(cartLink(page, 3)).toBeAttached();
     await expect(page.getByRole("region", { name: "Order summary" }).getByText("Subtotal (3 items)")).toBeVisible();
 
-    await line(page, "473 ml").getByRole("button", { name: /^Remove / }).click();
-    await expect(line(page, "473 ml")).toHaveCount(0);
+    await line(page, second).getByRole("button", { name: /^Remove / }).click();
+    await expect(line(page, second)).toHaveCount(0);
     await expect(cartLink(page, 2)).toBeAttached();
 
     await page.getByRole("button", { name: "Clear cart" }).click();
@@ -107,7 +104,7 @@ test.describe("cart", () => {
   test("proceed to checkout keeps the cart and opens checkout", async ({ page, request }, testInfo) => {
     await signIn(page, cartCustomerPhone(testInfo.project.name));
     await expect(page).toHaveURL(/\/account$/);
-    await seedCart(page, request);
+    const [first, second] = await seedCart(page, request);
     await page.goto("/cart");
 
     await page.getByRole("region", { name: "Order summary" }).getByRole("button", { name: "Proceed to checkout" }).click();
@@ -116,8 +113,8 @@ test.describe("cart", () => {
     await page.waitForLoadState("networkidle");
 
     await page.goto("/cart");
-    await expect(line(page, "236 ml")).toBeVisible();
-    await expect(line(page, "473 ml")).toBeVisible();
+    await expect(line(page, first)).toBeVisible();
+    await expect(line(page, second)).toBeVisible();
     await cartApi(page, "DELETE", "/cart/clear");
   });
 });

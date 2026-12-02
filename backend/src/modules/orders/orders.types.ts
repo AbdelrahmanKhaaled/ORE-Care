@@ -40,7 +40,6 @@ export interface OrderReviewSummary {
 export interface OrderItemResponse {
   id: string;
   productId: string | null;
-  variantId: string | null;
   productName: string;
   brandName: string;
   sku: string;
@@ -87,9 +86,15 @@ export interface OrderCouponSnapshot {
 export interface OrderDetailResponse {
   pickup: { branchId: string; branchName: string; branchAddress: string; pickupCode: string;
     estimatedReadyAt: Date | string | null; readyAt: Date | string | null; pickedUpAt: Date | string | null } | null;
-  erpStatus: { status: string; attempts: number; lastError: string | null; acceptedAt: Date | string | null } | null;
+  erpStatus: { status: string; attempts: number; lastError: string | null; acceptedAt: Date | string | null;
+    /** INBUCO's own answer to the latest submission (PROCESSED / FAILED / IGNORED), when one was received. */
+    providerStatus: string | null;
+    /** Outgoing order.cancelled (admin cancelled an INBUCO-accepted order): PROCESSING / SUCCEEDED / FAILED / UNKNOWN. */
+    cancelStatus: string | null; cancelLastError: string | null } | null;
   shipment: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null;
     trackingUrl: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null;
+    /** Admin-entered shipment reference (4 letters + 4 digits). */
+    reference: string | null;
     quote: ShipmentQuoteSummary | null } | null;
   returnRequest: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: Date | string } | null;
   canRequestReturn: boolean;
@@ -103,6 +108,8 @@ export interface OrderDetailResponse {
   discountAmount: number;
   /** Delivery fee charged (after a free-delivery coupon). */
   deliveryFee: number;
+  /** Cash-on-delivery fee (5.00 SAR on delivery COD orders, applied at confirmation); included in totalAmount. */
+  codFee: number;
   /** The coupon as charged when the order was placed; independent of later coupon edits. */
   coupon: OrderCouponSnapshot | null;
   loyaltyPointsRedeemed: number;
@@ -167,7 +174,7 @@ export interface ReorderResponse<TCart = unknown> {
 }
 
 export interface OrderPreviewItem {
-  variantId: string | null;
+  productId: string | null;
   productName: string;
   brandName: string;
   sku: string;

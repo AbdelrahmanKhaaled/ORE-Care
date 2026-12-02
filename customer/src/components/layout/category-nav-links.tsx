@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { NavLink } from "@/config/navigation";
 import { useCategories } from "@/features/catalog/hooks/use-catalog";
 import { categoryHref } from "@/features/catalog/lib/catalog-routes";
+import { displayName } from "@/features/catalog/lib/localized-text";
 
 const ALL_CATEGORIES: NavLink = { label: "All categories", href: "/categories", ready: true };
 
@@ -14,12 +15,12 @@ interface CategoryNavLinksProps {
   limit?: number;
 }
 
-/** `<li>` items for the live categories plus "All categories"; on failure only the latter remains. */
+/** `<li>` items for the top-level ERP categories plus "All categories"; on failure only the latter remains. */
 export function CategoryNavLinks({ className, onNavigate, limit = 6 }: CategoryNavLinksProps) {
   const categories = useCategories();
   const links: NavLink[] = [
     ...(categories.data ?? []).slice(0, limit).map((category) => ({
-      label: category.name,
+      label: displayName(category),
       href: categoryHref(category.slug),
       ready: true,
     })),

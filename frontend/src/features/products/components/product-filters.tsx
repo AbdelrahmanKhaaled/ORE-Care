@@ -30,7 +30,7 @@ export function ProductFilters({
       <SearchInput
         value={value.search}
         onChange={(next) => update("search", next)}
-        placeholder="Search by product name or SKU"
+        placeholder="Search by name, SKU or barcode"
         wrapperClassName="w-full lg:max-w-sm"
       />
 
@@ -42,8 +42,7 @@ export function ProductFilters({
         >
           <option value="">All statuses</option>
           <option value="ACTIVE">Active</option>
-          <option value="DRAFT">Draft</option>
-          <option value="ARCHIVED">Archived</option>
+          <option value="ARCHIVED">Inactive in ERP</option>
         </FilterSelect>
 
         <FilterSelect

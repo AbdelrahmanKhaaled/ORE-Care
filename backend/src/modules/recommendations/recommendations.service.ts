@@ -1,3 +1,4 @@
+import { resolveProductPricing } from '../../common/utils/product-pricing.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { StoredAnalysisOutput } from '../skin-analysis/skin-analysis.types.js';
 import { METRIC_GOAL_CODES, SCORING_RULES } from './recommendation.engine.js';
@@ -146,21 +147,30 @@ function toEngineCandidate(product: CandidateProductRecord): RecommendationCandi
 }
 
 function toRecommendedProduct(product: CandidateProductRecord): RecommendedProduct {
-  const prices = product.variants.map((v) => Number(v.price));
-  const cheapest = [...product.variants].sort((a, b) => Number(a.price) - Number(b.price))[0];
+  const pricing = resolveProductPricing(product);
+  const sellable = Math.max(0, (product.inventory?.erpAvailable ?? 0) - (product.inventory?.reservedQuantity ?? 0));
   return {
     id: product.id,
     name: product.name,
+    nameAr: product.nameAr,
+    nameEn: product.nameEn,
+    sizeValue: product.sizeValue === null || product.sizeValue === undefined ? null : Number(product.sizeValue),
+    sizeUnit: product.sizeUnit ?? null,
     slug: product.slug,
     shortDescription: product.shortDescription,
     keyIngredient: product.keyIngredient,
+    sku: product.sku,
     brand: product.brand,
     categories: product.categories.map((c) => c.category),
     primaryImage: product.images[0]?.url ?? null,
-    minPrice: Math.min(...prices),
-    compareAtPrice: cheapest && cheapest.compareAtPrice !== null ? Number(cheapest.compareAtPrice) : null,
-    hasMultipleVariants: product.variants.length > 1,
-    inStock: product.variants.some((v) => (v.inventory?.quantityOnHand ?? 0) > 0),
+    price: pricing.price,
+    regularPrice: pricing.regularPrice,
+    salePrice: pricing.salePrice,
+    compareAtPrice: pricing.compareAtPrice,
+    onSale: pricing.onSale,
+    currency: product.currency,
+    inStock: sellable > 0,
+    availableQuantity: sellable,
     ratingAvg: Number(product.ratingAvg),
     ratingCount: product.ratingCount,
   };

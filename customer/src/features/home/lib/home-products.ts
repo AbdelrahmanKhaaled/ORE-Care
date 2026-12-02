@@ -1,4 +1,6 @@
 import { searchHref } from "@/features/catalog/lib/catalog-routes";
+import { displayName } from "@/features/catalog/lib/localized-text";
+import { effectiveCompareAtPrice } from "@/features/catalog/lib/pricing";
 import { discountPercent } from "@/lib/format";
 import type { CategorySummary, ProductListItem, ProductQuery } from "@/types/catalog";
 
@@ -30,7 +32,7 @@ export function featuredTabs(categories: CategorySummary[] | undefined): Feature
     },
     ...(categories ?? []).slice(0, HOME_CATEGORY_TABS).map((category) => ({
       id: `category-${category.slug}`,
-      label: category.name,
+      label: displayName(category),
       query: { page: 1, limit: HOME_FEATURED_SIZE, sort: "popularity" as const, category: category.slug },
       viewAllHref: searchHref({ sort: "popularity", category: category.slug }),
     })),
@@ -46,6 +48,6 @@ export function pickFeatured(products: ProductListItem[], size = HOME_FEATURED_S
 
 /** The deepest real saving in the list, or null when nothing is discounted. */
 export function bestDiscount(products: ProductListItem[]): number | null {
-  const best = Math.max(0, ...products.map((product) => discountPercent(product.price, product.compareAtPrice) ?? 0));
+  const best = Math.max(0, ...products.map((product) => discountPercent(product.price, effectiveCompareAtPrice(product)) ?? 0));
   return best > 0 ? best : null;
 }

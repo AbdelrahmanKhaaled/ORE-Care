@@ -39,7 +39,7 @@ export function createCartRoutes(
    * @openapi
    * /cart/items:
    *   post:
-   *     summary: Add a product variant to the cart (increases quantity if already present)
+   *     summary: Add a product to the cart (increases quantity if already present)
    *     tags: [Cart]
    *     security:
    *       - BearerAuth: []
@@ -49,9 +49,9 @@ export function createCartRoutes(
    *         application/json:
    *           schema:
    *             type: object
-   *             required: [variantId, quantity]
+   *             required: [productId, quantity]
    *             properties:
-   *               variantId:
+   *               productId:
    *                 type: string
    *                 format: uuid
    *               quantity:
@@ -66,7 +66,7 @@ export function createCartRoutes(
    *       401:
    *         description: Unauthorized
    *       404:
-   *         description: Variant not found or not available
+   *         description: Product not found or not available
    *       409:
    *         description: Insufficient stock
    *       422:
@@ -123,7 +123,7 @@ export function createCartRoutes(
    *       401:
    *         description: Unauthorized
    *       404:
-   *         description: Cart item not found in the user's cart, or variant no longer available
+   *         description: Cart item not found in the user's cart, or product no longer available
    *       409:
    *         description: Insufficient stock
    *       422:

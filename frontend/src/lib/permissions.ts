@@ -2,23 +2,20 @@ import { ADMIN_ROLES, type AdminRole } from "@/lib/constants";
 
 /**
  * UI permission names mapped to the backend permission codes they require
- * (see the backend permission catalog). `null` means SUPER_ADMIN only: no
- * code can grant it to an ADMIN.
+ * (see the backend permission catalog). An array means "any of these codes".
+ * `null` means SUPER_ADMIN only: no code can grant it to an ADMIN.
+ *
+ * Products, categories, brands, branches and stock are owned by INBUCO ERP, so
+ * there are no create/delete or stock-adjust permissions in the UI any more;
+ * `products.update` only covers the local enrichment fields.
  */
 export const PERMISSION_CODES = {
   "dashboard.view": "DASHBOARD_VIEW",
   "products.view": "PRODUCTS_VIEW",
-  "products.create": "PRODUCTS_CREATE",
   "products.update": "PRODUCTS_UPDATE",
-  "products.delete": "PRODUCTS_DELETE",
   "categories.view": "CATEGORIES_VIEW",
-  "categories.create": "CATEGORIES_CREATE",
-  "categories.update": "CATEGORIES_UPDATE",
-  "categories.delete": "CATEGORIES_DELETE",
   "brands.view": "BRANDS_VIEW",
-  "brands.create": "BRANDS_CREATE",
-  "brands.update": "BRANDS_UPDATE",
-  "brands.delete": "BRANDS_DELETE",
+  "branches.view": ["INVENTORY_VIEW", "ORDERS_VIEW"],
   "banners.view": "BANNERS_VIEW",
   "banners.create": "BANNERS_CREATE",
   "banners.update": "BANNERS_UPDATE",
@@ -27,7 +24,6 @@ export const PERMISSION_CODES = {
   "orders.update": "ORDERS_UPDATE_STATUS",
   "orders.cancel": "ORDERS_UPDATE_STATUS",
   "inventory.view": "INVENTORY_VIEW",
-  "inventory.update": "INVENTORY_ADJUST",
   "users.view": "USERS_VIEW",
   "users.update": "USERS_UPDATE",
   "users.manage_admins": null,
@@ -39,7 +35,9 @@ export const PERMISSION_CODES = {
   "coupons.update": "COUPONS_UPDATE",
   "analytics.view": "ANALYTICS_VIEW",
   "audit.view": "AUDIT_VIEW",
-} as const satisfies Record<string, string | null>;
+  "erp.view": "ERP_VIEW",
+  "erp.sync": "ERP_SYNC",
+} as const satisfies Record<string, string | readonly string[] | null>;
 
 export type Permission = keyof typeof PERMISSION_CODES;
 
@@ -61,8 +59,8 @@ export function hasRole(role: string | null | undefined, ...allowed: AdminRole[]
 
 /**
  * UI check only; the backend authorizes every request on its own.
- * SUPER_ADMIN always passes. ADMIN passes only with the mapped code assigned;
- * unknown (`null`) permissions deny. Any other role is denied.
+ * SUPER_ADMIN always passes. ADMIN passes only with (one of) the mapped code(s)
+ * assigned; unknown (`null`) permissions deny. Any other role is denied.
  */
 export function hasPermission(
   role: string | null | undefined,
@@ -71,6 +69,7 @@ export function hasPermission(
 ): boolean {
   if (role === "SUPER_ADMIN") return true;
   if (role !== "ADMIN" || !permissions) return false;
-  const code = PERMISSION_CODES[permission];
-  return code !== null && permissions.codes.has(code);
+  const code: string | readonly string[] | null = PERMISSION_CODES[permission];
+  if (code === null) return false;
+  return typeof code === "string" ? permissions.codes.has(code) : code.some((c) => permissions.codes.has(c));
 }

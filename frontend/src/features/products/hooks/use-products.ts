@@ -1,16 +1,14 @@
 "use client";
 
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   getProducts,
   getProductById,
-  deleteProduct,
   getSkinTypes,
   getSkinConcerns,
   getBeautyGoals,
   type ProductListQuery,
 } from "@/services/api/products.api";
-import { notifyError, notifySuccess } from "@/lib/notify";
 import { adminKeys } from "@/lib/query-keys";
 import type { PaginatedResult, ProductSummary, ProductDetail, SkinOption } from "@/types/admin";
 
@@ -42,22 +40,5 @@ export function useSkinOptions(kind: keyof typeof SKIN_OPTION_FETCHERS) {
     queryKey: [...adminKeys.all, "skin-options", kind],
     queryFn: SKIN_OPTION_FETCHERS[kind],
     staleTime: Infinity,
-  });
-}
-
-export function useDeleteProduct() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => deleteProduct(id),
-    onSuccess: (_data, id) => {
-      notifySuccess("Product deleted");
-      queryClient.removeQueries({ queryKey: adminKeys.products.detail(id) });
-      queryClient.invalidateQueries({ queryKey: adminKeys.products.all });
-      queryClient.invalidateQueries({ queryKey: adminKeys.inventory.all });
-      queryClient.invalidateQueries({ queryKey: adminKeys.dashboard() });
-    },
-    onError: (error) => {
-      notifyError(error, "The product couldn't be deleted. Please try again.");
-    },
   });
 }

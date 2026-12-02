@@ -20,8 +20,8 @@ import {
   type Row,
   seedAddress,
   seedCoupon,
+  seedProduct,
   seedUser,
-  seedVariant,
 } from '../orders/orders.test-helpers.js';
 
 const SECOND = 1000;
@@ -49,8 +49,8 @@ describe('Admin – abandoned carts', () => {
     return { Authorization: `Bearer ${token}` };
   };
 
-  const addItem = (userId: string, variantId: string, quantity = 1) =>
-    request(app).post('/api/cart/items').set(auth(userId)).send({ variantId, quantity });
+  const addItem = (userId: string, productId: string, quantity = 1) =>
+    request(app).post('/api/cart/items').set(auth(userId)).send({ productId, quantity });
   const cartRow = (userId: string) => db.state.carts.find((c) => c.userId === userId) as Row;
   const list = (query = '', userId = admin.id) => request(app).get(`/api/admin/carts/abandoned${query}`).set(auth(userId));
   const detail = (cartId: string, userId = admin.id) =>
@@ -72,8 +72,8 @@ describe('Admin – abandoned carts', () => {
     superAdmin = seedUser(db, 'SUPER_ADMIN', 'Owner');
     db.grants.push({ userId: admin.id, code: 'CARTS_VIEW' });
     (db.state.users.find((u) => u.id === customer.id) as Row).email = 'sarah.nour@example.com';
-    serum = seedVariant(db, { price: '250.50', stock: 10, name: 'Hydrating Serum' });
-    cleanser = seedVariant(db, { price: '99.99', stock: 5, name: 'Gentle Cleanser' });
+    serum = seedProduct(db, { price: '250.50', stock: 10, name: 'Hydrating Serum' });
+    cleanser = seedProduct(db, { price: '99.99', stock: 5, name: 'Gentle Cleanser' });
   });
 
   afterEach(() => {
@@ -84,8 +84,8 @@ describe('Admin – abandoned carts', () => {
   // Timer: reorder and coupons
   // ===========================================================================
   describe('last product addition', () => {
-    const deliveredOrderOf = async (userId: string, variantId: string, quantity: number) => {
-      await addItem(userId, variantId, quantity).expect(200);
+    const deliveredOrderOf = async (userId: string, productId: string, quantity: number) => {
+      await addItem(userId, productId, quantity).expect(200);
       const order = await placeOrder(userId);
       expect(order.status).toBe(201);
       (db.state.orders.find((o) => o.id === order.body.data.id) as Row).status = OrderStatus.DELIVERED;
@@ -108,16 +108,17 @@ describe('Admin – abandoned carts', () => {
     it('stays when a reorder cannot add anything', async () => {
       const orderId = await deliveredOrderOf(customer.id, serum, 2);
       moveClockTo(MINUTE);
-      await addItem(customer.id, serum, 10).expect(200);
+      // The placed order reserved 2 of the 10 units, so 8 are sellable and the cart is filled to that limit.
+      await addItem(customer.id, serum, 8).expect(200);
 
       moveClockTo(2 * MINUTE);
       const atStockLimit = await reorder(orderId);
-      (db.state.variants.find((v) => v.id === serum) as Row).isActive = false;
+      (db.state.products.find((p) => p.id === serum) as Row).status = 'ARCHIVED';
       const unavailable = await reorder(orderId);
 
       expect(atStockLimit.status).toBe(409);
       expect(unavailable.status).toBe(409);
-      expect(db.state.cartItems.find((i) => i.variantId === serum)?.quantity).toBe(10);
+      expect(db.state.cartItems.find((i) => i.productId === serum)?.quantity).toBe(8);
       expect(cartRow(customer.id).lastActivityAt).toEqual(at(MINUTE));
     });
 
@@ -218,19 +219,13 @@ describe('Admin – abandoned carts', () => {
   // ===========================================================================
   describe('GET /api/admin/carts/abandoned', () => {
     it('returns the customer, counts, value at today\'s prices and the abandonment times', async () => {
-      const onSale = seedVariant(db, { price: '80.00', compareAtPrice: '100.00', stock: 10, name: 'Night Cream' });
-      // An expired discount: today's price falls back to the regular price (100), as the cart and checkout charge.
-      Object.assign(db.state.variants.find((v) => v.id === onSale) as Row, {
-        discountType: 'PERCENTAGE',
-        discountValue: '20.00',
-        discountStartDate: at(-10 * HOUR),
-        discountEndDate: at(-HOUR),
-      });
+      // ERP sale price: today's price is the sale price (80), compared against the regular price (100).
+      const onSale = seedProduct(db, { price: '100.00', salePrice: '80.00', stock: 10, name: 'Night Cream' });
       await addItem(customer.id, serum, 2).expect(200);
       await addItem(customer.id, cleanser, 3).expect(200);
       moveClockTo(MINUTE);
       await addItem(customer.id, onSale, 1).expect(200);
-      (db.state.variants.find((v) => v.id === cleanser) as Row).isActive = false;
+      (db.state.products.find((p) => p.id === cleanser) as Row).status = 'ARCHIVED';
 
       moveClockTo(MINUTE + HOUR);
       const res = await list();
@@ -249,8 +244,8 @@ describe('Admin – abandoned carts', () => {
           },
           itemCount: 3,
           totalUnits: 6,
-          // 2 × 250.50 + 3 × 99.99 (deactivated, still in the cart) + 1 × 100.00
-          currentSubtotal: 900.97,
+          // 2 × 250.50 + 3 × 99.99 (inactive in ERP, still in the cart) + 1 × 80.00
+          currentSubtotal: 880.97,
           unavailableItemCount: 1,
           currency: 'SAR',
           lastActivityAt: at(MINUTE).toISOString(),
@@ -308,7 +303,7 @@ describe('Admin – abandoned carts', () => {
       await addItem(customer.id, serum, 2).expect(200);
       await addItem(customer.id, cleanser, 1).expect(200);
       await request(app).post('/api/cart/coupon').set(auth(customer.id)).send({ code: coupon.code }).expect(200);
-      (db.state.inventories.find((i) => i.variantId === cleanser) as Row).quantityOnHand = 0;
+      (db.state.inventories.find((i) => i.productId === cleanser) as Row).erpAvailable = 0;
       const cartId = cartRow(customer.id).id as string;
 
       moveClockTo(HOUR);
@@ -335,10 +330,9 @@ describe('Admin – abandoned carts', () => {
       });
       expect(data.items).toEqual([
         {
-          productId: expect.any(String),
+          productId: serum,
           productName: 'Hydrating Serum',
           brand: { id: 'brand-1', name: 'ORÈ Labs' },
-          variantId: serum,
           sku: expect.stringMatching(/^SKU-/),
           sizeValue: 30,
           sizeUnit: 'ML',
@@ -352,8 +346,8 @@ describe('Admin – abandoned carts', () => {
           unavailableReason: null,
         },
         expect.objectContaining({
+          productId: cleanser,
           productName: 'Gentle Cleanser',
-          variantId: cleanser,
           quantity: 1,
           unitPrice: 99.99,
           lineSubtotal: 99.99,
@@ -446,7 +440,7 @@ describe('Admin – abandoned carts', () => {
       const fixed = new Date('2030-01-01T08:30:00.000Z');
       const cart = createCartModule({ database: db as unknown as PrismaClient, now: () => fixed });
 
-      await cart.service.addItem(customer.id, { variantId: serum, quantity: 1 });
+      await cart.service.addItem(customer.id, { productId: serum, quantity: 1 });
 
       expect(cartRow(customer.id).lastActivityAt).toEqual(fixed);
     });
@@ -456,14 +450,14 @@ describe('Admin – abandoned carts', () => {
   // Atomicity
   // ===========================================================================
   describe('atomic product additions', () => {
-    it('keeps the line and the timestamp together when a concurrent request already added the variant', async () => {
+    it('keeps the line and the timestamp together when a concurrent request already added the product', async () => {
       await addItem(customer.id, cleanser, 1).expect(200);
       const cart = cartRow(customer.id);
-      // Another request inserts the same variant between this request's lookup and its write.
+      // Another request inserts the same product between this request's lookup and its write.
       const lookup = db.cartItem.findUnique.getMockImplementation()!;
       db.cartItem.findUnique.mockImplementationOnce(async (args: Row) => {
         const found = await lookup(args);
-        db.state.cartItems.push({ id: generateUuidV7(), cartId: cart.id, variantId: serum, quantity: 1, createdAt: new Date() });
+        db.state.cartItems.push({ id: generateUuidV7(), cartId: cart.id, productId: serum, quantity: 1, createdAt: new Date() });
         return found;
       });
 
@@ -471,7 +465,7 @@ describe('Admin – abandoned carts', () => {
       const res = await addItem(customer.id, serum, 2);
 
       expect(res.status).toBe(409);
-      expect(db.state.cartItems.filter((i) => i.variantId === serum)).toEqual([expect.objectContaining({ quantity: 1 })]);
+      expect(db.state.cartItems.filter((i) => i.productId === serum)).toEqual([expect.objectContaining({ quantity: 1 })]);
       expect(cart.lastActivityAt).toEqual(t0);
     });
   });

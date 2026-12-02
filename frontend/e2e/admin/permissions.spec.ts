@@ -37,7 +37,10 @@ const FORBIDDEN_POOL: Record<string, { path: string; api: string }> = {
   analytics: { path: "/analytics", api: "/admin/analytics" },
   audit: { path: "/audit-logs", api: "/admin/audit-logs" },
   // The brand list is a product-screen lookup; the brand detail still needs BRANDS_VIEW.
-  brands: { path: "/brands/create", api: "/admin/brands/00000000-0000-7000-8000-000000000000" },
+  brands: { path: "/brands", api: "/admin/brands/00000000-0000-7000-8000-000000000000" },
+  // Branches are readable with ORDERS_VIEW or INVENTORY_VIEW.
+  branches: { path: "/branches", api: "/admin/branches" },
+  erp: { path: "/erp-sync", api: "/admin/erp/status" },
 };
 
 function forbiddenExcept(...keep: string[]) {
@@ -78,20 +81,24 @@ const SCENARIOS: Scenario[] = [
     allowed: { path: "/products", api: "/admin/products" },
     forbidden: [
       ...forbiddenExcept("products"),
-      { path: "/products/create", api: "/admin/categories/00000000-0000-7000-8000-000000000000" },
+      { path: "/categories", api: "/admin/categories/00000000-0000-7000-8000-000000000000" },
     ],
-    check: async (page) => {
-      await expect(page.getByRole("link", { name: "Create product" })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: /^Edit / })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: /^Archive / })).toHaveCount(0);
+    check: async (page, ids) => {
+      await expect(page.getByText("Managed by INBUCO").first()).toBeVisible();
+      await expect(page.getByRole("link", { name: /create product/i })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /delete/i })).toHaveCount(0);
+      await page.goto(`/products/${ids.product}`);
+      await settle(page);
+      await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+      await expect(page.getByText("Local details")).toBeVisible();
     },
   },
   {
     name: "Orders only (view)",
     codes: ["ORDERS_VIEW"],
-    sidebar: ["Orders"],
+    sidebar: ["Branches", "Orders"],
     allowed: { path: "/orders", api: "/admin/orders" },
-    forbidden: forbiddenExcept("orders"),
+    forbidden: forbiddenExcept("orders", "branches"),
     check: async (page, ids) => {
       await page.goto(`/orders/${ids.pendingOrder}`);
       await settle(page);
@@ -101,14 +108,16 @@ const SCENARIOS: Scenario[] = [
   {
     name: "Inventory only (view)",
     codes: ["INVENTORY_VIEW"],
-    sidebar: ["Inventory"],
+    sidebar: ["Inventory", "Branches"],
     allowed: { path: "/inventory", api: "/admin/inventory" },
-    forbidden: forbiddenExcept("inventory"),
+    forbidden: forbiddenExcept("inventory", "branches"),
     check: async (page, ids) => {
-      await expect(page.getByRole("button", { name: /^Adjust stock/ })).toHaveCount(0);
-      await page.goto(`/inventory/${ids.variant}`);
+      await expect(page.getByRole("columnheader", { name: "Reserved (local)" })).toBeVisible();
+      await expect(page.getByRole("button", { name: /adjust/i })).toHaveCount(0);
+      await page.goto(`/inventory/${ids.inventory}`);
       await settle(page);
-      await expect(page.getByRole("button", { name: /adjust stock/i })).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Reservation history" })).toBeVisible();
+      await expect(page.getByRole("button", { name: /adjust/i })).toHaveCount(0);
     },
   },
   {
@@ -119,6 +128,17 @@ const SCENARIOS: Scenario[] = [
     forbidden: forbiddenExcept("reviews"),
     check: async (page) => {
       await expect(page.getByRole("button", { name: /^(Hide|Publish) review by/ })).toHaveCount(0);
+    },
+  },
+  {
+    name: "ERP sync (view only)",
+    codes: ["ERP_VIEW"],
+    sidebar: ["ERP Sync"],
+    allowed: { path: "/erp-sync", api: "/admin/erp/status" },
+    forbidden: forbiddenExcept("erp"),
+    check: async (page) => {
+      await expect(page.getByRole("region", { name: "Recent synchronisation runs" })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^(Full|Incremental|Stock-only) sync$/ })).toHaveCount(0);
     },
   },
   {
@@ -144,7 +164,8 @@ test.describe("Restricted ADMIN permissions (real API)", () => {
     await ensurePendingOrders(superAdmin, 1);
     ids.customer = (await superAdmin.data("/admin/users?role=CUSTOMER&limit=1")).items[0].id;
     ids.pendingOrder = (await superAdmin.data("/admin/orders?status=PENDING&limit=1")).items[0].id;
-    ids.variant = (await superAdmin.data("/admin/inventory?limit=1")).items[0].variantId;
+    ids.inventory = (await superAdmin.data("/admin/inventory?limit=1")).items[0].productId;
+    ids.product = (await superAdmin.data("/admin/products?limit=1")).items[0].id;
   });
 
   test.afterAll(async () => {

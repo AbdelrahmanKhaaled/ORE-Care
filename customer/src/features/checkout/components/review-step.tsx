@@ -60,14 +60,14 @@ export function ReviewStep({
         <ul className="flex flex-col gap-3">
           {preview.items.map((item, index) => (
             <li
-              key={item.variantId ?? `${item.sku}-${index}`}
+              key={item.productId ?? `${item.sku}-${index}`}
               className="flex items-center gap-3.5 rounded-panel border border-line bg-surface p-3 shadow-soft sm:gap-4"
             >
               <span className="relative size-18 shrink-0 overflow-hidden rounded-card bg-lavender sm:size-20">
                 <CatalogImage src={item.imageUrl} alt="" sizes="80px" eager={index < 3} />
               </span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="truncate text-xs font-semibold tracking-wide text-muted uppercase">{item.brandName}</span>
+                {item.brandName ? <span className="truncate text-xs font-semibold tracking-wide text-muted uppercase">{item.brandName}</span> : null}
                 <span className="line-clamp-2 text-[0.9375rem] leading-snug font-bold text-ink">{item.productName}</span>
                 <span className="text-xs text-muted">
                   {[item.sizeLabel, `SKU ${item.sku}`].filter(Boolean).join(" • ")}

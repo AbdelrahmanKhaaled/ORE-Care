@@ -22,7 +22,7 @@ import {
   type Row,
   seedAddress,
   seedUser,
-  seedVariant,
+  seedProduct,
 } from './orders.test-helpers.js';
 
 describe('Orders Module Integration Tests', () => {
@@ -32,19 +32,23 @@ describe('Orders Module Integration Tests', () => {
   let otherCustomer: { id: string; token: string };
   let admin: { id: string; token: string };
   let superAdmin: { id: string; token: string };
-  let variantA: string;
-  let variantB: string;
+  let productA: string;
+  let productB: string;
   let addressId: string;
 
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
-  const stockOf = (variantId: string) => db.state.inventories.find((i) => i.variantId === variantId)?.quantityOnHand;
+  /** Sellable stock: ERP stock minus local reservations. */
+  const stockOf = (productId: string) => {
+    const inv = db.state.inventories.find((i) => i.productId === productId);
+    return inv ? inv.erpAvailable - inv.reservedQuantity : undefined;
+  };
 
   const placeOrder = async (token = customer.token, body: Record<string, unknown> = { addressId }) =>
     request(app).post('/api/orders').set(auth(token)).send(body);
 
   const placeDefaultOrder = async () => {
-    addToCart(db, customer.id, variantA, 2);
-    addToCart(db, customer.id, variantB, 3);
+    addToCart(db, customer.id, productA, 2);
+    addToCart(db, customer.id, productB, 3);
     const res = await placeOrder();
     expect(res.status).toBe(201);
     return res.body.data;
@@ -58,8 +62,8 @@ describe('Orders Module Integration Tests', () => {
     admin = seedUser(db, 'ADMIN');
     db.grants.push({ userId: admin.id, code: 'ORDERS_VIEW' }, { userId: admin.id, code: 'ORDERS_UPDATE_STATUS' });
     superAdmin = seedUser(db, 'SUPER_ADMIN');
-    variantA = seedVariant(db, { price: '250.50', stock: 10, name: 'Hydrating Serum' });
-    variantB = seedVariant(db, { price: '99.99', stock: 5, name: 'Gentle Cleanser' });
+    productA = seedProduct(db, { price: '250.50', stock: 10, name: 'Hydrating Serum' });
+    productB = seedProduct(db, { price: '99.99', stock: 5, name: 'Gentle Cleanser' });
     addressId = seedAddress(db, customer.id);
   });
 
@@ -98,7 +102,7 @@ describe('Orders Module Integration Tests', () => {
       const order = await placeDefaultOrder();
 
       expect(order.items).toHaveLength(2);
-      const itemA = order.items.find((i: Row) => i.variantId === variantA);
+      const itemA = order.items.find((i: Row) => i.productId === productA);
       expect(itemA).toMatchObject({
         productName: 'Hydrating Serum',
         brandName: 'ORÈ Labs',
@@ -108,7 +112,7 @@ describe('Orders Module Integration Tests', () => {
         lineTotal: 501,
       });
       expect(db.state.orderItems).toHaveLength(2);
-      expect(db.state.orderItems.find((i) => i.variantId === variantA)).toMatchObject({
+      expect(db.state.orderItems.find((i) => i.productId === productA)).toMatchObject({
         keyIngredient: 'Hyaluronic Acid',
         unitPrice: '250.50',
         lineTotal: '501.00',
@@ -117,13 +121,12 @@ describe('Orders Module Integration Tests', () => {
 
     it('keeps historical snapshot data after the product changes', async () => {
       const order = await placeDefaultOrder();
-      const variant = db.state.variants.find((v) => v.id === variantA) as Row;
-      const product = db.state.products.find((p) => p.id === variant.productId) as Row;
-      variant.price = '999.00';
+      const product = db.state.products.find((p) => p.id === productA) as Row;
+      product.regularPrice = '999.00';
       product.name = 'Renamed Product';
 
       const res = await request(app).get(`/api/orders/${order.id}`).set(auth(customer.token));
-      const itemA = res.body.data.items.find((i: Row) => i.variantId === variantA);
+      const itemA = res.body.data.items.find((i: Row) => i.productId === productA);
 
       expect(itemA.productName).toBe('Hydrating Serum');
       expect(itemA.unitPrice).toBe(250.5);
@@ -163,11 +166,11 @@ describe('Orders Module Integration Tests', () => {
     });
 
     it('rejects cart items that became unavailable with 409', async () => {
-      const draftVariant = seedVariant(db, { productStatus: 'DRAFT' });
-      const inactiveVariant = seedVariant(db, { variantActive: false });
-      addToCart(db, customer.id, variantA, 1);
-      addToCart(db, customer.id, draftVariant, 1);
-      addToCart(db, customer.id, inactiveVariant, 1);
+      const draftProduct = seedProduct(db, { productStatus: 'DRAFT' });
+      const inactiveProduct = seedProduct(db, { productStatus: 'ARCHIVED' });
+      addToCart(db, customer.id, productA, 1);
+      addToCart(db, customer.id, draftProduct, 1);
+      addToCart(db, customer.id, inactiveProduct, 1);
 
       const res = await placeOrder();
 
@@ -180,7 +183,7 @@ describe('Orders Module Integration Tests', () => {
     });
 
     it('rejects cart quantities above current stock with 409', async () => {
-      addToCart(db, customer.id, variantB, 6);
+      addToCart(db, customer.id, productB, 6);
 
       const res = await placeOrder();
 
@@ -194,7 +197,7 @@ describe('Orders Module Integration Tests', () => {
 
     it("rejects another user's address with 404", async () => {
       const foreignAddress = seedAddress(db, otherCustomer.id);
-      addToCart(db, customer.id, variantA, 1);
+      addToCart(db, customer.id, productA, 1);
 
       const res = await placeOrder(customer.token, { addressId: foreignAddress });
 
@@ -204,8 +207,8 @@ describe('Orders Module Integration Tests', () => {
     });
 
     it('previews the order totals and payment methods without creating anything', async () => {
-      addToCart(db, customer.id, variantA, 2);
-      addToCart(db, customer.id, variantB, 3);
+      addToCart(db, customer.id, productA, 2);
+      addToCart(db, customer.id, productB, 3);
 
       const res = await request(app).post('/api/orders/preview').set(auth(customer.token)).send({ addressId });
 
@@ -222,8 +225,8 @@ describe('Orders Module Integration Tests', () => {
         deliveryAddress: { recipientName: 'Sarah Nour', cityName: 'Cairo', areaName: 'New Cairo', landmark: 'Near the mall' },
       });
       expect(res.body.data.items).toEqual([
-        expect.objectContaining({ variantId: variantA, productName: 'Hydrating Serum', sizeLabel: '30 ML', unitPrice: 250.5, quantity: 2, lineTotal: 501 }),
-        expect.objectContaining({ variantId: variantB, unitPrice: 99.99, quantity: 3, lineTotal: 299.97 }),
+        expect.objectContaining({ productId: productA, productName: 'Hydrating Serum', sizeLabel: '30 ML', unitPrice: 250.5, quantity: 2, lineTotal: 501 }),
+        expect.objectContaining({ productId: productB, unitPrice: 99.99, quantity: 3, lineTotal: 299.97 }),
       ]);
       expect(db.state.orders).toHaveLength(0);
       expect(db.state.payments).toHaveLength(0);
@@ -236,20 +239,20 @@ describe('Orders Module Integration Tests', () => {
 
       expect((await preview({ addressId })).status).toBe(400);
 
-      addToCart(db, customer.id, variantB, 6);
+      addToCart(db, customer.id, productB, 6);
       const stock = await preview({ addressId });
       expect(stock.status).toBe(409);
       expect(stock.body.error.details.items[0]).toMatchObject({ reason: 'INSUFFICIENT_STOCK', available: 5 });
 
       db.state.cartItems.splice(0);
-      addToCart(db, customer.id, variantA, 1);
+      addToCart(db, customer.id, productA, 1);
       expect((await preview({ addressId: seedAddress(db, otherCustomer.id) })).status).toBe(404);
       expect((await preview({ addressId: seedAddress(db, customer.id, { isDeliverable: false }) })).status).toBe(400);
       expect((await preview({ addressId: 'nope' })).status).toBe(422);
     });
 
     it('creates only one order when the same cart is submitted twice at once', async () => {
-      addToCart(db, customer.id, variantA, 1);
+      addToCart(db, customer.id, productA, 1);
 
       const responses = await Promise.all([placeOrder(), placeOrder()]);
       const statuses = responses.map((res) => res.status).sort();
@@ -261,7 +264,7 @@ describe('Orders Module Integration Tests', () => {
     });
 
     it('rolls back when the cart lines were already claimed by another submission', async () => {
-      addToCart(db, customer.id, variantA, 1);
+      addToCart(db, customer.id, productA, 1);
       db.cartItem.deleteMany.mockResolvedValueOnce({ count: 0 });
 
       const res = await placeOrder();
@@ -274,7 +277,7 @@ describe('Orders Module Integration Tests', () => {
 
     it('rejects an address in an undeliverable area with 400', async () => {
       const blockedAddress = seedAddress(db, customer.id, { isDeliverable: false });
-      addToCart(db, customer.id, variantA, 1);
+      addToCart(db, customer.id, productA, 1);
 
       const res = await placeOrder(customer.token, { addressId: blockedAddress });
 
@@ -291,7 +294,7 @@ describe('Orders Module Integration Tests', () => {
 
     it('lists only the current user orders', async () => {
       await placeDefaultOrder();
-      addToCart(db, otherCustomer.id, variantA, 1);
+      addToCart(db, otherCustomer.id, productA, 1);
       const otherAddress = seedAddress(db, otherCustomer.id);
       await placeOrder(otherCustomer.token, { addressId: otherAddress });
 
@@ -332,7 +335,7 @@ describe('Orders Module Integration Tests', () => {
       expect(res.body.data.payment.collectedBy).toBeUndefined();
     });
 
-    it('cancels a PENDING order without creating inventory movements', async () => {
+    it('cancels a PENDING order and releases its stock reservation', async () => {
       const order = await placeDefaultOrder();
 
       const res = await request(app).delete(`/api/orders/${order.id}`).set(auth(customer.token));
@@ -342,8 +345,10 @@ describe('Orders Module Integration Tests', () => {
       expect(res.body.data.cancelledAt).not.toBeNull();
       expect(res.body.data.payment.status).toBe('CANCELLED');
       expect(res.body.data.statusHistory.at(-1)).toMatchObject({ fromStatus: 'PENDING', toStatus: 'CANCELLED' });
-      expect(db.state.movements).toHaveLength(0);
-      expect(stockOf(variantA)).toBe(10);
+      expect(db.state.movements.filter((m) => m.type === 'SALE')).toHaveLength(2);
+      expect(db.state.movements.filter((m) => m.type === 'ORDER_CANCELLED')).toHaveLength(2);
+      expect(stockOf(productA)).toBe(10);
+      expect(stockOf(productB)).toBe(5);
     });
 
     it('cannot cancel a CONFIRMED order', async () => {
@@ -356,7 +361,7 @@ describe('Orders Module Integration Tests', () => {
       expect(db.state.orders[0]?.status).toBe('CONFIRMED');
     });
 
-    it('admin cancels any PENDING order with a reason and no inventory movements', async () => {
+    it('admin cancels any PENDING order with a reason and releases the reservation', async () => {
       const order = await placeDefaultOrder();
       const { service } = createOrdersModule({ integration: { async confirm() {}, async ensureShipment() {} }, database: db as unknown as PrismaClient });
 
@@ -371,7 +376,8 @@ describe('Orders Module Integration Tests', () => {
         note: 'Customer unreachable',
       });
       expect(db.state.statusHistory.at(-1)?.changedBy).toBe(admin.id);
-      expect(db.state.movements).toHaveLength(0);
+      expect(db.state.movements.filter((m) => m.type === 'ORDER_CANCELLED')).toHaveLength(2);
+      expect(stockOf(productA)).toBe(10);
     });
 
     it('admin cannot cancel a CONFIRMED order (409)', async () => {
@@ -397,6 +403,7 @@ describe('Orders Module Integration Tests', () => {
       request(app).post(`/api/orders/${orderId}/review`).set(auth(token)).send(body);
 
     it('lists item previews and splits current from past orders by status', async () => {
+      db.state.inventories.forEach((i) => { i.erpAvailable = 100; });
       const first = await placeDefaultOrder();
       const second = await placeDefaultOrder();
       const third = await placeDefaultOrder();
@@ -509,7 +516,7 @@ describe('Orders Module Integration Tests', () => {
       // The store had hidden the old review; the new one is published again.
       (db.state.productReviews.find((r) => r.productId === first.serum.productId) as Row).status = 'HIDDEN';
 
-      addToCart(db, customer.id, variantA, 1);
+      addToCart(db, customer.id, productA, 1);
       const second = (await placeOrder()).body.data;
       setStatus(second.id, OrderStatus.DELIVERED);
       const secondItem = second.items[0] as Row;
@@ -648,13 +655,15 @@ describe('Orders Module Integration Tests', () => {
   describe('Reorder', () => {
     const reorder = (orderId: string, token = customer.token) =>
       request(app).post(`/api/orders/${orderId}/reorder`).set(auth(token));
-    const variant = (id: string) => db.state.variants.find((v) => v.id === id) as Row;
-    const productOf = (variantId: string) => db.state.products.find((p) => p.id === variant(variantId).productId) as Row;
+    const productOf = (productId: string) => db.state.products.find((p) => p.id === productId) as Row;
+    /** The ERP has absorbed the sold units (Phase 2 releases the reservation), so only ERP stock limits a reorder. */
+    const releaseReservations = () => db.state.inventories.forEach((i) => { i.reservedQuantity = 0; });
 
     it('puts the same products back in the cart, charged at today\'s prices', async () => {
       const order = await placeDefaultOrder();
       (db.state.orders[0] as Row).status = OrderStatus.DELIVERED;
-      variant(variantA).price = '300.00';
+      releaseReservations();
+      productOf(productA).regularPrice = '300.00';
 
       const res = await reorder(order.id);
 
@@ -674,9 +683,10 @@ describe('Orders Module Integration Tests', () => {
 
     it('adds what it can: unavailable products are skipped and quantities follow stock', async () => {
       const order = await placeDefaultOrder();
-      addToCart(db, customer.id, variantB, 1);
-      (db.state.inventories.find((i) => i.variantId === variantB) as Row).quantityOnHand = 2;
-      productOf(variantA).status = 'INACTIVE';
+      releaseReservations();
+      addToCart(db, customer.id, productB, 1);
+      (db.state.inventories.find((i) => i.productId === productB) as Row).erpAvailable = 2;
+      productOf(productA).status = 'ARCHIVED';
 
       const res = await reorder(order.id);
 
@@ -687,15 +697,15 @@ describe('Orders Module Integration Tests', () => {
           expect.objectContaining({ productName: 'Gentle Cleanser', status: 'PARTIAL', requestedQuantity: 3, addedQuantity: 1 }),
         ]),
       );
-      expect(db.state.cartItems.filter((i) => i.variantId === variantB)).toEqual([expect.objectContaining({ quantity: 2 })]);
-      expect(db.state.cartItems.some((i) => i.variantId === variantA)).toBe(false);
+      expect(db.state.cartItems.filter((i) => i.productId === productB)).toEqual([expect.objectContaining({ quantity: 2 })]);
+      expect(db.state.cartItems.some((i) => i.productId === productA)).toBe(false);
       expect(res.body.data.priceChangedCount).toBe(0);
     });
 
     it('fails without touching the cart when nothing can be added', async () => {
       const order = await placeDefaultOrder();
-      productOf(variantA).status = 'INACTIVE';
-      variant(variantB).isActive = false;
+      productOf(productA).status = 'ARCHIVED';
+      productOf(productB).status = 'ARCHIVED';
 
       const res = await reorder(order.id);
 
@@ -758,7 +768,7 @@ describe('Orders Module Integration Tests', () => {
         expect(res.body.code).toBe('FORBIDDEN');
       }
       expect(db.state.orders[0]?.status).toBe('PENDING');
-      expect(db.state.movements).toHaveLength(0);
+      expect(db.state.movements).toHaveLength(2);
     });
 
     it('ADMIN without order permissions cannot list, confirm, or advance orders', async () => {
@@ -777,7 +787,7 @@ describe('Orders Module Integration Tests', () => {
         expect(res.body.code).toBe('FORBIDDEN');
       }
       expect(db.state.orders[0]?.status).toBe('PENDING');
-      expect(db.state.movements).toHaveLength(0);
+      expect(db.state.movements).toHaveLength(2);
     });
 
     it('ORDERS_VIEW alone lists orders but cannot confirm them', async () => {
@@ -817,7 +827,7 @@ describe('Orders Module Integration Tests', () => {
   describe('Admin flow', () => {
     it('admin can list all orders with pagination and status filter', async () => {
       const first = await placeDefaultOrder();
-      addToCart(db, otherCustomer.id, variantA, 1);
+      addToCart(db, otherCustomer.id, productA, 1);
       await placeOrder(otherCustomer.token, { addressId: seedAddress(db, otherCustomer.id) });
       await request(app).patch(`/api/orders/${first.id}/confirm`).set(auth(admin.token));
 
@@ -858,14 +868,15 @@ describe('Orders Module Integration Tests', () => {
       await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
       const again = await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
 
-      addToCart(db, customer.id, variantA, 1);
+      addToCart(db, customer.id, productA, 1);
       const second = (await placeOrder()).body.data;
       await request(app).delete(`/api/orders/${second.id}`).set(auth(customer.token));
       const cancelled = await request(app).patch(`/api/orders/${second.id}/confirm`).set(auth(admin.token));
 
       expect(again.status).toBe(409);
       expect(cancelled.status).toBe(409);
-      expect(db.state.movements).toHaveLength(2);
+      // 2 SALE (first order) + 1 SALE and 1 ORDER_CANCELLED (second order); confirming never moves stock.
+      expect(db.state.movements).toHaveLength(4);
     });
 
     it('advances through the full lifecycle and marks COD payment PAID on delivery', async () => {
@@ -981,7 +992,7 @@ describe('Orders Module Integration Tests', () => {
 
       expect(res.status).toBe(200);
       expect(db.state.orders[0]?.status).toBe('CONFIRMED');
-      expect(stockOf(variantA)).toBe(8);
+      expect(stockOf(productA)).toBe(8);
       expect(db.auditLogs).toHaveLength(0);
     });
   });
@@ -990,68 +1001,85 @@ describe('Orders Module Integration Tests', () => {
   // 4. INVENTORY INTEGRATION
   // ===========================================================================
   describe('Inventory integration', () => {
-    it('does not deduct inventory or create movements on order creation', async () => {
-      await placeDefaultOrder();
-
-      expect(stockOf(variantA)).toBe(10);
-      expect(stockOf(variantB)).toBe(5);
-      expect(db.state.movements).toHaveLength(0);
-    });
-
-    it('deducts inventory and creates SALE movements on confirmation', async () => {
+    it('reserves stock with SALE movements on order creation', async () => {
       const order = await placeDefaultOrder();
 
-      await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
-
-      expect(stockOf(variantA)).toBe(8);
-      expect(stockOf(variantB)).toBe(2);
+      expect(stockOf(productA)).toBe(8);
+      expect(stockOf(productB)).toBe(2);
+      expect(db.state.inventories.find((i) => i.productId === productA)).toMatchObject({ erpAvailable: 10, reservedQuantity: 2 });
       expect(db.state.movements).toHaveLength(2);
       for (const movement of db.state.movements) {
         expect(movement).toMatchObject({
           type: 'SALE',
           orderId: order.id,
-          performedBy: admin.id,
-          note: `Order ${order.orderNumber} confirmed`,
+          performedBy: customer.id,
+          note: `Order ${order.orderNumber} placed`,
         });
       }
-      expect(db.state.movements.find((m) => m.variantId === variantA)).toMatchObject({
+      expect(db.state.movements.find((m) => m.productId === productA)).toMatchObject({
         quantityDelta: -2,
         quantityAfter: 8,
       });
     });
 
-    it('blocks confirmation when stock became insufficient and rolls everything back', async () => {
+    it('does not change stock again when the order is confirmed', async () => {
       const order = await placeDefaultOrder();
-      const invB = db.state.inventories.find((i) => i.variantId === variantB) as Row;
-      invB.quantityOnHand = 2;
 
       const res = await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
+
+      expect(res.status).toBe(200);
+      expect(stockOf(productA)).toBe(8);
+      expect(stockOf(productB)).toBe(2);
+      expect(db.state.movements).toHaveLength(2);
+    });
+
+    it('rejects a second order that exceeds what is still sellable and leaves the cart', async () => {
+      await placeDefaultOrder();
+      addToCart(db, otherCustomer.id, productB, 3);
+      const otherAddress = seedAddress(db, otherCustomer.id);
+
+      const res = await placeOrder(otherCustomer.token, { addressId: otherAddress });
 
       expect(res.status).toBe(409);
-      expect(res.body.message).toContain('Insufficient stock for SKU');
-      expect(res.body.error.details).toMatchObject({ available: 2, requested: 3 });
-      expect(db.state.orders[0]?.status).toBe('PENDING');
-      expect(stockOf(variantA)).toBe(10);
-      expect(stockOf(variantB)).toBe(2);
-      expect(db.state.movements).toHaveLength(0);
-      expect(db.state.statusHistory).toHaveLength(1);
+      expect(res.body.error.details.items[0]).toMatchObject({ reason: 'INSUFFICIENT_STOCK', available: 2, requested: 3 });
+      expect(db.state.orders).toHaveLength(1);
+      expect(db.state.cartItems).toHaveLength(1);
+      expect(stockOf(productB)).toBe(2);
     });
 
-    it('rolls back stock deduction when a later write in the confirmation fails', async () => {
-      const order = await placeDefaultOrder();
-      db.orderStatusHistory.create.mockRejectedValueOnce(new Error('DB write failed'));
+    it('rolls the whole order back when a reservation hits a concurrent change', async () => {
+      addToCart(db, customer.id, productA, 2);
+      addToCart(db, customer.id, productB, 3);
+      // Stock disappears between checkout validation and the reservation of the second line.
+      const inv = db.state.inventories.find((i) => i.productId === productB) as Row;
+      const original = db.inventory.updateMany.getMockImplementation()!;
+      db.inventory.updateMany.mockImplementation(async (args) => {
+        if (args.where.productId === productB) inv.reservedQuantity += 1;
+        return original(args);
+      });
 
-      const res = await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
+      const res = await placeOrder();
 
-      expect(res.status).toBe(500);
-      expect(db.state.orders[0]?.status).toBe('PENDING');
-      expect(stockOf(variantA)).toBe(10);
-      expect(stockOf(variantB)).toBe(5);
-      expect(db.state.movements).toHaveLength(0);
+      expect(res.status).toBe(409);
+      expect(db.state.orders).toHaveLength(0);
+      expect(db.state.orderItems).toHaveLength(0);
+      expect(db.state.cartItems).toHaveLength(2);
     });
 
-    it('rolls back order creation when a write fails and keeps the cart intact', async () => {
-      addToCart(db, customer.id, variantA, 1);
+    it('never restores a reservation from the ERP value: a sync only moves erpAvailable', async () => {
+      await placeDefaultOrder();
+      const inv = db.state.inventories.find((i) => i.productId === productA) as Row;
+
+      // ERP reports the same quantity again (or a different one): reservations stay untouched.
+      inv.erpAvailable = 10;
+      expect(stockOf(productA)).toBe(8);
+      inv.erpAvailable = 7;
+      expect(stockOf(productA)).toBe(5);
+      expect(inv.reservedQuantity).toBe(2);
+    });
+
+    it('rolls back reservations when a later write in order creation fails', async () => {
+      addToCart(db, customer.id, productA, 1);
       db.payment.create.mockRejectedValueOnce(new Error('DB write failed'));
 
       const res = await placeOrder();
@@ -1061,19 +1089,44 @@ describe('Orders Module Integration Tests', () => {
       expect(db.state.orderItems).toHaveLength(0);
       expect(db.state.deliveries).toHaveLength(0);
       expect(db.state.cartItems).toHaveLength(1);
+      expect(stockOf(productA)).toBe(10);
+      expect(db.state.movements).toHaveLength(0);
     });
 
-    it('rejects confirmation when a product variant was deactivated after ordering', async () => {
+    it('keeps order history snapshots when the product later goes inactive', async () => {
       const order = await placeDefaultOrder();
-      const variant = db.state.variants.find((v) => v.id === variantA) as Row;
-      variant.isActive = false;
+      const product = db.state.products.find((p) => p.id === productA) as Row;
+      product.status = 'ARCHIVED';
+      product.regularPrice = '1.00';
+      product.sku = 'NEW-SKU';
+
+      const res = await request(app).get(`/api/orders/${order.id}`).set(auth(customer.token));
+
+      expect(res.status).toBe(200);
+      const item = res.body.data.items.find((i: Row) => i.productId === productA);
+      expect(item).toMatchObject({ productName: 'Hydrating Serum', unitPrice: 250.5, sku: expect.stringMatching(/^SKU-/) });
+      expect(item.variantId).toBeUndefined();
+    });
+
+    it('snapshots an empty brand and the ERP id when the product has no brand or SKU', async () => {
+      const bare = seedProduct(db, { brandName: null, sku: null, stock: 5 });
+      addToCart(db, customer.id, bare, 1);
+
+      const res = await placeOrder();
+
+      expect(res.status).toBe(201);
+      expect(db.state.orderItems[0]).toMatchObject({ productId: bare, brandName: '', sku: `erp-${bare}` });
+    });
+
+    it('rejects confirmation when a product was removed from the order afterwards', async () => {
+      const order = await placeDefaultOrder();
+      (db.state.orderItems.find((i) => i.productId === productA) as Row).productId = null;
 
       const res = await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
 
       expect(res.status).toBe(409);
-      expect(res.body.message).toContain('no longer available');
+      expect(res.body.message).toContain('no longer exists');
       expect(db.state.orders[0]?.status).toBe('PENDING');
-      expect(db.state.movements).toHaveLength(0);
     });
   });
 
@@ -1181,7 +1234,7 @@ describe('Orders Module Integration Tests', () => {
       expect(res.body.data.status).toBe('CONFIRMED');
       expect(db.state.orders[0]?.status).toBe('CONFIRMED');
       expect(db.state.movements).toHaveLength(2);
-      expect(stockOf(variantA)).toBe(8);
+      expect(stockOf(productA)).toBe(8);
       expect(notificationsOf(customer.id).map((n) => n.title)).toEqual(['Order received']);
       expect(errorLog).toHaveBeenCalledWith(
         expect.stringContaining(`ORDER_CONFIRMED:${order.id}`),
@@ -1193,7 +1246,7 @@ describe('Orders Module Integration Tests', () => {
     it('creates the order even when notification storage fails at checkout', async () => {
       const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
       db.notification.create.mockRejectedValueOnce(new Error('notifications table unavailable'));
-      addToCart(db, customer.id, variantA, 1);
+      addToCart(db, customer.id, productA, 1);
 
       const res = await placeOrder();
 
