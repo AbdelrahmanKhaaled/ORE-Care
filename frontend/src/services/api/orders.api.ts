@@ -64,6 +64,12 @@ export function getShippingServiceTypes() {
 export function getShippingVehicleTypes() {
   return get<ShippingOption[]>("/orders/admin/shipping/vehicle-types");
 }
+/** Logestechs shipment actions; the backend owns the provider call, idempotency and lifecycle checks, and returns the refreshed order. */
+export const createShipment = (orderId: string) => post<OrderDetail>(`/orders/${orderId}/shipment`, {});
+export const syncShipmentStatus = (orderId: string) => post<OrderDetail>(`/orders/${orderId}/shipment/sync-status`, {});
+export const cancelShipment = (orderId: string) => post<OrderDetail>(`/orders/${orderId}/shipment/cancel`, {});
+export const linkShipment = (orderId: string, identifier: { id?: string; barcode?: string; invoice?: string }) =>
+  post<OrderDetail>(`/orders/${orderId}/shipment/link`, identifier);
 /** Server validates every provider ID and calls Logestechs; returns the refreshed order. */
 export function calculateShippingCost(orderId: string, input: ShipmentQuoteRequest) {
   return post<OrderDetail>(`/orders/${orderId}/shipment-cost`, input);

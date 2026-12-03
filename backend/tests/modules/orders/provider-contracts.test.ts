@@ -75,6 +75,5 @@ describe('Documented provider contracts', () => {
     await client.returnPackage({ barcode: 'original barcode' });
     expect(transport.mock.calls[0]![0]).toBe('https://shipping.invalid/secure/integration/packages/return?barcode=original+barcode');
     expect(transport.mock.calls[0]![1]?.method).toBe('PUT');
-    await expect(client.createShipment()).rejects.toThrow('idempotency');
   });
 });

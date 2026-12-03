@@ -24,6 +24,7 @@ import { ReturnsService } from '../returns/returns.service.js';
 import { createReturnsRoutes } from '../returns/returns.routes.js';
 import { AppError } from '../../common/errors/AppError.js';
 import { describeLogestechsError, LogestechsClient } from '../integrations/logestechs.client.js';
+import { ShipmentService } from '../integrations/shipment.service.js';
 import { ShippingQuoteService } from '../integrations/shipping-quote.service.js';
 import { createShippingRoutes } from '../integrations/shipping.routes.js';
 import { OrdersRepository } from './orders.repository.js';
@@ -53,6 +54,7 @@ export interface OrdersModule {
   service: OrdersService;
   repository: OrdersRepository;
   controller: OrdersController;
+  shipments: ShipmentService;
 }
 
 /**
@@ -82,7 +84,11 @@ export function createOrdersModule({
     process.env.INBUCO_CONNECTION_ID,
     new ProviderHttp('Inbuco', process.env.INBUCO_BASE_URL, { 'x-webhook-token': process.env.INBUCO_WEBHOOK_SECRET }),
   ));
-  const service = new OrdersService(repository, inventory, loyalty, coupons, notifications, reviews, cart, provider);
+  const shipping = shippingClient ?? new LogestechsClient(new ProviderHttp('Logestechs', process.env.LOGESTECHS_BASE_URL,
+    { 'X-API-Key': process.env.LOGESTECHS_API_KEY }, fetch, { describeError: describeLogestechsError }));
+  const shipments = new ShipmentService(database, shipping);
+  const service = new OrdersService(repository, inventory, loyalty, coupons, notifications, reviews, cart, provider, shipments);
+  shipments.attachOrders(service);
   const audit = auditService ?? createAuditModule(database).service;
   const controller = new OrdersController(service, audit);
 
@@ -95,14 +101,13 @@ export function createOrdersModule({
   });
   // These routes have their own auth and permission guards.
   router.use(createReturnsRoutes(returns, auth, permit, audit));
-  const shipping = shippingClient ?? new LogestechsClient(new ProviderHttp('Logestechs', process.env.LOGESTECHS_BASE_URL,
-    { 'X-API-Key': process.env.LOGESTECHS_API_KEY }, fetch, { describeError: describeLogestechsError }));
-  router.use(createShippingRoutes(shipping, new ShippingQuoteService(database, shipping), service, audit, auth, permit));
+  router.use(createShippingRoutes(shipping, new ShippingQuoteService(database, shipping), shipments, service, audit, auth, permit));
 
   return {
     router,
     service,
     repository,
     controller,
+    shipments,
   };
 }

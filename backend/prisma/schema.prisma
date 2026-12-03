@@ -1232,6 +1232,19 @@ model Shipment {
   /// Set only when the provider returns a currency (the observed response is { cost }).
   quoteCurrency String? @map("quote_currency") @db.Char(3)
   lastError String? @map("last_error") @db.VarChar(500)
+  /// Exact body sent to POST /packages and the unmodified answer (kept for audit and reconciliation; never holds credentials).
+  createRequest Json? @map("create_request")
+  createResponse Json? @map("create_response")
+  /// Incremented when a creation attempt is claimed; > 0 with no identifiers means a package may already exist at the provider.
+  createAttempts Int @default(0) @map("create_attempts")
+  providerCreatedAt DateTime? @map("provider_created_at")
+  /// Latest answer of GET /packages/status and when it was read.
+  statusResponse Json? @map("status_response")
+  statusSyncedAt DateTime? @map("status_synced_at")
+  cancelStatus IntegrationOperationStatus? @map("cancel_status")
+  cancelResponse Json? @map("cancel_response")
+  cancelledAt DateTime? @map("cancelled_at")
+  cancelLastError String? @map("cancel_last_error") @db.VarChar(500)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)

@@ -33,6 +33,61 @@ export interface ShippingCostRequest {
   width?: number;
   depth?: number;
 }
+/**
+ * Body of POST /secure/integration/packages. Only fields named in the collection are modelled: the minimal example
+ * (receiverName, receiverPhone, shipmentType, cod, destinationAddress) and the `pkg` id fields its lookup descriptions
+ * point to. `originAddress` is omitted on purpose: the collection says the customer's own address is then used.
+ */
+export interface CreatePackageRequest {
+  receiverName: string;
+  receiverPhone: string;
+  /** Only "COD" appears in the collection; no other value is documented. */
+  shipmentType: 'COD';
+  cod: number;
+  destinationAddress: { addressLine1: string; cityId: number; villageId: number };
+  pkg?: { parcelTypeId?: number; vehicleTypeId?: number; serviceTypeId?: number };
+}
+
+/** Provider statuses observed from the read-only GET /packages/statuses list (the collection documents no values). */
+export const PROVIDER_STATUS_KEYS = [
+  'APPROVED_BY_CUSTOMER_CARE_AND_WAITING_FOR_DISPATCHER', 'CANCELLED', 'SCANNED_BY_DRIVER_AND_IN_CAR',
+  'SCANNED_BY_HANDLER_AND_UNLOADED', 'DELIVERED_TO_RECIPIENT', 'POSTPONED_DELIVERY', 'RETURNED_BY_RECIPIENT', 'COMPLETED',
+  'DELIVERED_TO_SENDER', 'SWAPPED', 'BROUGHT',
+] as const;
+export type ProviderStatusKey = (typeof PROVIDER_STATUS_KEYS)[number];
+
+/** Package identifiers named by the status/cancel/return query parameters (id, barcode, invoice). */
+export interface PackageIdentifiers { id: string | null; barcode: string | null; invoice: string | null }
+
+/**
+ * The collection documents no create response. Identifiers are read only from the top-level `id`, `barcode` and
+ * `invoice` properties (the names the documented status/cancel/return endpoints accept); anything else yields null,
+ * so the caller records an UNKNOWN outcome instead of a success.
+ */
+export function extractPackageIdentifiers(raw: unknown): PackageIdentifiers | null {
+  if (!isRecord(raw)) return null;
+  const id = typeof raw.id === 'number' && Number.isInteger(raw.id) && raw.id > 0 ? String(raw.id) : text(raw.id);
+  const found = { id, barcode: text(raw.barcode), invoice: text(raw.invoice) };
+  return found.id || found.barcode || found.invoice ? found : null;
+}
+
+/** A known status key only when the answer is a bare key or exactly one top-level property equals a known key. */
+export function extractProviderStatus(raw: unknown): ProviderStatusKey | null {
+  const known = (value: unknown): ProviderStatusKey | null =>
+    typeof value === 'string' && (PROVIDER_STATUS_KEYS as readonly string[]).includes(value) ? (value as ProviderStatusKey) : null;
+  if (typeof raw === 'string') return known(raw);
+  if (!isRecord(raw)) return null;
+  const matches = new Set(Object.values(raw).map(known).filter((value): value is ProviderStatusKey => value !== null));
+  return matches.size === 1 ? [...matches][0]! : null;
+}
+
+export function pickIdentifier(ids: Partial<PackageIdentifiers>): PackageIdentifier | null {
+  if (ids.id) return { id: ids.id };
+  if (ids.barcode) return { barcode: ids.barcode };
+  if (ids.invoice) return { invoice: ids.invoice };
+  return null;
+}
+
 export interface ShippingCostResult { cost: number; currency: string | null; raw: unknown }
 
 const BASE = '/secure/integration';
@@ -157,8 +212,13 @@ export class LogestechsClient {
   returnPackage(identifier: PackageIdentifier): Promise<unknown> {
     return this.http.request(`${BASE}/packages/return?${new URLSearchParams(identifier)}`, 'PUT');
   }
-  async createShipment(): Promise<never> {
-    throw AppError.serviceUnavailable('Logestechs shipment response/identifier mapping and create idempotency contract are required before shipment creation');
+  /** Creates a REAL provider package. Never retried automatically; the caller owns idempotency. */
+  createPackage(body: CreatePackageRequest): Promise<unknown> {
+    return this.http.request(`${BASE}/packages`, 'POST', body);
+  }
+  /** Provider-side cancellation; the provider decides eligibility. */
+  cancelPackage(identifier: PackageIdentifier): Promise<unknown> {
+    return this.http.request(`${BASE}/packages/cancel?${new URLSearchParams(identifier)}`, 'PUT');
   }
 }
 

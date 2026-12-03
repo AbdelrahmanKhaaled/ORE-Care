@@ -16,6 +16,7 @@ import {
   UserRole,
 } from '../../generated/prisma/enums.js';
 import type { OrderIntegration } from '../integrations/order-integration.service.js';
+import type { ShipmentCancelHook } from '../integrations/shipment.service.js';
 import type { CartLineOutcome, CartLineRequest, CartResponse } from '../cart/cart.types.js';
 import type { CouponsService } from '../coupons/coupons.service.js';
 import type { CheckoutCouponQuote } from '../coupons/coupons.types.js';
@@ -137,6 +138,7 @@ export class OrdersService {
     private readonly reviews?: OrderReviewWriter,
     private readonly cart?: ReorderCart,
     private readonly integration?: OrderIntegration,
+    private readonly shipments?: ShipmentCancelHook,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -615,6 +617,11 @@ export class OrdersService {
     return this.cancelPendingOrder(orderId, adminId, note ?? 'Cancelled by admin');
   }
 
+  /** Logestechs reported DELIVERED_TO_RECIPIENT for an order the admin dispatched: the existing OUT_FOR_DELIVERY -> DELIVERED step. */
+  async applyProviderDelivery(orderId: string): Promise<OrderDetailResponse> {
+    return this.updateOrderStatus(null, orderId, { status: OrderStatus.DELIVERED, note: 'Delivered (Logestechs: DELIVERED_TO_RECIPIENT)' }, null);
+  }
+
   /**
    * Cancels an order INBUCO accepted (PENDING after a failed local confirmation, CONFIRMED or PREPARING): order.cancelled is
    * sent to INBUCO first and the order is cancelled locally only after INBUCO answered PROCESSED. Goods that left the
@@ -626,6 +633,8 @@ export class OrdersService {
       throw AppError.conflict(`Orders that are ${order.status} cannot be cancelled`, { currentStatus: order.status });
     }
     if (!this.integration?.cancel) throw AppError.serviceUnavailable('ERP cancellation is not configured');
+    // A live Logestechs package is cancelled first; a provider rejection stops here and leaves the order untouched.
+    await this.shipments?.cancelForOrder(order.id);
     await this.integration.cancel(order.id);
     await this.ordersRepository.runInTransaction(async (tx) => {
       const current = await this.ordersRepository.getOrderById(order.id, tx);
@@ -662,7 +671,7 @@ export class OrdersService {
    * Reaching DELIVERED marks the cash-on-delivery payment as PAID.
    */
   async updateOrderStatus(
-    adminId: string,
+    adminId: string | null,
     orderId: string,
     input: UpdateOrderStatusInput,
     paymentCollectorId: string | null = adminId,
@@ -1161,7 +1170,10 @@ export class OrdersService {
       shipment: order.shipment ? { id: order.shipment.id, provider: order.shipment.provider,
         externalId: order.shipment.externalId, barcode: order.shipment.barcode, invoice: order.shipment.invoice,
         trackingUrl: order.shipment.trackingUrl, providerStatus: order.shipment.providerStatus,
-        operationStatus: order.shipment.operationStatus, cost: order.shipment.cost === null ? null : Number(order.shipment.cost),
+        operationStatus: order.shipment.operationStatus, statusSyncedAt: order.shipment.statusSyncedAt,
+        providerCreatedAt: order.shipment.providerCreatedAt, createAttempts: order.shipment.createAttempts, lastError: order.shipment.lastError,
+        cancelStatus: order.shipment.cancelStatus, cancelledAt: order.shipment.cancelledAt, cancelLastError: order.shipment.cancelLastError,
+        cost: order.shipment.cost === null ? null : Number(order.shipment.cost),
         cod: order.shipment.cod === null ? null : Number(order.shipment.cod), reference: order.shipment.reference,
         quote: order.shipment.quoteStatus ? { status: order.shipment.quoteStatus, usable: isQuoteUsable(order.shipment, order.id),
           quotedAt: order.shipment.quotedAt, expiresAt: quoteExpiresAt(order.shipment.quotedAt), currency: order.shipment.quoteCurrency,

@@ -9,6 +9,7 @@ import { savePickup } from "@/services/api/orders.api";
 import { branchLabel, useBranches } from "@/features/branches/hooks/use-branches";
 import type { OrderDetail } from "@/types/admin";
 import { ShipmentConfiguration } from "./shipment-configuration";
+import { ShipmentStatusPanel } from "./shipment-status-panel";
 
 export function FulfillmentConfiguration({ order, onShipmentDirtyChange }: { order: OrderDetail; onShipmentDirtyChange?: (dirty: boolean) => void }) {
   const canUpdate = useCan("orders.update");
@@ -45,7 +46,7 @@ export function FulfillmentConfiguration({ order, onShipmentDirtyChange }: { ord
       </form> : null}
     </> : <>
       <ShipmentConfiguration order={order} onDirtyChange={onShipmentDirtyChange} />
-      {order.shipment && (order.shipment.barcode || order.shipment.externalId || order.shipment.invoice) ? <p className="text-sm">Provider: {order.shipment.provider}<br />Status: {order.shipment.providerStatus ?? order.shipment.operationStatus}<br />Reference: {order.shipment.barcode ?? order.shipment.externalId ?? order.shipment.invoice}</p> : null}
+      <ShipmentStatusPanel order={order} />
     </>}
     {order.erpStatus ? <p className="text-sm">ERP: {order.erpStatus.status}{order.erpStatus.providerStatus ? ` (INBUCO: ${order.erpStatus.providerStatus})` : ""} · Attempts: {order.erpStatus.attempts}{order.erpStatus.cancelStatus ? ` · INBUCO cancellation: ${order.erpStatus.cancelStatus}` : ""}{order.erpStatus.cancelLastError ? <span role="alert" className="block text-destructive">{order.erpStatus.cancelLastError}</span> : null}{order.erpStatus.lastError ? <span role="alert" className="block text-destructive">{order.erpStatus.lastError}</span> : null}</p> : null}
     {order.returnRequest ? <p className="text-sm">Return: {order.returnRequest.status}<br />{order.returnRequest.reason}</p> : null}

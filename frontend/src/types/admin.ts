@@ -256,6 +256,8 @@ export interface OrderDetail
     /** Outgoing order.cancelled state when an admin cancelled an order INBUCO had accepted. */
     cancelStatus?: string | null; cancelLastError?: string | null } | null;
   shipment?: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null; trackingUrl: string | null;
+    statusSyncedAt?: string | null; providerCreatedAt?: string | null; createAttempts?: number; lastError?: string | null;
+    cancelStatus?: string | null; cancelledAt?: string | null; cancelLastError?: string | null;
     /** Admin-entered shipment reference: 4 letters + 4 digits (e.g. ABCD1234). */
     reference?: string | null; quote?: ShipmentQuote | null } | null;
   returnRequest?: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: string } | null;

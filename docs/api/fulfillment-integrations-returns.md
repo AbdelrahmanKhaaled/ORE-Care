@@ -53,6 +53,6 @@ Delivery confirmation needs a current Logestechs quote and a shipment reference 
 
 Inbuco product reads validate the supplied product/page schema. Category and stock methods are raw reads only: their response schemas are absent. No production catalog/stock synchronization writer, checkpoint job or scheduler is activated.
 
-Shipment creation requires the missing response-to-package-identifier mapping and a provider idempotency/reconciliation contract. The low-level Logestechs return method uses one original identifier in the documented query string, but application initiation remains disabled because the supplied collection describes returning an out-for-delivery package, rather than a delivered customer return.
+Shipment creation, status, cancellation and linking are implemented in the Shipment Gateway phase (disabled by default; see `docs/integrations/logestechs-shipment-gateway.md`). The Logestechs return method remains disabled: the collection describes returning an out-for-delivery package, not a delivered customer return.
 
-No inbound webhook endpoints were added for Inbuco or Logestechs.
+No inbound Logestechs webhook exists (the collection documents none); INBUCO notifications are unchanged.

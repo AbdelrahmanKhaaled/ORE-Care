@@ -375,7 +375,7 @@ export function createInMemoryOrdersPrisma() {
     branch: simpleStore(state.branches),
     orderPickup: simpleStore(state.pickups, { estimatedReadyAt: null, readyAt: null, pickedUpAt: null }),
     erpOrderSubmission: simpleStore(state.erpSubmissions, { status: "PENDING", attempts: 0, lastError: null, acceptedAt: null }),
-    shipment: simpleStore(state.shipments),
+    shipment: simpleStore(state.shipments, { createAttempts: 0 }),
     erpWebhookEvent: simpleStore(state.webhookEvents, { attempts: 1, processedAt: null, error: null, result: null }),
     auditLogs,
     auditControl,

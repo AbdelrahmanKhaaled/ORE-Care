@@ -42,6 +42,8 @@ import { createLoyaltyModule } from '@/modules/loyalty/loyalty.module.js';
 import { createNotificationsModule } from '@/modules/notifications/notifications.module.js';
 import { createOrdersModule } from '@/modules/orders/orders.module.js';
 import type { OrderIntegration } from '@/modules/integrations/order-integration.service.js';
+import { logger } from '@/common/utils/logger.js';
+import { shipmentCreationEnabled } from '@/modules/integrations/shipment.service.js';
 import type { LogestechsClient } from '@/modules/integrations/logestechs.client.js';
 import { SocketNotificationChannel } from '@/modules/realtime/notification-realtime.channel.js';
 import type { RealtimeGateway } from '@/modules/realtime/realtime.gateway.js';
@@ -238,6 +240,21 @@ export function createApp({
     const { httpStatus, body } = await notificationService.handle(raw, req.headers);
     res.status(httpStatus).json(body);
   });
+
+  // order.preparing is the Shipment Gateway handoff: INBUCO confirmed, so a DELIVERY order gets its Logestechs package.
+  // Detached on purpose: INBUCO's notification answer must not wait for a provider call. The shipment row records any failure.
+  orderEvents.onOrderPreparing((event) => {
+    if (event.fulfillmentType !== 'DELIVERY') return;
+    if (!shipmentCreationEnabled()) {
+      logger.info(`Order ${event.orderNumber}: Logestechs shipment creation is disabled; create it from the order page when enabled`);
+      return;
+    }
+    void ordersModule.shipments.createForOrder(event.orderId, null)
+      .catch((error: unknown) => logger.warn(`Automatic shipment creation failed for order ${event.orderNumber}: ${error instanceof Error ? error.message : 'unexpected error'}`));
+  });
+
+  /** Read by server.ts to arm the optional status poller; tests never start timers. */
+  app.locals.shipments = ordersModule.shipments;
 
   const apiRouter = Router();
   apiRouter.use('/health', healthModule.router);

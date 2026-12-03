@@ -136,7 +136,7 @@ export class LoyaltyService {
    * discounts; the delivery fee and any loyalty discount are not part of it. Returns the points
    * credited (0 when already credited or nothing was earned).
    */
-  async awardForDeliveredOrder(order: LoyaltyOrderSource, actorId: string, tx: LoyaltyDbClient): Promise<number> {
+  async awardForDeliveredOrder(order: LoyaltyOrderSource, actorId: string | null, tx: LoyaltyDbClient): Promise<number> {
     const idempotencyKey = `EARN:${order.id}`;
     if (await this.loyaltyRepository.hasTransaction(idempotencyKey, tx)) return 0;
 

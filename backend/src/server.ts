@@ -6,6 +6,7 @@ import { disconnectPrisma, prisma } from '@/database/prisma.js';
 import { InbucoCatalogClient } from '@/modules/erp/inbuco.client.js';
 import { ErpSyncService } from '@/modules/erp/inbuco.sync.js';
 import { parseReconciliationSchedule, ReconciliationScheduler } from '@/modules/erp/reconciliation.scheduler.js';
+import type { ShipmentService } from '@/modules/integrations/shipment.service.js';
 import { RealtimeGateway } from '@/modules/realtime/realtime.gateway.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -30,12 +31,23 @@ function bootstrap(): void {
   const reconciliation = new ReconciliationScheduler({ schedule: parseReconciliationSchedule(), run: () => erpSync.runReconciliation() });
   reconciliation.start();
 
+  // Logestechs status polling (disabled unless LOGESTECHS_STATUS_POLL_MINUTES > 0; there is no documented webhook).
+  const pollMinutes = Number(process.env.LOGESTECHS_STATUS_POLL_MINUTES);
+  const shipments = app.locals.shipments as ShipmentService;
+  const statusPoller = pollMinutes > 0
+    ? setInterval(() => {
+      shipments.syncActive().catch((error: unknown) => logger.warn('Logestechs status polling failed', error instanceof Error ? error.message : undefined));
+    }, pollMinutes * 60_000)
+    : null;
+  statusPoller?.unref();
+
   let shuttingDown = false;
   const shutdown = (signal: NodeJS.Signals): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info(`${signal} received, shutting down gracefully`);
     reconciliation.stop();
+    if (statusPoller) clearInterval(statusPoller);
 
     const forceExit = setTimeout(() => {
       logger.error('Graceful shutdown timed out, forcing exit');

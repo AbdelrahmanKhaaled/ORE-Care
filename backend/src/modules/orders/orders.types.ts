@@ -92,7 +92,12 @@ export interface OrderDetailResponse {
     /** Outgoing order.cancelled (admin cancelled an INBUCO-accepted order): PROCESSING / SUCCEEDED / FAILED / UNKNOWN. */
     cancelStatus: string | null; cancelLastError: string | null } | null;
   shipment: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null;
-    trackingUrl: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null;
+    trackingUrl: string | null; providerStatus: string | null; operationStatus: string;
+    /** Last time GET /packages/status was read, when the package was created at Logestechs, and the last provider error. */
+    statusSyncedAt: Date | string | null; providerCreatedAt: Date | string | null; createAttempts: number; lastError: string | null;
+    /** Provider cancellation (PUT /packages/cancel) state: null until attempted, then PROCESSING / SUCCEEDED / FAILED / UNKNOWN. */
+    cancelStatus: string | null; cancelledAt: Date | string | null; cancelLastError: string | null;
+    cost: number | null; cod: number | null;
     /** Admin-entered shipment reference (4 letters + 4 digits). */
     reference: string | null;
     quote: ShipmentQuoteSummary | null } | null;

@@ -1,0 +1,819 @@
+{
+    "info": {
+        "name": "Logestechs API copy",
+        "description": "",
+        "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    },
+    "item": [
+        {
+            "name": "Packages",
+            "description": "",
+            "item": [
+                {
+                    "name": "Create a shipment",
+                    "description": "Creates a package for the customer that owns this API key. There is no email/password or company-id to send — both are resolved from the key. The shipment fields, `originAddress` and `destinationAddress` all go directly in the request body. If `originAddress` is omitted, the customer's own address is used. The service type is always STANDARD. The delivery cost is always calculated from the customer's shipping rates.\n\n**Addresses** — identify the location with any one of `villageId`, `cityId`, `village` (name) or `city` (name), or send several. Missing ids are filled in automatically.\n\nMinimal example:\n```json\n{\n  \"receiverName\": \"Ahmad Ali\",\n  \"receiverPhone\": \"0599999999\",\n  \"shipmentType\": \"COD\",\n  \"cod\": 100,\n  \"destinationAddress\": {\n    \"addressLine1\": \"King Fahd Road, Building 12\",\n    \"city\": \"Riyadh\"\n  }\n}\n```",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "POST",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"receiverName\": \"Ahmad Ali\",\n    \"receiverPhone\": \"0599999999\",\n    \"shipmentType\": \"COD\",\n    \"cod\": 100,\n    \"destinationAddress\": {\n        \"addressLine1\": \"King Fahd Road, Building 12\",\n        \"city\": \"Riyadh\"\n    }\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/packages",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "packages"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "Generate an AWB PDF for one or more packages",
+                    "description": "Accepts up to 100 identifiers total, mixed across `ids`, `barcodes`, and `invoicesNumbers`. Every matched package must belong to this key's customer.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "POST",
+                        "body": {
+                            "mode": "raw",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/packages/awb",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "packages",
+                                "awb"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [
+                                {
+                                    "key": "timezone",
+                                    "value": "",
+                                    "description": "IANA timezone used to render dates on the PDF, e.g. Asia/Riyadh",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "type",
+                                    "value": "STICKER_10_10",
+                                    "description": "Optional. Label (sticker) size of the AWB PDF. The numbers in the name are the label dimensions in centimetres, e.g. `STICKER_10_10` = 10 cm × 10 cm. If omitted, the company's default AWB layout is used.\n\nAllowed values (width × height):\n- `STICKER` — 10 × 9 cm\n- `STICKER_10_9` — 10 × 9 cm\n- `STICKER_10_10` — 10 × 10 cm\n- `STICKER_15_10` — 10 × 15 cm (portrait)\n- `STICKER_10_15` — 15 × 10 cm (landscape)\n- `STICKER_6_4` — 4 × 6 cm\n- `STICKER_4_6` — 6 × 4 cm\n- `STICKER_8_16` — 8 × 16 cm\n- `STICKER_8_5` — 5 × 8 cm\n- `STICKER_HALF_A4` — half A4 (21 × 14.8 cm)\n- `STICKER_A6` — A6 label (10.5 cm wide)\n- `QR` — 5 × 5 cm QR label\n\nExample: `/secure/integration/packages/awb?type=STICKER_10_10`",
+                                    "type": "string"
+                                }
+                            ],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "Get a package's current status",
+                    "description": "Provide exactly one of `id`, `barcode`, or `invoice`.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/packages/status",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "packages",
+                                "status"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [
+                                {
+                                    "key": "id",
+                                    "value": "",
+                                    "description": "Internal package ID",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "barcode",
+                                    "value": "",
+                                    "description": "Package barcode",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "invoice",
+                                    "value": "",
+                                    "description": "Package invoice number",
+                                    "type": "string"
+                                }
+                            ],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "Get a package's full status history",
+                    "description": "Provide exactly one of `id`, `barcode`, or `invoice`.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/packages/status/history",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "packages",
+                                "status",
+                                "history"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [
+                                {
+                                    "key": "id",
+                                    "value": "",
+                                    "description": "Internal package ID",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "barcode",
+                                    "value": "",
+                                    "description": "Package barcode",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "invoice",
+                                    "value": "",
+                                    "description": "Package invoice number",
+                                    "type": "string"
+                                }
+                            ],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "List the possible package statuses",
+                    "description": "Static reference data — the full set of statuses a package can be in, with English and Arabic labels. Does not require a specific package.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/packages/statuses",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "packages",
+                                "statuses"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "Cancel a package",
+                    "description": "Cancels a package before it is picked up. Provide exactly one of `id`, `barcode`, or `invoice`. Only packages still pending customer-care approval or dispatcher assignment can be cancelled; anything further along must go through the help center.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "PUT",
+                        "body": {},
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/packages/cancel",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "packages",
+                                "cancel"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [
+                                {
+                                    "key": "id",
+                                    "value": "",
+                                    "description": "Internal package ID",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "barcode",
+                                    "value": "",
+                                    "description": "Package barcode",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "invoice",
+                                    "value": "",
+                                    "description": "Package invoice number",
+                                    "type": "string"
+                                }
+                            ],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "Return a package to sender",
+                    "description": "Requests a return for a package already out for delivery. Provide exactly one of `id`, `barcode`, or `invoice`.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "PUT",
+                        "body": {
+                            "mode": "raw",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/packages/return",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "packages",
+                                "return"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [
+                                {
+                                    "key": "id",
+                                    "value": "",
+                                    "description": "Internal package ID",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "barcode",
+                                    "value": "",
+                                    "description": "Package barcode",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "invoice",
+                                    "value": "",
+                                    "description": "Package invoice number",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "timezone",
+                                    "value": "",
+                                    "description": "IANA timezone used to timestamp the return, e.g. Asia/Riyadh",
+                                    "type": "string"
+                                }
+                            ],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "List the company's service types",
+                    "description": "The delivery service types this company offers — use `id` when filling in `pkg.serviceTypeId` on a shipment.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/packages/service-type",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "packages",
+                                "service-type"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "Calculate a shipment's delivery cost",
+                    "description": "Returns the delivery cost the company charges this API key's customer for a shipment with the given origin/destination regions, service type and size. Uses the customer's own shipping rates; any `customerId` in the body is ignored.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "POST",
+                        "body": {
+                            "mode": "raw",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/packages/cost",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "packages",
+                                "cost"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "List the company's vehicle types",
+                    "description": "The vehicle types this company offers — use `id` when filling in `pkg.vehicleTypeId` on a shipment.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [
+                            {
+                                "key": "X-API-Key",
+                                "value": "YOUR_API_KEY",
+                                "description": "The API key issued for this integration.",
+                                "type": "string"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/vehicle-types",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "vehicle-types"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [
+                                {
+                                    "key": "search",
+                                    "value": "van",
+                                    "description": "Filter by English or Arabic name",
+                                    "type": "string"
+                                }
+                            ],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "List the company's parcel types",
+                    "description": "The parcel types this company offers — use `id` when filling in `pkg.parcelTypeId` on a shipment. Names are returned in the language of the request's language header.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [
+                            {
+                                "key": "X-API-Key",
+                                "value": "YOUR_API_KEY",
+                                "description": "The API key issued for this integration.",
+                                "type": "string"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/parcel-types",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "parcel-types"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                }
+            ],
+            "event": [
+                {
+                    "listen": "prerequest",
+                    "script": {
+                        "exec": [],
+                        "type": "text/javascript",
+                        "packages": {}
+                    }
+                },
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [],
+                        "type": "text/javascript",
+                        "packages": {}
+                    }
+                }
+            ],
+            "auth": {}
+        },
+        {
+            "name": "Addresses",
+            "description": "",
+            "item": [
+                {
+                    "name": "List the company's address book",
+                    "description": "Regions, cities, and villages configured for this company — use these IDs when filling in `originAddress`/`destinationAddress` on a shipment.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/address/cities",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "address",
+                                "cities"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "List regions",
+                    "description": "Regions configured for this company — use `id` when filling in `originAddress`/`destinationAddress` on a shipment.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/address/regions",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "address",
+                                "regions"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [
+                                {
+                                    "key": "search",
+                                    "value": "",
+                                    "description": "Optional name filter",
+                                    "type": "string"
+                                }
+                            ],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "List a region's cities",
+                    "description": "Cities configured for this company within the given region — use `id` when filling in `originAddress`/`destinationAddress` on a shipment.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/address/regions/:regionId/cities",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "address",
+                                "regions",
+                                ":regionId",
+                                "cities"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [
+                                {
+                                    "key": "search",
+                                    "value": "",
+                                    "description": "Optional name filter",
+                                    "type": "string"
+                                }
+                            ],
+                            "variable": [
+                                {
+                                    "key": "regionId",
+                                    "value": "395",
+                                    "description": "Region ID",
+                                    "type": "string"
+                                }
+                            ]
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "List a city's villages",
+                    "description": "Villages configured for this company within the given city — use `id` when filling in `originAddress`/`destinationAddress` on a shipment.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/address/cities/:cityId/villages",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "address",
+                                "cities",
+                                ":cityId",
+                                "villages"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [
+                                {
+                                    "key": "search",
+                                    "value": "",
+                                    "description": "Optional name filter",
+                                    "type": "string"
+                                }
+                            ],
+                            "variable": [
+                                {
+                                    "key": "cityId",
+                                    "value": "6824",
+                                    "description": "City ID",
+                                    "type": "string"
+                                }
+                            ]
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                },
+                {
+                    "name": "List villages",
+                    "description": "Villages configured for this company, paginated, optionally narrowed to a city, a region, a name search, or the destination city of one of your packages (`barcode`) — use `id` when filling in `originAddress`/`destinationAddress` on a shipment.",
+                    "event": [],
+                    "auth": {},
+                    "request": {
+                        "auth": {},
+                        "method": "GET",
+                        "body": {},
+                        "header": [],
+                        "url": {
+                            "raw": "{{baseUrl}}/secure/integration/address/villages",
+                            "path": [
+                                "secure",
+                                "integration",
+                                "address",
+                                "villages"
+                            ],
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "query": [
+                                {
+                                    "key": "search",
+                                    "value": "",
+                                    "description": "Optional name filter",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "page",
+                                    "value": "1",
+                                    "description": "Page number, starts at 1",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "pageSize",
+                                    "value": "10",
+                                    "description": "Page size",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "cityId",
+                                    "value": "",
+                                    "description": "Only villages of this city",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "regionId",
+                                    "value": "",
+                                    "description": "Only villages of this region",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "search-list",
+                                    "value": "",
+                                    "description": "Comma-separated list of names to match",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "is-receiving-point",
+                                    "value": "",
+                                    "description": "Only receiving points",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "isReturnAll",
+                                    "value": "false",
+                                    "description": "Return every matching village, ignoring pagination",
+                                    "type": "string"
+                                },
+                                {
+                                    "key": "barcode",
+                                    "value": "",
+                                    "description": "Barcode of one of your packages: only villages of its destination city",
+                                    "type": "string"
+                                }
+                            ],
+                            "variable": []
+                        }
+                    },
+                    "response": [],
+                    "protocolProfileBehavior": {
+                        "strictSSL": false,
+                        "followRedirects": true
+                    }
+                }
+            ],
+            "event": [
+                {
+                    "listen": "prerequest",
+                    "script": {
+                        "exec": [],
+                        "type": "text/javascript",
+                        "packages": {}
+                    }
+                },
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [],
+                        "type": "text/javascript",
+                        "packages": {}
+                    }
+                }
+            ],
+            "auth": {}
+        },
+        {
+            "name": "Webhooks",
+            "description": "",
+            "item": [],
+            "event": [
+                {
+                    "listen": "prerequest",
+                    "script": {
+                        "exec": [],
+                        "type": "text/javascript",
+                        "packages": {}
+                    }
+                },
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [],
+                        "type": "text/javascript",
+                        "packages": {}
+                    }
+                }
+            ],
+            "auth": {}
+        }
+    ],
+    "variable": [],
+    "event": [],
+    "auth": {}
+}

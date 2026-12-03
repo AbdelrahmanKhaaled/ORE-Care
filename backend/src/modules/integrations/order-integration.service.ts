@@ -186,8 +186,11 @@ export class OrderIntegrationService implements OrderIntegration {
   }
 
   async ensureShipment(order: OrderDetail): Promise<void> {
-    if (order.shipment?.operationStatus === 'SUCCEEDED' &&
-      (order.shipment.externalId || order.shipment.barcode || order.shipment.invoice)) return;
-    throw AppError.serviceUnavailable('Create and persist a verified Logestechs shipment before dispatch; the supplied collection omits its response/identifier contract');
+    const shipment = order.shipment;
+    if (shipment?.cancelStatus === 'SUCCEEDED') {
+      throw AppError.conflict('The Logestechs shipment of this order was cancelled', { reason: 'SHIPMENT_CANCELLED' });
+    }
+    if (shipment?.operationStatus === 'SUCCEEDED' && (shipment.externalId || shipment.barcode || shipment.invoice)) return;
+    throw AppError.serviceUnavailable('Create the Logestechs shipment (it is created automatically once INBUCO confirms the order) before dispatching the order');
   }
 }

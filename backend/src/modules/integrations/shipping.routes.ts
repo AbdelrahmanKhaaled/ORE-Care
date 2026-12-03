@@ -10,7 +10,8 @@ import type { AuditService } from '../audit/audit.service.js';
 import { PermissionCode } from '../permissions/permissions.catalog.js';
 import type { OrdersService } from '../orders/orders.service.js';
 import { orderIdParamSchema } from '../orders/orders.validation.js';
-import type { LogestechsClient } from './logestechs.client.js';
+import type { LogestechsClient, PackageIdentifier } from './logestechs.client.js';
+import type { ShipmentService } from './shipment.service.js';
 import type { ShipmentQuoteInput, ShippingQuoteService } from './shipping-quote.service.js';
 
 const providerId = (name: string) => z.coerce.number({ error: `${name} is required` }).int().positive().max(2_147_483_647);
@@ -38,12 +39,19 @@ export const shipmentQuoteSchema = z.object({
   weight: measure, length: measure, width: measure, depth: measure,
 }).strict();
 
+/** Exactly one of the identifiers the documented status/cancel endpoints accept. */
+export const linkShipmentSchema = z.object({
+  id: z.string().trim().min(1).max(100).optional(),
+  barcode: z.string().trim().min(1).max(100).optional(),
+  invoice: z.string().trim().min(1).max(100).optional(),
+}).strict().refine((value) => Object.values(value).filter(Boolean).length === 1, 'Provide exactly one of id, barcode or invoice');
+
 /**
  * Staff-only Logestechs reads and quotes. The API key stays on the backend; responses are normalized
  * to `{ id, name, arabicName }` items and provider IDs submitted for a quote are re-validated server side.
  */
-export function createShippingRoutes(client: LogestechsClient, quotes: ShippingQuoteService, orders: OrdersService,
-  audit: AuditService, auth: RequestHandler, permit: (code: string) => RequestHandler) {
+export function createShippingRoutes(client: LogestechsClient, quotes: ShippingQuoteService,
+  shipments: ShipmentService, orders: OrdersService, audit: AuditService, auth: RequestHandler, permit: (code: string) => RequestHandler) {
   const router = Router();
   router.use('/admin/shipping', auth, requireRole('ADMIN', 'SUPER_ADMIN'), permit(PermissionCode.ORDERS_VIEW));
 
@@ -92,5 +100,26 @@ export function createShippingRoutes(client: LogestechsClient, quotes: ShippingQ
       }
       sendSuccess(res, await orders.getOrderDetails(req.user, id), 'Shipping quote calculated');
     });
+
+  /** Runs one shipment action and returns the refreshed order; failures are audited too because they change stored state. */
+  const shipmentAction = (action: string, run: (id: string, actorId: string, body: unknown) => Promise<unknown>, message: string, withBody = false) =>
+    [auth, requireRole('ADMIN', 'SUPER_ADMIN'), permit(PermissionCode.ORDERS_UPDATE_STATUS),
+      validate(withBody ? { params: orderIdParamSchema, body: linkShipmentSchema } : { params: orderIdParamSchema }),
+      async (req: Parameters<RequestHandler>[0], res: Parameters<RequestHandler>[1]) => {
+        const { id } = getValidated<{ id: string }>(req, 'params');
+        if (!req.user) throw AppError.unauthorized();
+        try {
+          await run(id, req.user.id, withBody ? getValidated<unknown>(req, 'body') : undefined);
+        } finally {
+          await audit.log({ ...auditContextFromRequest(req), action, module: 'ORDERS', entityType: 'Order', entityId: id }).catch(() => undefined);
+        }
+        sendSuccess(res, await orders.getOrderDetails(req.user, id), message);
+      }] as const;
+
+  router.post('/:id/shipment', ...shipmentAction('ORDER_SHIPMENT_CREATED', (id, actor) => shipments.createForOrder(id, actor), 'Shipment created'));
+  router.post('/:id/shipment/sync-status', ...shipmentAction('ORDER_SHIPMENT_STATUS_SYNCED', (id) => shipments.syncStatus(id), 'Shipment status synchronized'));
+  router.post('/:id/shipment/cancel', ...shipmentAction('ORDER_SHIPMENT_CANCELLED', (id) => shipments.cancelForOrder(id), 'Shipment cancellation processed'));
+  router.post('/:id/shipment/link', ...shipmentAction('ORDER_SHIPMENT_LINKED', (id, _actor, body) => shipments.linkExisting(id, body as PackageIdentifier),
+    'Shipment linked', true));
   return router;
 }
