@@ -38,6 +38,7 @@ export interface AddressResponse {
   floor: string | null;
   apartment: string | null;
   landmark: string | null;
+  shortAddress: string | null;
   latitude: number | null;
   longitude: number | null;
   isDefault: boolean;
@@ -78,6 +79,7 @@ export interface CreateAddressData {
   floor?: string | null;
   apartment?: string | null;
   landmark?: string | null;
+  shortAddress: string;
   latitude?: number | null;
   longitude?: number | null;
   isDefault?: boolean;
@@ -93,6 +95,7 @@ export interface UpdateAddressData {
   floor?: string | null;
   apartment?: string | null;
   landmark?: string | null;
+  shortAddress?: string;
   latitude?: number | null;
   longitude?: number | null;
   isDefault?: boolean;

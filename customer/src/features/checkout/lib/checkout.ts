@@ -33,6 +33,9 @@ const placeName = (label: string) =>
         .max(100, `${label} can't be longer than 100 characters`),
     );
 
+/** Saudi National Address short address (SPL): 4 letters followed by 4 digits. */
+export const SHORT_ADDRESS_PATTERN = /^[A-Z]{4}[0-9]{4}$/;
+
 /** Limits mirror `createAddressSchema` (backend/src/modules/users/users.validation.ts). */
 export const addressSchema = z.object({
   label: z.string().trim().min(1, "Give this address a name, e.g. Home").max(50, "Keep the name under 50 characters"),
@@ -49,6 +52,12 @@ export const addressSchema = z.object({
   floor: optionalText(20, "Floor"),
   apartment: optionalText(20, "Apartment"),
   landmark: optionalText(255, "Landmark"),
+  shortAddress: z
+    .string()
+    .trim()
+    .min(1, "Enter the short address (SPL)")
+    .transform((value) => value.toUpperCase())
+    .refine((value) => SHORT_ADDRESS_PATTERN.test(value), "Short address must be 4 letters followed by 4 digits, e.g. ABCD1234"),
   isDefault: z.boolean(),
 });
 
@@ -67,6 +76,7 @@ export function toAddressInput(parsed: z.output<typeof addressSchema>): AddressI
     floor: parsed.floor,
     apartment: parsed.apartment,
     landmark: parsed.landmark,
+    shortAddress: parsed.shortAddress,
     isDefault: parsed.isDefault,
   };
 }
@@ -83,6 +93,7 @@ export function addressFormValues(address: Address | null, defaults: { name?: st
     floor: address?.floor ?? "",
     apartment: address?.apartment ?? "",
     landmark: address?.landmark ?? "",
+    shortAddress: address?.shortAddress ?? "",
     isDefault: address?.isDefault ?? false,
   };
 }

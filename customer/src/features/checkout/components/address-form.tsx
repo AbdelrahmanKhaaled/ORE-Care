@@ -184,6 +184,14 @@ export function AddressForm({ address, onSaved, onCancel, headingLevel: Heading 
         {text("floor", "Floor (optional)", { maxLength: 20 })}
         {text("apartment", "Apartment (optional)", { maxLength: 20 })}
         <div className="sm:col-span-2">{text("landmark", "Landmark (optional)", { maxLength: 255, placeholder: "Near the pharmacy" })}</div>
+        <div className="sm:col-span-2">
+          {text(
+            "shortAddress",
+            "Short Address (SPL)",
+            { maxLength: 8, autoCapitalize: "characters", autoComplete: "off", placeholder: "ABCD1234" },
+            "4 letters followed by 4 digits, from your Saudi National Address.",
+          )}
+        </div>
         {text("label", "Save as", { maxLength: 50, placeholder: "Home, Work…" })}
       </div>
 

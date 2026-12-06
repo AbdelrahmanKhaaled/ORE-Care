@@ -1,0 +1,867 @@
+{
+  "info": {
+    "name": "ORE Care - INBUCO inbound notifications",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "POST-only. Secrets live in the Postman ENVIRONMENT (INBUCO_NOTIFY_KEY, INBUCO_WEBHOOK_SECRET, INBUCO_CONNECTION_ID); nothing real is stored here. order.* requests need an order that exists (set orderId/orderNumber)."
+  },
+  "variable": [
+    {
+      "key": "notifyUrl",
+      "value": "https://ore-care.nodeteam.site/api/v1/integrations/inbuco/notifications"
+    },
+    {
+      "key": "inbucoProductId",
+      "value": ""
+    },
+    {
+      "key": "inbucoCategoryId",
+      "value": ""
+    },
+    {
+      "key": "inbucoBranchId",
+      "value": ""
+    },
+    {
+      "key": "orderId",
+      "value": ""
+    },
+    {
+      "key": "orderNumber",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Valid events (accepted)",
+      "item": [
+        {
+          "name": "product.updated",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'valid');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('received:true', () => pm.expect(pm.response.json().received).to.eql(true));",
+                  "console.log('product.updated', JSON.stringify(pm.response.json()));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "product.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"product.updated\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"id\": \"{{inbucoProductId}}\",\n      \"sku\": \"P1\",\n      \"barcode\": null,\n      \"nameAr\": \"Arabic name\",\n      \"nameEn\": \"Test Product\",\n      \"descriptionAr\": null,\n      \"descriptionEn\": null,\n      \"brand\": \"BRAND\",\n      \"categoryId\": \"{{inbucoCategoryId}}\",\n      \"imageUrl\": null,\n      \"price\": 109,\n      \"currency\": \"SAR\",\n      \"pricesIncludeVat\": true,\n      \"vatRate\": 15,\n      \"available\": 12,\n      \"branches\": [\n        {\n          \"branchId\": \"{{inbucoBranchId}}\",\n          \"available\": 12\n        }\n      ],\n      \"active\": true,\n      \"updatedAt\": \"{{sentAt}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "category.updated",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'valid');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('received:true', () => pm.expect(pm.response.json().received).to.eql(true));",
+                  "console.log('category.updated', JSON.stringify(pm.response.json()));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "category.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"category.updated\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"id\": \"{{inbucoCategoryId}}\",\n      \"code\": \"C01\",\n      \"nameAr\": \"Arabic name\",\n      \"nameEn\": \"Skin care\",\n      \"parentId\": null,\n      \"active\": true,\n      \"updatedAt\": \"{{sentAt}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "stock.updated",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'valid');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('received:true', () => pm.expect(pm.response.json().received).to.eql(true));",
+                  "console.log('stock.updated', JSON.stringify(pm.response.json()));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "stock.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"stock.updated\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"id\": \"{{inbucoProductId}}\",\n      \"sku\": \"P1\",\n      \"price\": 109,\n      \"available\": 11,\n      \"branches\": [\n        {\n          \"branchId\": \"{{inbucoBranchId}}\",\n          \"available\": 11\n        }\n      ],\n      \"active\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "order.confirmed",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'valid');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('received:true', () => pm.expect(pm.response.json().received).to.eql(true));",
+                  "console.log('order.confirmed', JSON.stringify(pm.response.json()));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "order.confirmed"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"order.confirmed\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"orderId\": \"{{orderId}}\",\n      \"orderNumber\": \"{{orderNumber}}\",\n      \"branchId\": \"{{inbucoBranchId}}\",\n      \"invoice\": {\n        \"id\": \"inv-1\",\n        \"number\": \"INV-00001\",\n        \"date\": \"2026-11-08\",\n        \"total\": 253,\n        \"vatAmount\": 33,\n        \"qrCode\": \"AQ\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "order.cancelled",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'valid');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('received:true', () => pm.expect(pm.response.json().received).to.eql(true));",
+                  "console.log('order.cancelled', JSON.stringify(pm.response.json()));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "order.cancelled"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"order.cancelled\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"orderId\": \"{{orderId}}\",\n      \"orderNumber\": \"{{orderNumber}}\",\n      \"reason\": \"out of stock\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Negative authentication",
+      "item": [
+        {
+          "name": "valid key + valid signature -> accepted",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'valid');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('received:true', () => pm.expect(pm.response.json().received).to.eql(true));",
+                  "console.log('valid key + valid signature -> accepted', JSON.stringify(pm.response.json()));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "stock.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"stock.updated\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"id\": \"{{inbucoProductId}}\",\n      \"sku\": \"P1\",\n      \"price\": 109,\n      \"available\": 11,\n      \"branches\": [\n        {\n          \"branchId\": \"{{inbucoBranchId}}\",\n          \"available\": 11\n        }\n      ],\n      \"active\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "invalid API key -> 401",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'invalid-api-key');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('received:false', () => pm.expect(pm.response.json().received).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "stock.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"stock.updated\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"id\": \"{{inbucoProductId}}\",\n      \"sku\": \"P1\",\n      \"price\": 109,\n      \"available\": 11,\n      \"branches\": [\n        {\n          \"branchId\": \"{{inbucoBranchId}}\",\n          \"available\": 11\n        }\n      ],\n      \"active\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "missing API key -> 401",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'missing-api-key');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('received:false', () => pm.expect(pm.response.json().received).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "stock.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"stock.updated\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"id\": \"{{inbucoProductId}}\",\n      \"sku\": \"P1\",\n      \"price\": 109,\n      \"available\": 11,\n      \"branches\": [\n        {\n          \"branchId\": \"{{inbucoBranchId}}\",\n          \"available\": 11\n        }\n      ],\n      \"active\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "invalid signature -> 401",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'invalid-signature');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('received:false', () => pm.expect(pm.response.json().received).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "stock.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"stock.updated\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"id\": \"{{inbucoProductId}}\",\n      \"sku\": \"P1\",\n      \"price\": 109,\n      \"available\": 11,\n      \"branches\": [\n        {\n          \"branchId\": \"{{inbucoBranchId}}\",\n          \"available\": 11\n        }\n      ],\n      \"active\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "missing signature -> 401",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'missing-signature');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('received:false', () => pm.expect(pm.response.json().received).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "stock.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"stock.updated\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"id\": \"{{inbucoProductId}}\",\n      \"sku\": \"P1\",\n      \"price\": 109,\n      \"available\": 11,\n      \"branches\": [\n        {\n          \"branchId\": \"{{inbucoBranchId}}\",\n          \"available\": 11\n        }\n      ],\n      \"active\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "x-webhook-event mismatch -> 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'valid');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('received:false', () => pm.expect(pm.response.json().received).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "product.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"stock.updated\",\n  \"storeId\": \"{{INBUCO_CONNECTION_ID}}\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"id\": \"{{inbucoProductId}}\",\n      \"sku\": \"P1\",\n      \"price\": 109,\n      \"available\": 11,\n      \"branches\": [\n        {\n          \"branchId\": \"{{inbucoBranchId}}\",\n          \"available\": 11\n        }\n      ],\n      \"active\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "wrong storeId -> 403",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('sigMode', 'valid');",
+                  "// x-signature = hex HMAC-SHA256 of the EXACT request body with INBUCO_WEBHOOK_SECRET (environment variable).",
+                  "pm.variables.set('sentAt', new Date().toISOString()); // unique body per run: the server de-duplicates identical bodies",
+                  "const raw = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update({ mode: 'raw', raw: raw, options: { raw: { language: 'json' } } }); // freeze the bytes that are signed",
+                  "const secret = pm.environment.get('INBUCO_WEBHOOK_SECRET');",
+                  "const mode = pm.variables.get('sigMode') || 'valid';",
+                  "if (mode !== 'missing-signature') {",
+                  "  const sig = mode === 'invalid-signature' ? 'deadbeef'.repeat(8) : CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "  pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "}",
+                  "if (mode === 'missing-api-key') pm.request.headers.remove('x-api-key');",
+                  "if (mode === 'invalid-api-key') pm.request.headers.upsert({ key: 'x-api-key', value: 'wrong-key' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+                  "pm.test('received:false', () => pm.expect(pm.response.json().received).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-event",
+                "value": "stock.updated"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{INBUCO_NOTIFY_KEY}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"stock.updated\",\n  \"storeId\": \"not-this-store\",\n  \"sentAt\": \"{{sentAt}}\",\n  \"data\": [\n    {\n      \"id\": \"{{inbucoProductId}}\",\n      \"sku\": \"P1\",\n      \"price\": 109,\n      \"available\": 11,\n      \"branches\": [\n        {\n          \"branchId\": \"{{inbucoBranchId}}\",\n          \"available\": 11\n        }\n      ],\n      \"active\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{notifyUrl}}",
+              "host": [
+                "{{notifyUrl}}"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -56,6 +56,7 @@ const checkoutAddressSelect = {
   floor: true,
   apartment: true,
   landmark: true,
+  shortAddress: true,
   latitude: true,
   longitude: true,
   area: {
@@ -126,6 +127,7 @@ export const orderDetailSelect = {
       floor: true,
       apartment: true,
       landmark: true,
+      shortAddress: true,
     },
   },
   payments: {

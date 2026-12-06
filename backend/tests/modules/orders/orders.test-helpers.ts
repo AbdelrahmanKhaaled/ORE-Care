@@ -1068,6 +1068,7 @@ export function seedAddress(db: MockPrisma, userId: string, areaOptions: { isDel
     floor: '3',
     apartment: '302',
     landmark: 'Near the mall',
+    shortAddress: 'ABCD1234',
     latitude: null,
     longitude: null,
   });

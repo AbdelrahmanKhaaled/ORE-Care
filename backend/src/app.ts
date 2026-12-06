@@ -270,6 +270,7 @@ export function createApp({
   apiRouter.use('/skin-analysis', skinAnalysisModule.router);
   apiRouter.use('/recommendations', recommendationsModule.router);
   apiRouter.use('/reviews', reviewsModule.router);
+  apiRouter.use('/products', catalogModule.productRouter);
   apiRouter.use('/products', reviewsModule.productRouter);
   apiRouter.use('/notifications', notificationsModule.router);
   apiRouter.use('/banners', bannersModule.router);
@@ -293,6 +294,7 @@ export function createApp({
     app.use('/api/skin-analysis', skinAnalysisModule.router);
     app.use('/api/recommendations', recommendationsModule.router);
     app.use('/api/reviews', reviewsModule.router);
+    app.use('/api/products', catalogModule.productRouter);
     app.use('/api/products', reviewsModule.productRouter);
     app.use('/api/notifications', notificationsModule.router);
     app.use('/api/banners', bannersModule.router);

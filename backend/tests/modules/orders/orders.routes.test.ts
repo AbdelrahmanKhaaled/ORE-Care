@@ -284,6 +284,17 @@ describe('Orders Module Integration Tests', () => {
       expect(res.status).toBe(400);
     });
 
+    it('rejects a legacy address that has no short address (SPL)', async () => {
+      const legacy = seedAddress(db, customer.id);
+      (db.state.addresses.find((row) => row.id === legacy) as Record<string, unknown>).shortAddress = null;
+      addToCart(db, customer.id, productA, 1);
+
+      const res = await placeOrder(customer.token, { addressId: legacy });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.details).toMatchObject({ reason: 'SHORT_ADDRESS_REQUIRED' });
+    });
+
     it.each<[Record<string, unknown>]>([[{}], [{ addressId: 'not-a-uuid' }], [{ addressId: generateUuidV7(), notes: 'x'.repeat(501) }]])(
       'rejects invalid payload %j with 422',
       async (body) => {

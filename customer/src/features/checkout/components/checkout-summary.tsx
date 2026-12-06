@@ -90,12 +90,12 @@ export function CheckoutSummary({ cart, preview, pricing, action, actionRef, cou
               −{formatPrice(preview.loyaltyDiscountAmount)}
             </Row>
           ) : null}
-          <Row term="Shipping" emphasis={preview.deliveryFee === 0 ? "success" : undefined}>
+          <Row term="Shipping">
             {preview.deliveryFee > 0
               ? formatPrice(preview.deliveryFee)
               : preview.coupon && preview.coupon.deliveryDiscountAmount > 0
-                ? `Free with ${preview.coupon.code}`
-                : "Free"}
+                ? `Free shipping coupon (${preview.coupon.code}) - final cost after address confirmation`
+                : "Calculated after address confirmation"}
           </Row>
           <div aria-hidden="true" className="border-t border-dashed border-line-strong" />
           <div className="flex items-center justify-between gap-4">

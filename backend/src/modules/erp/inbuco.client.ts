@@ -6,6 +6,7 @@ import { ProviderHttp } from '../integrations/provider-http.js';
 import {
   branchSchema,
   branchesEnvelopeSchema,
+  categoriesEnvelopeSchema,
   categorySchema,
   pageEnvelopeSchema,
   productSchema,
@@ -74,9 +75,36 @@ export class InbucoCatalogClient implements InbucoCatalogSource {
     return this.validateRecords(envelope.data, branchSchema);
   }
 
-  /** Categories are documented as one response; later pages are followed defensively if INBUCO paginates them. */
-  categories(): Promise<FetchedPages<InbucoCategory>> {
-    return this.collectPages('/storefront/categories', {}, categorySchema, 200);
+  /**
+   * Categories: INBUCO's sample shows the paged envelope ({ data, page, pageSize, total, serverTime }) while the list is
+   * documented as ONE response ("the whole list"), so both shapes are accepted: a bare array, or an envelope whose
+   * page/total/serverTime are optional. Later pages are followed only when INBUCO says the list is longer than one page.
+   */
+  async categories(): Promise<FetchedPages<InbucoCategory>> {
+    const first = await this.get('/storefront/categories?page=1&pageSize=200');
+    const records: unknown[] = [];
+    let total: number | undefined;
+    let serverTime = new Date().toISOString();
+    const read = (body: unknown): boolean => {
+      if (Array.isArray(body)) {
+        records.push(...body);
+        return false;
+      }
+      const envelope = categoriesEnvelopeSchema.safeParse(body);
+      if (!envelope.success) throw AppError.serviceUnavailable('Inbuco /storefront/categories response does not match the contract');
+      records.push(...envelope.data.data);
+      total = envelope.data.total ?? total;
+      if (envelope.data.serverTime) serverTime = envelope.data.serverTime;
+      return envelope.data.data.length > 0 && total !== undefined && records.length < total;
+    };
+    let more = read(first);
+    for (let page = 2; more && page <= MAX_PAGES; page += 1) {
+      const before = records.length;
+      more = read(await this.get(`/storefront/categories?page=${page}&pageSize=200`));
+      if (records.length === before) break;
+    }
+    const validated = this.validateRecords(records, categorySchema);
+    return { ...validated, firstServerTime: serverTime, total: total ?? records.length };
   }
 
   products(updatedSince?: string): Promise<FetchedPages<InbucoProduct>> {

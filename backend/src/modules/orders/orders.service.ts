@@ -251,6 +251,7 @@ export class OrdersService {
           floor: address.floor,
           apartment: address.apartment,
           landmark: address.landmark,
+          shortAddress: address.shortAddress,
           latitude: address.latitude,
           longitude: address.longitude,
         },
@@ -316,6 +317,7 @@ export class OrdersService {
         floor: address.floor,
         apartment: address.apartment,
         landmark: address.landmark,
+        shortAddress: address.shortAddress,
       } : null,
       items: lines.map((line) => ({
         productId: line.productId ?? null,
@@ -1015,6 +1017,9 @@ export class OrdersService {
     if (!area.isActive || !area.isDeliverable || !area.city.isActive) {
       throw AppError.badRequest('Selected address is not available for delivery');
     }
+    if (!address.shortAddress) {
+      throw AppError.badRequest('The selected address has no short address (SPL); edit the address and add it', { reason: 'SHORT_ADDRESS_REQUIRED' });
+    }
   }
 
   private toOrderItemData(
@@ -1214,6 +1219,7 @@ export class OrdersService {
             floor: order.delivery.floor,
             apartment: order.delivery.apartment,
             landmark: order.delivery.landmark,
+            shortAddress: order.delivery.shortAddress,
           }
         : null,
       payment: payment

@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+/** Saudi National Address short address (SPL): 4 letters followed by 4 digits, e.g. ABCD1234. */
+export const SHORT_ADDRESS_PATTERN = /^[A-Z]{4}[0-9]{4}$/;
+
 export const updateProfileSchema = z
   .object({
     fullName: z
@@ -121,6 +124,11 @@ export const createAddressSchema = z.object({
     .max(20, 'Apartment cannot exceed 20 characters')
     .nullable()
     .optional(),
+  shortAddress: z
+    .string({ message: 'Short address is required' })
+    .trim()
+    .transform((v) => v.toUpperCase())
+    .pipe(z.string().regex(SHORT_ADDRESS_PATTERN, 'Short address must be 4 letters followed by 4 digits, e.g. ABCD1234')),
   landmark: z
     .string({ message: 'Landmark must be a string' })
     .trim()
@@ -188,6 +196,12 @@ export const updateAddressSchema = z
       .trim()
       .max(20, 'Apartment cannot exceed 20 characters')
       .nullable()
+      .optional(),
+    shortAddress: z
+      .string({ message: 'Short address is required' })
+      .trim()
+      .transform((v) => v.toUpperCase())
+      .pipe(z.string().regex(SHORT_ADDRESS_PATTERN, 'Short address must be 4 letters followed by 4 digits, e.g. ABCD1234'))
       .optional(),
     landmark: z
       .string({ message: 'Landmark must be a string' })

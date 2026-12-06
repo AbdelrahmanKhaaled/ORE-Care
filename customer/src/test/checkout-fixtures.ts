@@ -13,6 +13,7 @@ export function address(overrides: Partial<Address> = {}): Address {
     floor: "3",
     apartment: "7",
     landmark: "Near the pharmacy",
+    shortAddress: "ABCD1234",
     isDefault: true,
     area: { id: "area-nasr", name: "Nasr City", cityId: "city-cairo", cityName: "Cairo", isDeliverable: true },
     ...overrides,
@@ -29,6 +30,7 @@ export const workAddress = (overrides: Partial<Address> = {}) =>
     floor: null,
     apartment: null,
     landmark: null,
+    shortAddress: "WXYZ5678",
     isDefault: false,
     area: { id: "area-maadi", name: "Maadi", cityId: "city-cairo", cityName: "Cairo", isDeliverable: true },
     ...overrides,
@@ -76,6 +78,7 @@ export function preview(overrides: Partial<OrderPreview> = {}): OrderPreview {
       floor: "3",
       apartment: "7",
       landmark: "Near the pharmacy",
+      shortAddress: "ABCD1234",
     },
     items: [
       {

@@ -412,6 +412,8 @@ model Address {
   floor          String?  @db.VarChar(20)
   apartment      String?  @db.VarChar(20)
   landmark       String?  @db.VarChar(255)
+  /// Saudi National Address short address (SPL): 4 letters + 4 digits, e.g. ABCD1234. Required for new addresses; legacy rows are null.
+  shortAddress   String?  @map("short_address") @db.VarChar(8)
   latitude       Decimal? @db.Decimal(10, 7)
   longitude      Decimal? @db.Decimal(10, 7)
   isDefault      Boolean  @default(false) @map("is_default")
@@ -691,6 +693,8 @@ model Category {
   nameEn      String?   @map("name_en") @db.VarChar(200)
   slug        String    @unique(map: "uq_categories_slug") @db.VarChar(120)
   description String?   @db.VarChar(500)
+  descriptionAr String? @map("description_ar") @db.Text
+  descriptionEn String? @map("description_en") @db.Text
   imageUrl    String?   @map("image_url") @db.VarChar(500)
   sortOrder   Int       @default(0) @map("sort_order")
   isActive    Boolean   @default(true) @map("is_active")
@@ -752,10 +756,16 @@ model Product {
   erpPrice         Decimal?      @map("erp_price") @db.Decimal(12, 2)
   /// Working mapping of the INBUCO price (the unit price INBUCO sells at).
   regularPrice     Decimal       @default(0.00) @map("regular_price") @db.Decimal(12, 2)
-  /// Reserved for a future INBUCO field; never generated locally.
+  /// INBUCO salePrice (null when INBUCO sends none); never generated locally.
   salePrice        Decimal?      @map("sale_price") @db.Decimal(12, 2)
-  /// Reserved for a future INBUCO field; never generated locally.
+  /// INBUCO compareAtPrice (null when INBUCO sends none); never generated locally.
   compareAtPrice   Decimal?      @map("compare_at_price") @db.Decimal(12, 2)
+  /// INBUCO onSale flag, as received.
+  erpOnSale        Boolean?      @map("erp_on_sale")
+  /// INBUCO `tags`, `images` and `fields` arrays exactly as received (no meaning is assumed for individual values).
+  erpTags          Json?         @map("erp_tags")
+  erpImages        Json?         @map("erp_images")
+  erpFields        Json?         @map("erp_fields")
   currency         String        @default("SAR") @db.Char(3)
   pricesIncludeVat Boolean       @default(true) @map("prices_include_vat")
   vatRate          Decimal?      @map("vat_rate") @db.Decimal(5, 2)
@@ -798,6 +808,7 @@ model Product {
   @@index([ratingAvg], map: "idx_products_rating")
   @@index([createdAt], map: "idx_products_created")
   @@index([regularPrice], map: "idx_products_price")
+  @@index([status, deletedAt, erpOnSale, salePrice], map: "idx_products_flash_deals")
   @@index([barcode], map: "idx_products_barcode")
   @@fulltext([name, keyIngredient, shortDescription], map: "ft_products_search")
   @@map("products")
@@ -1327,6 +1338,8 @@ model OrderDelivery {
   floor               String?        @db.VarChar(20)
   apartment           String?        @db.VarChar(20)
   landmark            String?        @db.VarChar(255)
+  /// Snapshot of the address short address (SPL) at order time.
+  shortAddress        String?        @map("short_address") @db.VarChar(8)
   latitude            Decimal?       @db.Decimal(10, 7)
   longitude           Decimal?       @db.Decimal(10, 7)
   method              DeliveryMethod @default(STANDARD)

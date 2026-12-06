@@ -228,6 +228,30 @@ export class CatalogRepository {
   }
 
   /**
+   * Flash deals, filtered entirely by the database: visible (ACTIVE, not deleted), INBUCO's onSale flag true, a sale price
+   * present and strictly below the regular price (column comparison, so a "sale" that is not cheaper never qualifies).
+   * Served by idx_products_flash_deals.
+   */
+  async getFlashDeals(page: number, limit: number): Promise<{ items: ProductWithRelations[]; total: number }> {
+    const where: Prisma.ProductWhereInput = {
+      ...visibleProductWhere,
+      erpOnSale: true,
+      salePrice: { not: null, gt: 0, lt: this.prisma.product.fields.regularPrice },
+    };
+    const [total, items] = await Promise.all([
+      this.prisma.product.count({ where }),
+      this.prisma.product.findMany({
+        where,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+        include: productListInclude,
+      }),
+    ]);
+    return { items: items as unknown as ProductWithRelations[], total };
+  }
+
+  /**
    * Retrieves an active product by its unique slug.
    */
   async getProductBySlug(slug: string): Promise<ProductDetailWithRelations | null> {

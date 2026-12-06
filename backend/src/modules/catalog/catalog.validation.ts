@@ -42,6 +42,9 @@ export const productListQuerySchema = z.object({
     }),
 });
 
+export const flashDealsQuerySchema = productListQuerySchema.pick({ page: true, limit: true });
+export type FlashDealsQueryInput = z.infer<typeof flashDealsQuerySchema>;
+
 export type ProductListQueryInput = z.infer<typeof productListQuerySchema>;
 
 export const slugParamSchema = z.object({

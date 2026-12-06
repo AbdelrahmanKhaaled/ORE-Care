@@ -10,6 +10,8 @@ export interface Address {
   floor: string | null;
   apartment: string | null;
   landmark: string | null;
+  /** Saudi short address (SPL), e.g. ABCD1234. Null on addresses saved before it became required. */
+  shortAddress: string | null;
   isDefault: boolean;
   area?: {
     id: string;
@@ -35,6 +37,8 @@ export interface AddressInput {
   floor: string | null;
   apartment: string | null;
   landmark: string | null;
+  /** Required: 4 letters + 4 digits. */
+  shortAddress: string;
   isDefault: boolean;
 }
 

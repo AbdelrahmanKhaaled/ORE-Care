@@ -72,6 +72,7 @@ export function OrderDeliveryCard({ address }: { address: OrderDetail["deliveryA
           <InfoRow label="Area">{address.areaName}</InfoRow>
           <InfoRow label="City">{address.cityName}</InfoRow>
           {address.landmark ? <InfoRow label="Landmark">{address.landmark}</InfoRow> : null}
+          {address.shortAddress ? <InfoRow label="Short address (SPL)">{address.shortAddress}</InfoRow> : null}
         </dl>
       ) : (
         <p className="text-xs text-muted-foreground">No delivery address was saved with this order.</p>

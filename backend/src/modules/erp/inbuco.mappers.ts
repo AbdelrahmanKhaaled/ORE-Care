@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import { Prisma } from '../../generated/prisma/client.js';
+
 import type { InbucoBranch, InbucoCategory, InbucoProduct, InbucoStockItem } from './inbuco.types.js';
 
 /** Brand identity: NFKC, trimmed, whitespace collapsed, lower-cased. "  Brand  X" and "brand x" are the same brand. */
@@ -57,17 +59,34 @@ export function mapCategory(category: InbucoCategory) {
     name: displayName(category.nameEn, category.nameAr).slice(0, 200),
     nameAr: category.nameAr ?? null,
     nameEn: category.nameEn ?? null,
+    description: (category.descriptionEn ?? category.descriptionAr)?.slice(0, 500) ?? null,
+    descriptionAr: category.descriptionAr ?? null,
+    descriptionEn: category.descriptionEn ?? null,
+    imageUrl: category.imageUrl ?? null,
     isActive: category.active,
     erpUpdatedAt: category.updatedAt ? new Date(category.updatedAt) : null,
   };
 }
 
 /**
- * Optional pricing fields INBUCO may add later (sale / compare-at prices). INBUCO currently sends only `price`, so this
- * returns nothing and leaves `salePrice` / `compareAtPrice` untouched. Extend ONLY once INBUCO documents the field names.
+ * INBUCO sale / compare-at prices and the onSale flag. A field INBUCO did not send (undefined) leaves the stored value
+ * untouched; an explicit null clears it. Nothing is computed locally.
  */
-export function mapOptionalPricing(_product: InbucoProduct): { salePrice?: number | null; compareAtPrice?: number | null } {
-  return {};
+export function mapOptionalPricing(product: InbucoProduct) {
+  return {
+    ...(product.salePrice !== undefined && { salePrice: product.salePrice }),
+    ...(product.compareAtPrice !== undefined && { compareAtPrice: product.compareAtPrice }),
+    ...(product.onSale !== undefined && { erpOnSale: product.onSale }),
+  };
+}
+
+/** Raw INBUCO tags/images/fields, stored as received so no data is lost (individual values are not interpreted). */
+export function mapRawCustomData(product: InbucoProduct) {
+  return {
+    ...(product.tags !== undefined && { erpTags: (product.tags ?? Prisma.DbNull) as Prisma.InputJsonValue }),
+    ...(product.images !== undefined && { erpImages: (product.images ?? Prisma.DbNull) as Prisma.InputJsonValue }),
+    ...(product.fields !== undefined && { erpFields: (product.fields ?? Prisma.DbNull) as Prisma.InputJsonValue }),
+  };
 }
 
 /**
@@ -86,6 +105,7 @@ export function mapProductFields(product: InbucoProduct) {
     erpPrice: product.price,
     regularPrice: product.price,
     ...mapOptionalPricing(product),
+    ...mapRawCustomData(product),
     ...(product.currency && { currency: product.currency.toUpperCase() }),
     ...(product.pricesIncludeVat !== undefined && { pricesIncludeVat: product.pricesIncludeVat }),
     vatRate: product.vatRate ?? null,

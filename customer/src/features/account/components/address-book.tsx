@@ -269,6 +269,7 @@ function AddressCard({ address, settingDefault, busy, onEdit, onDelete, onSetDef
         <p className="text-[0.9375rem] font-semibold break-words text-ink">{addressLine(address)}</p>
         <p className="text-sm text-muted">{addressRegion(address)}</p>
         {address.landmark ? <p className="text-sm break-words text-muted">Landmark: {address.landmark}</p> : null}
+        {address.shortAddress ? <p className="text-sm break-words text-muted">Short address: {address.shortAddress}</p> : null}
         <p className="text-sm text-muted">
           {address.recipientName} · <span className="whitespace-nowrap">{formatPhoneForDisplay(address.recipientPhone)}</span>
         </p>

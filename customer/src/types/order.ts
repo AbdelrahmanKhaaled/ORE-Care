@@ -24,6 +24,7 @@ export interface OrderAddress {
   floor: string | null;
   apartment: string | null;
   landmark: string | null;
+  shortAddress?: string | null;
 }
 
 export interface OrderPreviewItem {

@@ -113,6 +113,7 @@ export function ReviewStep({
             <span className="text-sm break-words text-ink-soft">{addressLine(address)}</span>
             <span className="text-sm text-muted">{orderAddressRegion(address)}</span>
             {address.landmark ? <span className="text-sm text-muted">Landmark: {address.landmark}</span> : null}
+            {address.shortAddress ? <span className="text-sm text-muted">Short address: {address.shortAddress}</span> : null}
             <span className="text-sm text-muted">
               {address.recipientName} · <span className="whitespace-nowrap">{formatPhoneForDisplay(address.recipientPhone)}</span>
             </span>

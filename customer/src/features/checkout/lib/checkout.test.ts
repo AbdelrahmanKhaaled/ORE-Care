@@ -25,6 +25,7 @@ const valid = {
   floor: "",
   apartment: " 7 ",
   landmark: "",
+  shortAddress: "abcd1234",
   isDefault: false,
 };
 
@@ -34,6 +35,8 @@ describe("addressSchema", () => {
     expect(parsed.recipientPhone).toBe("+201000000011");
     expect(parsed.floor).toBeNull();
     expect(parsed.apartment).toBe("7");
+    expect(parsed.shortAddress).toBe("ABCD1234");
+    expect(toAddressInput(parsed).shortAddress).toBe("ABCD1234");
     expect(toAddressInput(parsed)).not.toHaveProperty("areaId");
     expect(toAddressInput(parsed)).toMatchObject({ cityName: "Riyadh", areaName: "Al Olaya" });
   });
@@ -43,6 +46,21 @@ describe("addressSchema", () => {
     expect(result.success).toBe(false);
     const fields = result.error?.issues.map((issue) => issue.path[0]);
     expect(fields).toEqual(expect.arrayContaining(["recipientName", "recipientPhone", "cityName", "areaName", "street", "building"]));
+  });
+});
+
+describe("short address (SPL)", () => {
+  const check = (shortAddress: string) => addressSchema.safeParse({ ...valid, shortAddress }).success;
+
+  it("is required and must be exactly 4 letters followed by 4 digits", () => {
+    expect(check("")).toBe(false);
+    expect(check("ABC1234")).toBe(false);
+    expect(check("ABCDE1234")).toBe(false);
+    expect(check("1234ABCD")).toBe(false);
+    expect(check("ABCD123")).toBe(false);
+    expect(check("AB-D1234")).toBe(false);
+    expect(check("ABCD1234")).toBe(true);
+    expect(check(" abcd1234 ")).toBe(true);
   });
 });
 

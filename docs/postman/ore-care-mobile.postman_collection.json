@@ -1,0 +1,3589 @@
+{
+  "info": {
+    "_postman_id": "b7a1c2d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+    "name": "ORE Care Mobile API",
+    "description": "Mobile (customer) API of ORE CARE, derived from the repository source. Only customer-facing routes are included: no admin, integration or provider endpoints.\n\n- Base URL: `{{baseUrl}}` (environment \"ORE CARE - Local\", default `http://localhost:4000/api/v1`).\n- Auth: `Authorization: Bearer {{accessToken}}`. Login, Register - Verify OTP, Reset Password and Refresh Token save `accessToken`, `refreshToken` and `userId` into the environment.\n- Envelope: success `{ success: true, message, data }`; error `{ success: false, message, code, error: { code, message, details? }, errors? }`.\n- Shipping/fulfillment (INBUCO, Logestechs) is handled by the backend; the app only reads order status and shipment tracking fields from Orders > Details.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4000/api/v1",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Authentication",
+      "item": [
+        {
+          "name": "Register (Request OTP)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const otpCodeValue = pick(json, 'data.mockOtp');",
+                  "  if (otpCodeValue !== undefined && otpCodeValue !== null) pm.environment.set('otpCode', String(otpCodeValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register/request-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register",
+                "request-otp"
+              ]
+            },
+            "description": "Purpose\n-------\nStarts customer registration: validates the sign-up form and sends a verification code (OTP) to the phone. No account is created yet.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/auth/register/request-otp`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Content-Type: application/json`\n\nBody:\n- `fullName` (string, required) — 2–120 characters.\n- `phone` (string, required) — 8–20 characters; Egyptian local `01XXXXXXXXX` or international (+20, +966, +971, +965, +974, +973, +968 mobiles).\n- `password` (string, required) — 8–64 characters with at least one letter and one number.\n- `acceptTerms` (boolean, required) — must be `true`.\n\nBusiness Rules\n--------------\n- Fails with 409 if the phone is already registered.\n- The code expires after 300 seconds and allows 5 attempts; requesting a new code invalidates older ones.\n- Rate limit: 5 code requests per phone (30 per IP) per 15 minutes.\n- In development (mock OTP provider) the response includes `mockOtp`; it is saved to `otpCode`. In production the code is sent by WhatsApp and `mockOtp` is absent.\n- Continue with **Verify OTP** within 30 minutes.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ phoneE164, channel: \"WHATSAPP\", expiresInSeconds: 300, mockOtp? }`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — unsupported phone number.\n- 409 `CONFLICT` — phone already registered.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).\n- 429 `TOO_MANY_REQUESTS` — too many code requests (`details.retryAfterSeconds`).\n- 503 `SERVICE_UNAVAILABLE` — the code could not be sent.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"{{testFullName}}\",\n  \"phone\": \"{{testPhone}}\",\n  \"password\": \"{{testPassword}}\",\n  \"acceptTerms\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Register - Resend OTP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const otpCodeValue = pick(json, 'data.mockOtp');",
+                  "  if (otpCodeValue !== undefined && otpCodeValue !== null) pm.environment.set('otpCode', String(otpCodeValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register/resend-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register",
+                "resend-otp"
+              ]
+            },
+            "description": "Purpose\n-------\nSends a new registration code for a sign-up started with **Sign Up**.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/auth/register/resend-otp`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Content-Type: application/json`\n\nBody:\n- `phone` (string, required).\n\nBusiness Rules\n--------------\n- Only works within 30 minutes of the original **Sign Up**; after that the form must be submitted again.\n- Same rate limits as **Sign Up**.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ phoneE164, channel, expiresInSeconds, mockOtp? }`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — unsupported phone, or the sign-up session ended (\"Please fill in the form again\").\n- 409 `CONFLICT` — phone already registered.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).\n- 429 `TOO_MANY_REQUESTS`.\n- 503 `SERVICE_UNAVAILABLE`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{testPhone}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Register - Verify OTP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 201) {",
+                  "  const accessTokenValue = pick(json, 'data.tokens.accessToken');",
+                  "  if (accessTokenValue !== undefined && accessTokenValue !== null) pm.environment.set('accessToken', String(accessTokenValue));",
+                  "  const refreshTokenValue = pick(json, 'data.tokens.refreshToken');",
+                  "  if (refreshTokenValue !== undefined && refreshTokenValue !== null) pm.environment.set('refreshToken', String(refreshTokenValue));",
+                  "  const userIdValue = pick(json, 'data.user.id');",
+                  "  if (userIdValue !== undefined && userIdValue !== null) pm.environment.set('userId', String(userIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register",
+                "verify"
+              ]
+            },
+            "description": "Purpose\n-------\nCompletes registration: verifies the code, creates the customer account and signs the customer in.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/auth/register/verify`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Content-Type: application/json`\n\nBody:\n- `phone` (string, required).\n- `otpCode` (string, required) — 4–8 digits.\n\nBusiness Rules\n--------------\n- Creates a CUSTOMER account with status ACTIVE.\n- Rate limit: 10 verification attempts per phone (50 per IP) per 15 minutes.\n\nSuccess Response\n----------------\n- 201 — `data`: `{ user: { id, fullName, phoneE164, email, role, status, avatarUrl }, tokens: { accessToken, refreshToken }, isNewUser: true }`.\n- Saves `accessToken`, `refreshToken`, `userId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — no active code, expired code, too many attempts, invalid code, or the sign-up data is no longer valid.\n- 409 `CONFLICT` — phone already registered.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).\n- 429 `TOO_MANY_REQUESTS`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{testPhone}}\",\n  \"otpCode\": \"{{otpCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const accessTokenValue = pick(json, 'data.tokens.accessToken');",
+                  "  if (accessTokenValue !== undefined && accessTokenValue !== null) pm.environment.set('accessToken', String(accessTokenValue));",
+                  "  const refreshTokenValue = pick(json, 'data.tokens.refreshToken');",
+                  "  if (refreshTokenValue !== undefined && refreshTokenValue !== null) pm.environment.set('refreshToken', String(refreshTokenValue));",
+                  "  const userIdValue = pick(json, 'data.user.id');",
+                  "  if (userIdValue !== undefined && userIdValue !== null) pm.environment.set('userId', String(userIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Purpose\n-------\nSigns a customer in with phone and password.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/auth/login`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Content-Type: application/json`\n\nBody:\n- `phone` (string, required).\n- `password` (string, required) — 1–128 characters.\n\nBusiness Rules\n--------------\n- Only CUSTOMER accounts can sign in here (staff use a separate admin login).\n- Rate limit: 10 attempts per phone (50 per IP) per 15 minutes.\n- Access tokens expire after 15 minutes by default; use **Refresh**.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ user: { id, fullName, phoneE164, email, role, status, avatarUrl }, tokens: { accessToken, refreshToken } }`.\n- Saves `accessToken`, `refreshToken`, `userId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — \"Incorrect phone number or password.\"\n- 403 `FORBIDDEN` — account suspended.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).\n- 429 `TOO_MANY_REQUESTS` — too many sign-in attempts.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{testPhone}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 — Signed in",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "login"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"phone\": \"{{testPhone}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Signed in successfully\",\n  \"data\": {\n    \"user\": {\n      \"id\": \"<user-uuid>\",\n      \"fullName\": \"Test Customer\",\n      \"phoneE164\": \"+2010XXXXXXXX\",\n      \"email\": null,\n      \"role\": \"CUSTOMER\",\n      \"status\": \"ACTIVE\",\n      \"avatarUrl\": null\n    },\n    \"tokens\": {\n      \"accessToken\": \"<access-token>\",\n      \"refreshToken\": \"<refresh-token>\"\n    }\n  }\n}"
+            },
+            {
+              "name": "401 — Wrong credentials",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "login"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"phone\": \"{{testPhone}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Incorrect phone number or password.\",\n  \"code\": \"UNAUTHORIZED\",\n  \"error\": {\n    \"code\": \"UNAUTHORIZED\",\n    \"message\": \"Incorrect phone number or password.\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Forgot Password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const otpCodeValue = pick(json, 'data.mockOtp');",
+                  "  if (otpCodeValue !== undefined && otpCodeValue !== null) pm.environment.set('otpCode', String(otpCodeValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/password/forgot",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "password",
+                "forgot"
+              ]
+            },
+            "description": "Purpose\n-------\nSends a password-reset code to a registered customer phone.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/auth/password/forgot`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Content-Type: application/json`\n\nBody:\n- `phone` (string, required).\n\nBusiness Rules\n--------------\n- Always answers 200 so the existence of an account is not revealed; a code is only issued for a registered CUSTOMER phone.\n- In development `mockOtp` is returned only when a code was really issued; it is saved to `otpCode`.\n- Same rate limits as **Sign Up**.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ phoneE164, channel, expiresInSeconds, mockOtp? }`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — unsupported phone.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).\n- 429 `TOO_MANY_REQUESTS`.\n- 503 `SERVICE_UNAVAILABLE`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{testPhone}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reset Password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const accessTokenValue = pick(json, 'data.tokens.accessToken');",
+                  "  if (accessTokenValue !== undefined && accessTokenValue !== null) pm.environment.set('accessToken', String(accessTokenValue));",
+                  "  const refreshTokenValue = pick(json, 'data.tokens.refreshToken');",
+                  "  if (refreshTokenValue !== undefined && refreshTokenValue !== null) pm.environment.set('refreshToken', String(refreshTokenValue));",
+                  "  const userIdValue = pick(json, 'data.user.id');",
+                  "  if (userIdValue !== undefined && userIdValue !== null) pm.environment.set('userId', String(userIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/password/reset",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "password",
+                "reset"
+              ]
+            },
+            "description": "Purpose\n-------\nSets a new password using the code from **Forgot Password** and signs the customer in.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/auth/password/reset`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Content-Type: application/json`\n\nBody:\n- `phone` (string, required).\n- `otpCode` (string, required) — 4–8 digits.\n- `password` (string, required) — 8–64 characters with a letter and a number.\n\nBusiness Rules\n--------------\n- All existing sessions (refresh tokens) are revoked, then new tokens are issued.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ user, tokens: { accessToken, refreshToken } }`. Saves the tokens and `userId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — no active/expired/invalid code or too many attempts.\n- 403 `FORBIDDEN` — account suspended.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).\n- 429 `TOO_MANY_REQUESTS`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{testPhone}}\",\n  \"otpCode\": \"{{otpCode}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Refresh Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const accessTokenValue = pick(json, 'data.accessToken');",
+                  "  if (accessTokenValue !== undefined && accessTokenValue !== null) pm.environment.set('accessToken', String(accessTokenValue));",
+                  "  const refreshTokenValue = pick(json, 'data.refreshToken');",
+                  "  if (refreshTokenValue !== undefined && refreshTokenValue !== null) pm.environment.set('refreshToken', String(refreshTokenValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Purpose\n-------\nExchanges the refresh token for a new access token and a new refresh token (rotation).\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/auth/refresh`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Content-Type: application/json`\n\nBody:\n- `refreshToken` (string, required) — sent in the JSON body (no cookies).\n\nBusiness Rules\n--------------\n- The old refresh token is revoked; always store the new one.\n- Re-using a revoked refresh token revokes every session of the user.\n- Refresh tokens live 30 days.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ accessToken, refreshToken }` (flat — no `user`, no `tokens` wrapper). Saves both.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — invalid, expired or reused refresh token.\n- 403 `FORBIDDEN` — account suspended.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 — Rotated",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/refresh",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "refresh"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Token refreshed successfully\",\n  \"data\": {\n    \"accessToken\": \"<access-token>\",\n    \"refreshToken\": \"<refresh-token>\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Logout",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('accessToken', '');",
+                  "  pm.environment.set('refreshToken', '');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Purpose\n-------\nRevokes the given refresh token.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/auth/logout`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Content-Type: application/json`\n\nBody:\n- `refreshToken` (string, optional).\n\nBusiness Rules\n--------------\n- Always returns 200. The access token stays valid until it expires (15 minutes by default); discard it on the device.\n- Clears `accessToken` and `refreshToken` in the environment.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ loggedOut: true }`.\n\nErrors\n------\n- None expected.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "02 - Home",
+      "item": [
+        {
+          "name": "Banners",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/banners",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "banners"
+              ],
+              "query": [
+                {
+                  "key": "placement",
+                  "value": "HOME_CAROUSEL",
+                  "description": "`HOME_CAROUSEL` (default) | `CATEGORIES` | `BRANDS` | `DEALS`.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nReturns the live home slider banners in slide order.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/banners`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `placement` (optional, disabled by default) — `HOME_CAROUSEL` (default) | `CATEGORIES` | `BRANDS` | `DEALS`.\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Only active banners whose schedule includes now; at most 10; not paginated.\n- Every content field may be null — render only what is present. A line break in `heading` separates lines; the last line is the highlighted one.\n\nSuccess Response\n----------------\n- 200 — `data`: `[{ id, subheading, heading, description, imageUrl, highlights: [{ title, text, icon }], ctaLabel, ctaUrl, secondaryCtaLabel, secondaryCtaUrl }]`. `ctaUrl` is a site path (e.g. `/brands`) or a full URL.\n\nErrors\n------\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Default 1."
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "1–50 (default 20)."
+                },
+                {
+                  "key": "category",
+                  "value": "{{categorySlug}}",
+                  "description": "Category slug filter.",
+                  "disabled": true
+                },
+                {
+                  "key": "brand",
+                  "value": "{{brandSlug}}",
+                  "description": "Brand slug filter.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nReturns recommended products with a score and reasons.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/recommendations`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Default 1.\n- `limit` — 1–50 (default 20).\n- `category` (optional, disabled by default) — Category slug filter.\n- `brand` (optional, disabled by default) — Brand slug filter.\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Without a skin profile: 200 with no items and `basedOn.skinProfile: false`.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ items: [{ product: { id, name, slug, shortDescription, keyIngredient, brand, categories, sku, primaryImage, price, regularPrice, salePrice, compareAtPrice, onSale, currency, inStock, availableQuantity, ratingAvg, ratingCount }, score, reasons }], basedOn: { skinProfile, skinAnalysis }, pagination }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Flash Deals",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "pm.test('every item is on sale with a lower sale price', () => json.data.items.forEach((p) => { pm.expect(p.onSale).to.eql(true); pm.expect(p.salePrice).to.be.below(p.regularPrice); }));",
+                  "pm.test('pagination present', () => pm.expect(json.data.pagination).to.have.keys('page', 'limit', 'total', 'totalPages'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/products/flash-deals?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "products",
+                "flash-deals"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Page number, ≥ 1 (default 1)."
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Items per page, 1–100 (default 20)."
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nHome page \"Flash Deals\": active products that are on sale, filtered by the database.\n\nAuthentication\n--------------\nPublic — no token required.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/products/flash-deals`\n\nQuery Parameters:\n- `page` (optional) — ≥ 1, default 1.\n- `limit` (optional) — 1–100, default 20.\n\nBusiness Rules\n--------------\n- Product is ACTIVE and not deleted, INBUCO `onSale` is true, `salePrice` is present, > 0 and strictly below `regularPrice` (all evaluated in SQL).\n- Newest-updated first. Same item shape as `GET /catalog/products`; `price` is the sale price.\n\nSuccess Response\n----------------\n- 200 — `data: { items: [...], pagination: { page, limit, total, totalPages } }`; an empty catalog of deals returns `items: []`, `total: 0`.\n\nErrors\n------\n- 422 `VALIDATION_ERROR` — invalid input.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/products/flash-deals?page=1&limit=20",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "products",
+                    "flash-deals"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Flash deals retrieved successfully\",\n  \"data\": {\n    \"items\": [\n      {\n        \"id\": \"0190…\",\n        \"name\": \"Moisturising Cream\",\n        \"nameAr\": null,\n        \"nameEn\": \"Moisturising Cream\",\n        \"slug\": \"moisturising-cream-ab12cd34\",\n        \"sku\": \"P1\",\n        \"barcode\": null,\n        \"shortDescription\": null,\n        \"price\": 90,\n        \"regularPrice\": 100,\n        \"salePrice\": 90,\n        \"compareAtPrice\": 100,\n        \"onSale\": true,\n        \"currency\": \"SAR\",\n        \"sizeValue\": null,\n        \"sizeUnit\": null,\n        \"inStock\": true,\n        \"availableQuantity\": 12,\n        \"ratingAvg\": 0,\n        \"ratingCount\": 0,\n        \"isFeatured\": false,\n        \"brand\": {\n          \"id\": \"…\",\n          \"name\": \"BRAND\",\n          \"slug\": \"brand\"\n        },\n        \"categories\": [],\n        \"primaryImage\": null\n      }\n    ],\n    \"pagination\": {\n      \"page\": 1,\n      \"limit\": 20,\n      \"total\": 1,\n      \"totalPages\": 1\n    }\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 - Catalog",
+      "item": [
+        {
+          "name": "Categories",
+          "item": [
+            {
+              "name": "List",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                      "if (pm.response.code === 200) {",
+                      "  const categorySlugValue = pick(json, 'data.0.slug');",
+                      "  if (categorySlugValue !== undefined && categorySlugValue !== null) pm.environment.set('categorySlug', String(categorySlugValue));",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/catalog/categories",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "catalog",
+                    "categories"
+                  ]
+                },
+                "description": "Purpose\n-------\nLists all active categories (parents and children in one flat list).\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/categories`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `[{ id, name, slug, description, imageUrl, productCount }]`. Saves the first slug to `categorySlug`.\n\nErrors\n------\n- None expected.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Details",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/catalog/categories/{{categorySlug}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "catalog",
+                    "categories",
+                    "{{categorySlug}}"
+                  ]
+                },
+                "description": "Purpose\n-------\nReturns one category with its parent and active sub-categories. List its products with **Products › List** `?category={{categorySlug}}`.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/categories/:slug`\n\nPath Parameters:\n- `slug` — uses `{{categorySlug}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, parentId, name, slug, description, imageUrl, sortOrder, isActive, productCount, parent, children: [...] }`.\n\nErrors\n------\n- 404 `NOT_FOUND` — category not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Brands",
+          "item": [
+            {
+              "name": "List",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                      "if (pm.response.code === 200) {",
+                      "  const brandSlugValue = pick(json, 'data.0.slug');",
+                      "  if (brandSlugValue !== undefined && brandSlugValue !== null) pm.environment.set('brandSlug', String(brandSlugValue));",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/catalog/brands",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "catalog",
+                    "brands"
+                  ]
+                },
+                "description": "Purpose\n-------\nLists active brands.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/brands`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `[{ id, name, slug, logoUrl, bannerUrl, tagline, description, productCount }]`. Saves the first slug to `brandSlug`.\n\nErrors\n------\n- None expected.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Details",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/catalog/brands/{{brandSlug}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "catalog",
+                    "brands",
+                    "{{brandSlug}}"
+                  ]
+                },
+                "description": "Purpose\n-------\nReturns one brand. List its products with **Products › List** `?brand={{brandSlug}}`.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/brands/:slug`\n\nPath Parameters:\n- `slug` — uses `{{brandSlug}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: brand fields plus `sortOrder`, `isActive`.\n\nErrors\n------\n- 404 `NOT_FOUND` — brand not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Products & Search",
+          "item": [
+            {
+              "name": "List",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                      "if (pm.response.code === 200) {",
+                      "  const productIdValue = pick(json, 'data.items.0.id');",
+                      "  if (productIdValue !== undefined && productIdValue !== null) pm.environment.set('productId', String(productIdValue));",
+                      "  const productSlugValue = pick(json, 'data.items.0.slug');",
+                      "  if (productSlugValue !== undefined && productSlugValue !== null) pm.environment.set('productSlug', String(productSlugValue));",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/catalog/products?page=1&limit=20&sort=newest",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "catalog",
+                    "products"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "description": "Page number, ≥ 1 (default 1)."
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "description": "Items per page (default 20; values above 100 are capped to 100)."
+                    },
+                    {
+                      "key": "category",
+                      "value": "{{categorySlug}}",
+                      "description": "Category slug.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "brand",
+                      "value": "{{brandSlug}}",
+                      "description": "Brand slug.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "sort",
+                      "value": "newest",
+                      "description": "`newest` (default) | `price_asc` | `price_desc` | `popularity` orders by `purchaseCount` DESC, then `ratingAvg` DESC, then `ratingCount` DESC. NOTE: `purchaseCount` is not updated by any order flow today (always 0), so in practice this is a rating-based order, NOT best sellers."
+                    }
+                  ]
+                },
+                "description": "Purpose\n-------\nLists ACTIVE products (inactive ERP products are never listed; `brand` can be null; search also matches Arabic/English names, SKU and barcode) with optional category/brand filters and sorting.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/products`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page (default 20; values above 100 are capped to 100).\n- `category` (optional, disabled by default) — Category slug.\n- `brand` (optional, disabled by default) — Brand slug.\n- `sort` — `newest` (default) | `price_asc` | `price_desc` | `popularity`.\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- `price` is the lowest current price among active variants (scheduled discounts applied).\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, name, slug, shortDescription, price, compareAtPrice, ratingAvg, ratingCount, isFeatured, brand, categories, primaryImage, hasMultipleVariants }`. Saves the first `productId` and `productSlug`.\n\nErrors\n------\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Search",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/catalog/products?search=serum&page=1&limit=20",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "catalog",
+                    "products"
+                  ],
+                  "query": [
+                    {
+                      "key": "search",
+                      "value": "serum",
+                      "description": "Text (≤ 100) matched against name, descriptions and key ingredient."
+                    },
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "description": "Page number, ≥ 1 (default 1)."
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "description": "Items per page, 1–100 (default 20)."
+                    },
+                    {
+                      "key": "sort",
+                      "value": "popularity",
+                      "description": "`newest` | `price_asc` | `price_desc` | `popularity` orders by `purchaseCount` DESC, then `ratingAvg` DESC, then `ratingCount` DESC. NOTE: `purchaseCount` is not updated by any order flow today (always 0), so in practice this is a rating-based order, NOT best sellers.",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Purpose\n-------\nSearches active products (same endpoint as **List** with `search`).\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/products`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `search` — Text (≤ 100) matched against name, descriptions and key ingredient.\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n- `sort` (optional, disabled by default) — `newest` | `price_asc` | `price_desc` | `popularity`.\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — same shape as **List**.\n\nErrors\n------\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Details",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                      "if (pm.response.code === 200) {",
+                      "  const productIdValue = pick(json, 'data.id');",
+                      "  if (productIdValue !== undefined && productIdValue !== null) pm.environment.set('productId', String(productIdValue));",
+                      "  const productIdValue = pick(json, 'data.id');",
+                      "  if (productIdValue !== undefined && variantIdValue !== null) pm.environment.set('productId', String(variantIdValue));",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/catalog/products/{{productSlug}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "catalog",
+                    "products",
+                    "{{productSlug}}"
+                  ]
+                },
+                "description": "Purpose\n-------\nReturns a product with price (sku, regularPrice, salePrice, compareAtPrice, onSale), Arabic/English names, images, sellable stock status and skin attributes (no variants).\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/catalog/products/:slug`\n\nPath Parameters:\n- `slug` — uses `{{productSlug}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, name, slug, shortDescription, description, howToUse, ingredients, keyIngredient, status, isFeatured, ratingAvg, ratingCount, purchaseCount, brand, categories, images: [...], variants: [{ id, sku, sizeValue, sizeUnit, price, compareAtPrice, isActive, stockStatus, availableQuantity }], skinTypes, skinConcerns, beautyGoals, createdAt }`. Saves `productId` and the first `variantId`.\n\nErrors\n------\n- 404 `NOT_FOUND` — product not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Stock",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/inventory/products/{{productId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "inventory",
+                    "products",
+                    "{{productId}}"
+                  ]
+                },
+                "description": "Purpose\n-------\nReturns the sellable stock of one product (ERP stock minus local reservations).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/inventory/products/:productId`\n\nPath Parameters:\n- `productId` — uses `{{productId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ productId, quantityOnHand, lowStockThreshold, inStock }` (`quantityOnHand` is the sellable quantity).\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — product not available.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 - Wishlist",
+      "item": [
+        {
+          "name": "List",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/wishlist",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wishlist"
+              ]
+            },
+            "description": "Purpose\n-------\nReturns the wishlist.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/wishlist`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ items: [{ productId, name, slug, shortDescription, isFeatured, brand, sku, primaryImage, sizeValue, sizeUnit, price, regularPrice, salePrice, compareAtPrice, onSale, currency, ratingAvg, ratingCount, stockStatus, inStock, availableQuantity, availability, addedAt }], totalItems }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+          },
+          "response": []
+        },
+        {
+          "name": "Add",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wishlist/items",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wishlist",
+                "items"
+              ]
+            },
+            "description": "Purpose\n-------\nAdds a product to the wishlist.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/wishlist/items`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `productId` (UUID, required).\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 201 — `data`: the updated wishlist.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — product not found or not available.\n- 409 `CONFLICT` — already in the wishlist.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productId\": \"{{productId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/wishlist/items/{{productId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wishlist",
+                "items",
+                "{{productId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nRemoves a product from the wishlist.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/wishlist/items/:productId`\n\nPath Parameters:\n- `productId` — uses `{{productId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the updated wishlist.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — product is not in the wishlist.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "05 - Cart",
+      "item": [
+        {
+          "name": "View",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const cartItemIdValue = pick(json, 'data.items.0.id');",
+                  "  if (cartItemIdValue !== undefined && cartItemIdValue !== null) pm.environment.set('cartItemId', String(cartItemIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cart",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cart"
+              ]
+            },
+            "description": "Purpose\n-------\nReturns the cart with lines, availability, totals and the attached coupon.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/cart`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, items: [{ id, productId, sku, sizeValue, sizeUnit, product, brand, availableQuantity, unavailableReason, image, quantity, unitPrice, compareAtPrice, subtotal, isAvailable }], summary: { totalItems, totalPrice, couponDiscount, total }, coupon }`. Saves the first line id to `cartItemId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+          },
+          "response": [
+            {
+              "name": "200 — Cart",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/cart",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "cart"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Cart retrieved successfully\",\n  \"data\": {\n    \"id\": \"<cart-uuid>\",\n    \"items\": [\n      {\n        \"id\": \"<cart-item-uuid>\",\n        \"productId\": \"<product-uuid>\",\n        \"sku\": \"SER-30\",\n        \"sizeValue\": 30,\n        \"sizeUnit\": \"ML\",\n        \"product\": {\n          \"id\": \"<product-uuid>\",\n          \"name\": \"Hydrating Serum\",\n          \"slug\": \"hydrating-serum\"\n        },\n        \"brand\": {\n          \"id\": \"<brand-uuid>\",\n          \"name\": \"ORÈ Labs\",\n          \"slug\": \"ore-labs\"\n        },\n        \"availableQuantity\": 10,\n        \"unavailableReason\": null,\n        \"image\": \"https://<host>/uploads/images/<file>.webp\",\n        \"quantity\": 2,\n        \"unitPrice\": 250.5,\n        \"compareAtPrice\": null,\n        \"subtotal\": 501,\n        \"isAvailable\": true\n      }\n    ],\n    \"summary\": {\n      \"totalItems\": 2,\n      \"totalPrice\": 501,\n      \"couponDiscount\": 0,\n      \"total\": 501\n    },\n    \"coupon\": null\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Add",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const cartItemIdValue = pick(json, 'data.items.0.id');",
+                  "  if (cartItemIdValue !== undefined && cartItemIdValue !== null) pm.environment.set('cartItemId', String(cartItemIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cart/items",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cart",
+                "items"
+              ]
+            },
+            "description": "Purpose\n-------\nAdds a product to the cart, or more of it when it is already there.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/cart/items`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `productId` (UUID, required).\n- `quantity` (integer, required) — 1–99; added to the existing line.\n\nBusiness Rules\n--------------\n- The merged line quantity must not exceed 99 nor the stock.\n- Starts/restarts the abandoned-cart timer (last product addition).\n\nSuccess Response\n----------------\n- 200 — `data`: the cart. Saves the first line id to `cartItemId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — more than 99 per line.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — product not available.\n- 409 `CONFLICT` — insufficient stock (`details: { available, requested }`).\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"quantity\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cart/items/{{cartItemId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cart",
+                "items",
+                "{{cartItemId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nSets the quantity of a cart line (0 removes it).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/cart/items/:id`\n\nPath Parameters:\n- `id` — uses `{{cartItemId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `quantity` (integer, required) — 0–99; replaces the line quantity.\n\nBusiness Rules\n--------------\n- Does not restart the abandoned-cart timer.\n\nSuccess Response\n----------------\n- 200 — `data`: the cart.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — cart item or product not found.\n- 409 `CONFLICT` — insufficient stock.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quantity\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cart/items/{{cartItemId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cart",
+                "items",
+                "{{cartItemId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nRemoves one line from the cart.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/cart/items/:id`\n\nPath Parameters:\n- `id` — uses `{{cartItemId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the cart.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — cart item not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Clear",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cart/clear",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cart",
+                "clear"
+              ]
+            },
+            "description": "Purpose\n-------\nRemoves every line. An attached coupon stays until **Remove Coupon**.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/cart/clear`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the (empty) cart.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+          },
+          "response": []
+        },
+        {
+          "name": "Apply",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cart/coupon",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cart",
+                "coupon"
+              ]
+            },
+            "description": "Purpose\n-------\nApplies a coupon code to the cart.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/cart/coupon`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `code` (string, required) — 1–40, case-insensitive.\n\nBusiness Rules\n--------------\n- The cart must not be empty.\n- Checked in order: exists, active, started, not expired, total usage limit, per-customer limit, minimum order.\n- A rejected code keeps the current coupon. 10 failed attempts per 15 minutes.\n- Discount: PERCENTAGE (rounded down, capped by `maxDiscountAmount`), FIXED_AMOUNT, or FREE_DELIVERY (applied at checkout).\n\nSuccess Response\n----------------\n- 200 — `data`: the cart with `coupon: { code, discountType, discountValue, maxDiscountAmount, minOrderAmount, status: \"APPLIED\", discountAmount, freeDelivery, reason, message, shortfallAmount }`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — cart empty (`reason: CART_EMPTY`).\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 409 `CONFLICT` — coupon refused; `details.reason`: `COUPON_NOT_FOUND`, `COUPON_INACTIVE`, `COUPON_NOT_STARTED`, `COUPON_EXPIRED`, `COUPON_USAGE_LIMIT_REACHED`, `COUPON_PER_USER_LIMIT_REACHED`, `COUPON_MIN_ORDER_NOT_MET` (+ `minOrderAmount`, `shortfallAmount`).\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).\n- 429 `TOO_MANY_REQUESTS` — `COUPON_ATTEMPTS_EXCEEDED`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"{{couponCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove Coupon",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cart/coupon",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cart",
+                "coupon"
+              ]
+            },
+            "description": "Purpose\n-------\nDetaches the coupon from the cart.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/cart/coupon`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the cart with `coupon: null`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "06 - Checkout",
+      "item": [
+        {
+          "name": "Preview",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "preview"
+              ]
+            },
+            "description": "Purpose\n-------\nCalculates the order exactly as **Place Order** would, without creating anything.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/orders/preview`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `addressId` (UUID, required) — one of the customer's addresses.\n- `notes` (string, optional) — 1–500.\n- `loyaltyPoints` (integer, optional) — points to spend (10 points = 1 SAR).\n- `couponCode` (string | null, optional) — the coupon the app shows; when sent it must match the cart's coupon, otherwise 409 `COUPON_CHANGED`.\n\nBusiness Rules\n--------------\n- Total = subtotal − coupon discount + delivery fee − loyalty discount. Delivery is currently free.\n- The coupon comes from the cart and is re-validated.\n- Points are capped by the balance and the amount payable.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ currency, fulfillmentType, paymentMethods: [\"CASH_ON_DELIVERY\"], itemCount, subtotalAmount, discountAmount, deliveryFee, coupon, loyaltyDiscountAmount, totalAmount, loyalty: { availablePoints, maxRedeemablePoints, pointsApplied, discountAmount, pointValue, pointsToEarn }, deliveryAddress, items }`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — cart empty or address not deliverable.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — address not found.\n- 409 `CONFLICT` — unavailable items (`details.items`), `COUPON_CHANGED`, coupon no longer valid, or `LOYALTY_POINTS_UNAVAILABLE`.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"addressId\": \"{{addressId}}\",\n  \"loyaltyPoints\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Preview Order (Pickup)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "preview"
+              ]
+            },
+            "description": "Purpose\n-------\nPreviews totals for a store-pickup order. No order is created.\n\nAuthentication: `Bearer {{accessToken}}`.\nBody: `fulfillmentType` (\"DELIVERY\" default | \"PICKUP\"); `addressId` is required for DELIVERY and must NOT be sent for PICKUP; `branchId` must not be sent (an administrator selects the collection branch); optional `notes` (1-500), `loyaltyPoints` (integer >= 0), `couponCode` (max 40, upper-cased, nullable).\nVerified from source: `createOrderSchema` in backend/src/modules/orders/orders.validation.ts.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fulfillmentType\": \"PICKUP\",\n  \"loyaltyPoints\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Place Order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 201) {",
+                  "  const orderIdValue = pick(json, 'data.id');",
+                  "  if (orderIdValue !== undefined && orderIdValue !== null) pm.environment.set('orderId', String(orderIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders"
+              ]
+            },
+            "description": "Purpose\n-------\nCreates a PENDING cash-on-delivery order from the whole cart.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/orders`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Same body as **Preview**.\n\nBusiness Rules\n--------------\n- The cart is emptied in the same transaction; coupon and points are redeemed atomically.\n- Stock is reserved only when the store confirms the order.\n- Creates an `ORDER_STATUS` notification.\n\nSuccess Response\n----------------\n- 201 — `data`: the order (see **Orders › Details**). Saves `orderId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — cart empty or address not deliverable.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — address not found.\n- 409 `CONFLICT` — cart changed (`CART_CHANGED`), unavailable items, coupon/points problems.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"addressId\": \"{{addressId}}\",\n  \"notes\": \"Please call before delivery\",\n  \"loyaltyPoints\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Place Order (Pickup)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const id = json && json.data && json.data.id; if (pm.response.code === 201 && id) pm.environment.set('orderId', String(id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders"
+              ]
+            },
+            "description": "Purpose\n-------\nPlaces a store-pickup order from the current cart.\n\nAuthentication: `Bearer {{accessToken}}`.\nBody: same schema as **Preview Order (Pickup)**; do not send `addressId` or `branchId`. Saves `orderId`.\nPickup orders never create a Logestechs shipment.\nVerified from source: orders.validation.ts `createOrderSchema`, orders.routes.ts `POST /orders`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fulfillmentType\": \"PICKUP\",\n  \"notes\": \"Pickup please\",\n  \"loyaltyPoints\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "07 - Addresses",
+      "item": [
+        {
+          "name": "Areas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const areaIdValue = pick(json, 'data.0.areas.0.id');",
+                  "  if (areaIdValue !== undefined && areaIdValue !== null) pm.environment.set('areaId', String(areaIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/delivery-areas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "delivery-areas"
+              ]
+            },
+            "description": "Purpose\n-------\nLists active cities with their deliverable areas (suggestions for the address form).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/users/delivery-areas`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `[{ id, name, areas: [{ id, name }] }]`. Saves the first area id to `areaId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+          },
+          "response": []
+        },
+        {
+          "name": "List",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const addressIdValue = pick(json, 'data.0.id');",
+                  "  if (addressIdValue !== undefined && addressIdValue !== null) pm.environment.set('addressId', String(addressIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/addresses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "addresses"
+              ]
+            },
+            "description": "Purpose\n-------\nLists the customer's saved addresses, default first.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/users/addresses`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `[{ id, userId, areaId, label, recipientName, recipientPhone, street, building, floor, apartment, landmark, latitude, longitude, isDefault, area: { id, name, cityId, cityName, isDeliverable, deliveryFee }, createdAt, updatedAt }]`. Saves the first id to `addressId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+          },
+          "response": []
+        },
+        {
+          "name": "Create",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 201) {",
+                  "  const addressIdValue = pick(json, 'data.id');",
+                  "  if (addressIdValue !== undefined && addressIdValue !== null) pm.environment.set('addressId', String(addressIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/addresses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "addresses"
+              ]
+            },
+            "description": "Purpose\n-------\nCreates a delivery address.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/users/addresses`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Place — send `cityName` + `areaName` (2–100 each, typed by the customer), **or** `areaId` of a known area. Names win when both are sent; an unknown city/area is created automatically, existing ones are matched ignoring letter case.\n- `label` (string, ≤ 50, default \"Home\").\n- `recipientName` (string, required, 2–120).\n- `recipientPhone` (string, required) — 9–20 digits/spaces/`+-()`.\n- `street` (string, required, 2–150). `building` (string, required, 1–50).\n- `floor`, `apartment` (string ≤ 20 | null), `landmark` (string ≤ 255 | null).\n- `latitude` (−90…90 | null), `longitude` (−180…180 | null) — JSON numbers.\n- `isDefault` (boolean, default false).\n\nBusiness Rules\n--------------\n- The first address always becomes the default; `isDefault: true` moves the default here.\n- An area an admin made inactive/undeliverable cannot be used.\n\nSuccess Response\n----------------\n- 201 — `data`: the address. Saves `addressId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — area does not exist or is not available for delivery.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cityName\": \"Riyadh\",\n  \"areaName\": \"Al Olaya\",\n  \"label\": \"Home\",\n  \"recipientName\": \"{{testFullName}}\",\n  \"recipientPhone\": \"{{testPhone}}\",\n  \"street\": \"King Fahd Road\",\n  \"building\": \"12\",\n  \"floor\": \"3\",\n  \"apartment\": \"7\",\n  \"landmark\": null,\n  \"isDefault\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/addresses/{{addressId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "addresses",
+                "{{addressId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nUpdates an address. Send only the fields to change.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/users/addresses/:id`\n\nPath Parameters:\n- `id` — uses `{{addressId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Same fields as **Create**, all optional (at least one). Send `cityName` and `areaName` together.\n\nBusiness Rules\n--------------\n- `isDefault: true` makes it the default; `false` only unsets it.\n\nSuccess Response\n----------------\n- 200 — `data`: the updated address.\n\nErrors\n------\n- 400 `BAD_REQUEST` — area not available.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — another customer's address.\n- 404 `NOT_FOUND` — address not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"street\": \"Tahlia Street\",\n  \"landmark\": \"Near the pharmacy\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Set Default",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/addresses/{{addressId}}/default",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "addresses",
+                "{{addressId}}",
+                "default"
+              ]
+            },
+            "description": "Purpose\n-------\nMakes this address the default one.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/users/addresses/:id/default`\n\nPath Parameters:\n- `id` — uses `{{addressId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the address with `isDefault: true`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — another customer's address.\n- 404 `NOT_FOUND` — address not found."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/addresses/{{addressId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "addresses",
+                "{{addressId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nDeletes an address.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/users/addresses/:id`\n\nPath Parameters:\n- `id` — uses `{{addressId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Deleting the default address promotes the most recent remaining address.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, message }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — another customer's address.\n- 404 `NOT_FOUND` — address not found."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "08 - Orders",
+      "item": [
+        {
+          "name": "List",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const orderIdValue = pick(json, 'data.items.0.id');",
+                  "  if (orderIdValue !== undefined && orderIdValue !== null) pm.environment.set('orderId', String(orderIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/orders?page=1&limit=20&scope=current",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Page number, ≥ 1 (default 1)."
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Items per page, 1–100 (default 20)."
+                },
+                {
+                  "key": "scope",
+                  "value": "current",
+                  "description": "`current` (PENDING…OUT_FOR_DELIVERY) | `past` (DELIVERED, PICKED_UP, CANCELLED); omit for all."
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nLists current (open) orders.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/orders`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n- `scope` — `current` (PENDING…OUT_FOR_DELIVERY) | `past` (DELIVERED, PICKED_UP, CANCELLED); omit for all.\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, orderNumber, status, totalAmount, currency, itemCount, customerName, customerPhone, paymentMethod, paymentStatus, placedAt, itemPreviews }`. Saves the first `orderId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "History",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/orders?page=1&limit=20&scope=past",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Page number, ≥ 1 (default 1)."
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Items per page, 1–100 (default 20)."
+                },
+                {
+                  "key": "scope",
+                  "value": "past",
+                  "description": "`past` = DELIVERED, PICKED_UP, CANCELLED."
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nLists past orders (same endpoint as **List** with `scope=past`).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/orders`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n- `scope` — `past` = DELIVERED, PICKED_UP, CANCELLED.\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — same shape as **List**.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Details",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nReturns one of the customer's orders, including fulfillment, shipment, return and loyalty information.\n\nAuthentication\n--------------\nAuthenticated: `Authorization: Bearer {{accessToken}}` (customer token).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/orders/:id`\nPath Parameters:\n- `id` uses `{{orderId}}`.\n\nSuccess Response\n----------------\n- 200, `data` (verified from backend source, orders.service.ts `toOrderDetailResponse`): `{ id, orderNumber, status, fulfillmentType, pickup, erpStatus, shipment, returnRequest, canRequestReturn, currency, subtotalAmount, discountAmount, deliveryFee, codFee, coupon, loyaltyPointsRedeemed, loyaltyDiscountAmount, loyaltyPointsEarned, totalAmount, customer, notes, deliveryAddress, payment, items, statusHistory, placedAt, completedAt, cancelledAt, cancelReason, canCancel, canReview, review }`.\n- Mobile-relevant tracking fields: `status`, `shipment.providerStatus` (raw Logestechs status key, null until synchronized), `shipment.barcode`, `shipment.trackingUrl` (may be null), `pickup.pickupCode` for pickup orders.\n- `erpStatus` and most `shipment` fields (`lastError`, `createAttempts`, `quote`, `cancel*`) are internal operational data currently returned by the backend; the mobile app should not depend on them.\n- `canRequestReturn` is true only for a DELIVERED order without a return request whose shipment has a Logestechs identifier.\n\nErrors\n------\n- 401 `UNAUTHORIZED`; 404 `NOT_FOUND` (order not found or another customer's); 422 `VALIDATION_ERROR`."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nCancels the customer's own order.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/orders/:id`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Only PENDING orders (`canCancel: true`). Redeemed points and the coupon use are returned.\n\nSuccess Response\n----------------\n- 200 — `data`: the cancelled order.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — not PENDING.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Rate",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/review",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "review"
+              ]
+            },
+            "description": "Purpose\n-------\nRates a delivered order, one rating per product.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/orders/:id/review`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `items` (array, 1–50) — `{ productId (UUID), rating (1–5), comment? (3–2000) }`, exactly one entry per product in the order;\n- or legacy `rating` (1–5) + `comment?` for every product. Not both.\n\nBusiness Rules\n--------------\n- Only DELIVERED/PICKED_UP orders (`canReview: true`), once per order. Each rating becomes a verified product review.\n\nSuccess Response\n----------------\n- 201 — `data`: the order with `review` and `items[].review`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — not delivered or already rated.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"rating\": 5,\n      \"comment\": \"Arrived quickly, works great.\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reorder",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/reorder",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "reorder"
+              ]
+            },
+            "description": "Purpose\n-------\nPuts an order's products back in the cart at today's prices.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/orders/:id/reorder`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Unavailable products are skipped and quantities are capped by stock.\n- Restarts the abandoned-cart timer when something is added.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ cart, items: [{ orderItemId, productName, sizeLabel, status: ADDED|PARTIAL|OUT_OF_STOCK|UNAVAILABLE, requestedQuantity, addedQuantity, previousUnitPrice, currentUnitPrice }], priceChangedCount }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — nothing could be added.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Confirm Order Receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/received",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "received"
+              ]
+            },
+            "description": "Purpose\n-------\nThe customer confirms a delivery order was received; the order moves OUT_FOR_DELIVERY to DELIVERED.\n\nAuthentication: `Bearer {{accessToken}}`; CUSTOMER role only.\nPath: `id` = `{{orderId}}`. No body.\nRules: only the customer's own DELIVERY orders currently OUT_FOR_DELIVERY; otherwise 409 `CONFLICT`. 404 if not found or not owned.\nResponse: 200, `data` is the order detail (same shape as **Details**).\nVerified from source: orders.routes.ts `POST /:id/received`, orders.service.ts `confirmReceipt`."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "09 - Returns",
+      "item": [
+        {
+          "name": "Create Return Request",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/returns",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "returns"
+              ]
+            },
+            "description": "Purpose\n-------\nCreates a return request for a delivered order.\n\nAuthentication: `Bearer {{accessToken}}`; CUSTOMER role only.\nPath: `id` = `{{orderId}}`.\nBody: `reason` (string, required, 3-2000 chars; unknown fields are rejected).\nRules: the order must be DELIVERED, belong to the customer, have no existing return request (409) and have a Logestechs package identifier on its shipment (409). Check `canRequestReturn` on **Orders > Details** first.\nResponse: 201, `data`: `{ id, status, reason, createdAt }`; `status` starts as the repository default (PENDING) and staff review it.\nAfterwards the return state is read from `returnRequest` in **Orders > Details** (`{ id, status, reason, reviewNote, createdAt }`). There is no customer endpoint to list or fetch return requests.\nNote: provider-side return shipment is not enabled in the backend (staff initiation returns 503); the customer request itself is stored.\nVerified from source: returns.routes.ts, returns.service.ts `request`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Product arrived damaged\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "10 - Loyalty",
+      "item": [
+        {
+          "name": "Points",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/loyalty",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "loyalty"
+              ]
+            },
+            "description": "Purpose\n-------\nReturns the points balance and the program rates.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/loyalty`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ balance, balanceValue, currency, rates: { earnSpendAmount: 100, earnPoints: 20, pointValue: 0.1, pointsPerCurrencyUnit: 10 } }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+          },
+          "response": [
+            {
+              "name": "200 — Balance",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/loyalty",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "loyalty"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Loyalty balance retrieved successfully\",\n  \"data\": {\n    \"balance\": 120,\n    \"balanceValue\": 12,\n    \"currency\": \"SAR\",\n    \"rates\": {\n      \"earnSpendAmount\": 100,\n      \"earnPoints\": 20,\n      \"pointValue\": 0.1,\n      \"pointsPerCurrencyUnit\": 10\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "History",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/loyalty/transactions?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "loyalty",
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Page number, ≥ 1 (default 1)."
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Items per page, 1–100 (default 20)."
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nReturns the customer's loyalty transactions, newest first.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/loyalty/transactions`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Only the signed-in customer's transactions.\n- Types: `EARN` (order delivered), `REDEEM` (used at checkout), `REVERSAL` (order cancelled).\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, type, pointsDelta, balanceAfter, monetaryAmount, description, order: { id, orderNumber } | null, reversedType, createdAt }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "11 - Reviews",
+      "item": [
+        {
+          "name": "List",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/products/{{productId}}/reviews?page=1&limit=10&sort=newest",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "products",
+                "{{productId}}",
+                "reviews"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Default 1."
+                },
+                {
+                  "key": "limit",
+                  "value": "10",
+                  "description": "1–50 (default 10)."
+                },
+                {
+                  "key": "sort",
+                  "value": "newest",
+                  "description": "`newest` (default) | `highest` | `lowest`."
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nLists the published reviews of a product.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/products/:productId/reviews`\n\nPath Parameters:\n- `productId` — uses `{{productId}}`.\n\nQuery Parameters:\n- `page` — Default 1.\n- `limit` — 1–50 (default 10).\n- `sort` — `newest` (default) | `highest` | `lowest`.\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ rating, comment, reviewerName, isVerifiedPurchase, createdAt, updatedAt }`.\n\nErrors\n------\n- 404 `NOT_FOUND` — product not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/products/{{productId}}/rating-summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "products",
+                "{{productId}}",
+                "rating-summary"
+              ]
+            },
+            "description": "Purpose\n-------\nReturns a product's rating average and star distribution.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/products/:productId/rating-summary`\n\nPath Parameters:\n- `productId` — uses `{{productId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ average, total, distribution: { \"5\", \"4\", \"3\", \"2\", \"1\" } }`.\n\nErrors\n------\n- 404 `NOT_FOUND` — product not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mine",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const reviewIdValue = pick(json, 'data.items.0.id');",
+                  "  if (reviewIdValue !== undefined && reviewIdValue !== null) pm.environment.set('reviewId', String(reviewIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reviews/me?page=1&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reviews",
+                "me"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Default 1."
+                },
+                {
+                  "key": "limit",
+                  "value": "10",
+                  "description": "1–50 (default 10)."
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nLists the customer's own reviews (published and hidden).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/reviews/me`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Default 1.\n- `limit` — 1–50 (default 10).\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, rating, comment, status, product: { id, name, slug }, createdAt, updatedAt }`. Saves the first `reviewId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Create",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 201) {",
+                  "  const reviewIdValue = pick(json, 'data.id');",
+                  "  if (reviewIdValue !== undefined && reviewIdValue !== null) pm.environment.set('reviewId', String(reviewIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reviews/products/{{productId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reviews",
+                "products",
+                "{{productId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nReviews a product the customer received.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/reviews/products/:productId`\n\nPath Parameters:\n- `productId` — uses `{{productId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `rating` (integer, required) — 1–5.\n- `comment` (string, optional) — 3–2000.\n\nBusiness Rules\n--------------\n- Only products from a DELIVERED order of the customer; one review per product.\n\nSuccess Response\n----------------\n- 201 — `data`: `{ id, rating, comment, status, product, createdAt, updatedAt }`. Saves `reviewId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — the product is not in a delivered order.\n- 404 `NOT_FOUND` — product not found.\n- 409 `CONFLICT` — already reviewed.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Lovely texture and no irritation.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reviews/{{reviewId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reviews",
+                "{{reviewId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nEdits the customer's own review.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/reviews/:id`\n\nPath Parameters:\n- `id` — uses `{{reviewId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `rating` (integer 1–5, optional), `comment` (string 3–2000 | null, optional) — at least one.\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the review.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — review not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 4,\n  \"comment\": \"Still good after a month.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reviews/{{reviewId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reviews",
+                "{{reviewId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nDeletes the customer's own review.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/reviews/:id`\n\nPath Parameters:\n- `id` — uses `{{reviewId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `null`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — review not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "12 - Notifications",
+      "item": [
+        {
+          "name": "List",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const notificationIdValue = pick(json, 'data.items.0.id');",
+                  "  if (notificationIdValue !== undefined && notificationIdValue !== null) pm.environment.set('notificationId', String(notificationIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Page number, ≥ 1 (default 1)."
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Items per page, 1–100 (default 20)."
+                },
+                {
+                  "key": "unread",
+                  "value": "true",
+                  "description": "`true` = unread only, `false` = read only.",
+                  "disabled": true
+                },
+                {
+                  "key": "type",
+                  "value": "ORDER_STATUS",
+                  "description": "`ORDER_STATUS` | `PROMOTION` | `ROUTINE` | `SYSTEM`.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nLists the customer's notifications, newest first.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/notifications`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n- `unread` (optional, disabled by default) — `true` = unread only, `false` = read only.\n- `type` (optional, disabled by default) — `ORDER_STATUS` | `PROMOTION` | `ROUTINE` | `SYSTEM`.\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, type, title, message, data, isRead, readAt, createdAt }`. Order notifications carry `data: { orderId, orderNumber, status, deepLink }`. Saves the first `notificationId`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Unread Count",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/unread-count",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "unread-count"
+              ]
+            },
+            "description": "Purpose\n-------\nReturns the number of unread notifications.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/notifications/unread-count`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ unreadCount }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+          },
+          "response": []
+        },
+        {
+          "name": "Read",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/{{notificationId}}/read",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "{{notificationId}}",
+                "read"
+              ]
+            },
+            "description": "Purpose\n-------\nMarks one notification as read (idempotent).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/notifications/:id/read`\n\nPath Parameters:\n- `id` — uses `{{notificationId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the notification.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — notification not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Read All",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/read-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "read-all"
+              ]
+            },
+            "description": "Purpose\n-------\nMarks every notification as read.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/notifications/read-all`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ updatedCount }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "13 - Profile / Account",
+      "item": [
+        {
+          "name": "Get Current User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "me"
+              ]
+            },
+            "description": "Purpose\n-------\nReturns the signed-in user's profile.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/users/me`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, fullName, phoneE164, phoneCountryCode, phoneNumber, email, role, status, phoneVerifiedAt, avatarUrl, gender, dateOfBirth, preferredAreaId, preferredArea: { id, name, cityId, cityName } | null, createdAt, updatedAt }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — the account is suspended.\n- 404 `NOT_FOUND` — user not found."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Profile",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "me"
+              ]
+            },
+            "description": "Purpose\n-------\nUpdates profile fields. Send only the fields to change.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/users/me`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- All optional; at least one is required. `null` clears a nullable field.\n- `fullName` (string) — 2–120.\n- `email` (string | null) — valid email, ≤ 191, unique.\n- `avatarUrl` (string | null) — URL, ≤ 500.\n- `gender` (`FEMALE` | `MALE` | `PREFER_NOT_TO_SAY` | null).\n- `dateOfBirth` (string | null) — `YYYY-MM-DD`.\n- `preferredAreaId` (string | null) — an existing, active area id.\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the updated profile (same shape as **Profile**).\n\nErrors\n------\n- 400 `BAD_REQUEST` — preferred area missing or inactive.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — user not found.\n- 409 `CONFLICT` — email used by another account.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"{{testFullName}}\",\n  \"gender\": \"FEMALE\",\n  \"dateOfBirth\": \"1995-05-15\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "14 - Skin Profile",
+      "item": [
+        {
+          "name": "Skin Types",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const skinTypeIdValue = pick(json, 'data.0.id');",
+                  "  if (skinTypeIdValue !== undefined && skinTypeIdValue !== null) pm.environment.set('skinTypeId', String(skinTypeIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/skin-types",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "skin-types"
+              ]
+            },
+            "description": "Purpose\n-------\nLists skin type options.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/skin-profile/skin-types`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `[{ id, code, name, description, iconUrl }]`. Saves the first id to `skinTypeId`.\n\nErrors\n------\n- None expected.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Concerns",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const concernIdValue = pick(json, 'data.0.id');",
+                  "  if (concernIdValue !== undefined && concernIdValue !== null) pm.environment.set('concernId', String(concernIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/concerns",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "concerns"
+              ]
+            },
+            "description": "Purpose\n-------\nLists skin concern options.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/skin-profile/concerns`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `[{ id, code, name, description, iconUrl }]`. Saves the first id to `concernId`.\n\nErrors\n------\n- None expected.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Goals",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 200) {",
+                  "  const beautyGoalIdValue = pick(json, 'data.0.id');",
+                  "  if (beautyGoalIdValue !== undefined && beautyGoalIdValue !== null) pm.environment.set('beautyGoalId', String(beautyGoalIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/goals",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "goals"
+              ]
+            },
+            "description": "Purpose\n-------\nLists beauty goal options.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/skin-profile/goals`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `[{ id, code, name }]`. Saves the first id to `beautyGoalId`.\n\nErrors\n------\n- None expected.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Profile",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile"
+              ]
+            },
+            "description": "Purpose\n-------\nReturns the customer's skin profile.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/skin-profile`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Without a profile the response is 200 with `exists: false`.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ exists, skinType, concerns, goals, questionnaire: { ageRange, productPreference, submittedAt } | null, createdAt, updatedAt }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
+          },
+          "response": []
+        },
+        {
+          "name": "Create",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile"
+              ]
+            },
+            "description": "Purpose\n-------\nCreates the skin profile.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/skin-profile`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `skinTypeId` (UUID, required).\n- `concernIds`, `beautyGoalIds` (UUID[], required, ≤ 10, may be empty).\n- `ageRange`: `AGE_18_25` | `AGE_25_35` | `AGE_35_PLUS`.\n- `productPreference`: `NATURAL` | `PREMIUM` | `SIMPLE_ROUTINE`.\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 201 — `data`: the profile.\n\nErrors\n------\n- 400 `BAD_REQUEST` — unknown or inactive option ids (`details.invalidIds`).\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 409 `CONFLICT` — profile already exists (use **Update**).\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"skinTypeId\": \"{{skinTypeId}}\",\n  \"concernIds\": [\n    \"{{concernId}}\"\n  ],\n  \"beautyGoalIds\": [\n    \"{{beautyGoalId}}\"\n  ],\n  \"ageRange\": \"AGE_25_35\",\n  \"productPreference\": \"NATURAL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile"
+              ]
+            },
+            "description": "Purpose\n-------\nUpdates the skin profile; sent arrays replace the old ones.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/skin-profile`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Any subset of the **Create** fields (at least one).\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: the profile.\n\nErrors\n------\n- 400 `BAD_REQUEST` — invalid option ids.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — no skin profile (use Create).\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"concernIds\": [\n    \"{{concernId}}\"\n  ],\n  \"productPreference\": \"SIMPLE_ROUTINE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile"
+              ]
+            },
+            "description": "Purpose\n-------\nDeletes the skin profile (past analyses are kept).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/skin-profile`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ message }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — no skin profile."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "15 - AI Skin Analysis",
+      "item": [
+        {
+          "name": "Start",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "const pick = (o, p) => p.split('.').reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), o);",
+                  "if (pm.response.code === 201) {",
+                  "  const analysisIdValue = pick(json, 'data.id');",
+                  "  if (analysisIdValue !== undefined && analysisIdValue !== null) pm.environment.set('analysisId', String(analysisIdValue));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-analysis"
+              ]
+            },
+            "description": "Purpose\n-------\nRuns a skin analysis synchronously and returns the result.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/skin-analysis`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `imageUrl` (string, optional) — http(s) URL, ≤ 2048. Without it the analysis uses the questionnaire only.\n\nBusiness Rules\n--------------\n- Requires a skin profile.\n- The current analyzer is a deterministic mock: it does not download or inspect the image.\n- If analysis fails the response is still 201 with `status: \"FAILED\"` and `result: null`.\n\nSuccess Response\n----------------\n- 201 — `data`: `{ id, imageUrl, status, createdAt, startedAt, completedAt, result: { skinType, concerns, confidenceScore, metrics: [{ metric, score }], headlineGoal, summary, recommendations: [] } | null }`. Saves `analysisId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — no skin profile.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 409 `CONFLICT` — another analysis is starting.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"imageUrl\": \"https://<image-host>/selfie.jpg\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-analysis?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-analysis"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Page number, ≥ 1 (default 1)."
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Items per page, 1–100 (default 20)."
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nLists the customer's analyses, newest first.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/skin-analysis`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `page` — Page number, ≥ 1 (default 1).\n- `limit` — Items per page, 1–100 (default 20).\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — Paginated: `{ items: [...], pagination: { page, limit, total, totalPages } }`. Item: `{ id, imageUrl, status, createdAt }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Results",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-analysis/{{analysisId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-analysis",
+                "{{analysisId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nReturns one analysis with its result.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/skin-analysis/:id`\n\nPath Parameters:\n- `id` — uses `{{analysisId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: same shape as **Start**.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — analysis not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-analysis/{{analysisId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-analysis",
+                "{{analysisId}}"
+              ]
+            },
+            "description": "Purpose\n-------\nDeletes an analysis.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/skin-analysis/:id`\n\nPath Parameters:\n- `id` — uses `{{analysisId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ message }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — analysis not found.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "16 - System",
+      "item": [
+        {
+          "name": "Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ],
+              "query": [
+                {
+                  "key": "checks",
+                  "value": "true",
+                  "description": "`true` adds a database check (default `false`).",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nLiveness check of the API.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/health`\n\nPath Parameters:\nNone\n\nQuery Parameters:\n- `checks` (optional, disabled by default) — `true` adds a database check (default `false`).\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ status, service, version, environment, uptimeSeconds, timestamp, checks? }`.\n\nErrors\n------\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ready",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "ready"
+              ]
+            },
+            "description": "Purpose\n-------\nReadiness check including the database.\n\nAuthentication\n--------------\nPublic — no token required (request uses **No Auth**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/health/ready`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\nNone\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: health report with `checks.database`.\n\nErrors\n------\n- 503 `SERVICE_UNAVAILABLE` — not ready.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

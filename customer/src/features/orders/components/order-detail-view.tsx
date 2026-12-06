@@ -284,6 +284,7 @@ function OrderDetailContent({ order }: { order: OrderDetail }) {
                   <p>{addressLine(address)}</p>
                   <p>{orderAddressRegion(address)}</p>
                   {address.landmark ? <p>Landmark: {address.landmark}</p> : null}
+                  {address.shortAddress ? <p>Short address: {address.shortAddress}</p> : null}
                 </InfoRow>
               ) : null}
               <InfoRow icon={Truck} title="Delivery method">

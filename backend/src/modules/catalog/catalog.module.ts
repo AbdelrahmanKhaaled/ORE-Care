@@ -3,7 +3,7 @@ import type { Router } from 'express';
 import type { PrismaClient } from '../../database/prisma.js';
 import { CatalogController } from './catalog.controller.js';
 import { CatalogRepository } from './catalog.repository.js';
-import { createCatalogRoutes } from './catalog.routes.js';
+import { createCatalogRoutes, createFlashDealsRoutes } from './catalog.routes.js';
 import { CatalogService } from './catalog.service.js';
 
 export interface CatalogModuleDependencies {
@@ -12,6 +12,8 @@ export interface CatalogModuleDependencies {
 
 export interface CatalogModule {
   router: Router;
+  /** `/products` routes (flash deals). */
+  productRouter: Router;
   service: CatalogService;
   repository: CatalogRepository;
   controller: CatalogController;
@@ -28,6 +30,7 @@ export function createCatalogModule({ database }: CatalogModuleDependencies): Ca
 
   return {
     router,
+    productRouter: createFlashDealsRoutes(controller),
     service,
     repository,
     controller,

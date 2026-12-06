@@ -146,6 +146,7 @@ function AddressOption({ address, selected, onSelect, onEdit }: AddressOptionPro
           <span className="text-[0.9375rem] font-semibold break-words text-ink">{addressLine(address)}</span>
           <span className="text-sm text-muted">{addressRegion(address)}</span>
           {address.landmark ? <span className="text-sm text-muted">Landmark: {address.landmark}</span> : null}
+          {address.shortAddress ? <span className="text-sm text-muted">Short address: {address.shortAddress}</span> : null}
           <span className="text-sm text-muted">
             {address.recipientName} · <span className="whitespace-nowrap">{formatPhoneForDisplay(address.recipientPhone)}</span>
           </span>

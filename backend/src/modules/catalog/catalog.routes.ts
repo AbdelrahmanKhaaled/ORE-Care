@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { validate } from '../../common/middlewares/validation.middleware.js';
 import type { CatalogController } from './catalog.controller.js';
 import {
+  flashDealsQuerySchema,
   productListQuerySchema,
   slugParamSchema,
 } from './catalog.validation.js';
@@ -153,5 +154,26 @@ export function createCatalogRoutes(controller: CatalogController): Router {
     controller.getProductBySlug,
   );
 
+  return router;
+}
+
+/** Public product routes mounted at `/products` (before the reviews router). */
+export function createFlashDealsRoutes(controller: CatalogController): Router {
+  const router = Router();
+
+  /**
+   * @openapi
+   * /products/flash-deals:
+   *   get:
+   *     summary: Active on-sale products (mobile Home flash deals), filtered in the database
+   *     tags: [Catalog]
+   *     parameters:
+   *       - { in: query, name: page, schema: { type: integer, default: 1 } }
+   *       - { in: query, name: limit, schema: { type: integer, default: 20, maximum: 100 } }
+   *     responses:
+   *       200:
+   *         description: Paginated product list (same item shape as /catalog/products)
+   */
+  router.get('/flash-deals', validate({ query: flashDealsQuerySchema }), controller.listFlashDeals);
   return router;
 }

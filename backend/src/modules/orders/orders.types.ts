@@ -68,6 +68,7 @@ export interface OrderAddressSnapshot {
   floor: string | null;
   apartment: string | null;
   landmark: string | null;
+  shortAddress: string | null;
 }
 
 export interface OrderStatusHistoryEntry {

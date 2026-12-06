@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import { getValidated } from '../../common/middlewares/validation.middleware.js';
 import { sendSuccess } from '../../common/utils/response.js';
 import type { CatalogService } from './catalog.service.js';
-import type { ProductListQueryInput, SlugParamInput } from './catalog.validation.js';
+import type { FlashDealsQueryInput, ProductListQueryInput, SlugParamInput } from './catalog.validation.js';
 
 export class CatalogController {
   constructor(private readonly catalogService: CatalogService) {}
@@ -54,6 +54,16 @@ export class CatalogController {
     const query = getValidated<ProductListQueryInput>(req, 'query');
     const result = await this.catalogService.listProducts(query);
     sendSuccess(res, result, 'Products retrieved successfully', 200);
+  };
+
+  /**
+   * Retrieves the active on-sale products (mobile Home "Flash Deals").
+   * GET /api/v1/products/flash-deals
+   */
+  listFlashDeals = async (req: Request, res: Response): Promise<void> => {
+    const { page, limit } = getValidated<FlashDealsQueryInput>(req, 'query');
+    const result = await this.catalogService.listFlashDeals(page, limit);
+    sendSuccess(res, result, 'Flash deals retrieved successfully', 200);
   };
 
   /**

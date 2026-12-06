@@ -101,6 +101,7 @@ describe("AddressBook add and edit", () => {
     fireEvent.change(form.getByLabelText("Area"), { target: { value: "Nasr City" } });
     fireEvent.change(form.getByLabelText("Street address"), { target: { value: "Abbas El Akkad" } });
     fireEvent.change(form.getByLabelText("Building"), { target: { value: "15" } });
+    fireEvent.change(form.getByLabelText("Short Address (SPL)"), { target: { value: "abcd1234" } });
     fireEvent.click(form.getByRole("button", { name: "Save address" }));
 
     await waitFor(() =>

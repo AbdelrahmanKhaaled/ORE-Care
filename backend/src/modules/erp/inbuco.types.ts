@@ -40,6 +40,9 @@ export const categorySchema = z
     code: nullableText(64),
     nameAr: nullableText(200),
     nameEn: nullableText(200),
+    descriptionAr: nullableText(5000),
+    descriptionEn: nullableText(5000),
+    imageUrl: nullableText(500),
     parentId: nullableText(191),
     active: z.boolean(),
     updatedAt: isoDate.nullable().optional(),
@@ -59,8 +62,14 @@ export const productSchema = z
     descriptionEn: nullableText(100_000),
     brand: nullableText(100),
     categoryId: nullableText(191),
+    tags: z.array(z.unknown()).nullable().optional(),
     imageUrl: nullableText(500),
+    images: z.array(z.unknown()).nullable().optional(),
+    fields: z.array(z.unknown()).nullable().optional(),
     price: z.number().nonnegative().max(9_999_999_999),
+    salePrice: z.number().nonnegative().max(9_999_999_999).nullable().optional(),
+    compareAtPrice: z.number().nonnegative().max(9_999_999_999).nullable().optional(),
+    onSale: z.boolean().nullable().optional(),
     currency: z.string().trim().length(3).optional(),
     pricesIncludeVat: z.boolean().optional(),
     vatRate: z.number().min(0).max(999).nullable().optional(),
@@ -86,6 +95,16 @@ export const pageEnvelopeSchema = z.object({
   pageSize: z.number().int().positive().optional(),
   total: z.number().int().nonnegative(),
   serverTime: isoDate,
+});
+
+/** Categories envelope: page/total/serverTime are optional because the list is documented as a single response. */
+export const categoriesEnvelopeSchema = z.object({
+  data: z.array(z.unknown()),
+  page: z.number().int().positive().optional(),
+  // INBUCO answers an empty list with pageSize 0.
+  pageSize: z.number().int().nonnegative().optional(),
+  total: z.number().int().nonnegative().optional(),
+  serverTime: isoDate.optional(),
 });
 
 export const branchesEnvelopeSchema = z.array(z.unknown());

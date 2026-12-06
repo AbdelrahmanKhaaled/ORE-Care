@@ -489,6 +489,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: '90th North Street',
           building: 'Building 12',
+          shortAddress: 'ABCD1234',
           floor: '3',
           apartment: '302',
           landmark: 'Beside Waterway Mall',
@@ -512,6 +513,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '+966501234567',
           street: 'King Fahd Road',
           building: '7',
+          shortAddress: 'ABCD1234',
         });
 
       expect(res.status).toBe(201);
@@ -536,6 +538,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: '90th North Street',
           building: '12',
+          shortAddress: 'ABCD1234',
         });
 
       expect(res.status).toBe(201);
@@ -555,11 +558,31 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'Desert Highway',
           building: '1',
+          shortAddress: 'ABCD1234',
         });
 
       expect(res.status).toBe(400);
       expect(res.body.message).toContain('not available for delivery');
     });
+
+    it.each([[undefined], [''], ['ABC1234'], ['ABCDE1234'], ['1234ABCD'], ['ABCD123']])(
+      'rejects short address %s with 422 and accepts a lower-case valid one as upper-case',
+      async (shortAddress) => {
+        const body = { areaId: validAreaId, recipientName: 'Sarah Nour', recipientPhone: '01011112222', street: 'Main St', building: '1' };
+        const bad = await request(app)
+          .post('/api/v1/users/addresses')
+          .set('Authorization', `Bearer ${primaryUserToken}`)
+          .send({ ...body, ...(shortAddress !== undefined && { shortAddress }) });
+        expect(bad.status).toBe(422);
+
+        const ok = await request(app)
+          .post('/api/v1/users/addresses')
+          .set('Authorization', `Bearer ${primaryUserToken}`)
+          .send({ ...body, shortAddress: 'abcd1234' });
+        expect(ok.status).toBe(201);
+        expect(ok.body.data.shortAddress).toBe('ABCD1234');
+      },
+    );
 
     it('requires both the city and the area when no area ID is sent', async () => {
       const res = await request(app)
@@ -571,6 +594,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'King Fahd Road',
           building: '7',
+          shortAddress: 'ABCD1234',
         });
 
       expect(res.status).toBe(422);
@@ -587,6 +611,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'Desert Highway',
           building: '1',
+          shortAddress: 'ABCD1234',
         });
 
       expect(res.status).toBe(400);
@@ -607,6 +632,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'Street 1',
           building: '10',
+          shortAddress: 'ABCD1234',
         });
 
       // Create second address (non-default)
@@ -620,6 +646,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'Street 2',
           building: '20',
+          shortAddress: 'ABCD1234',
           isDefault: false,
         });
 
@@ -647,6 +674,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'Old Street',
           building: '5',
+          shortAddress: 'ABCD1234',
         });
 
       const addressId = createRes.body.data.id;
@@ -657,6 +685,7 @@ describe('Users Module Integration Tests', () => {
         .send({
           street: 'Updated New Street',
           building: '5B',
+          shortAddress: 'ABCD1234',
         });
 
       expect(updateRes.status).toBe(200);
@@ -677,6 +706,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'Villa 14',
           building: '14',
+          shortAddress: 'ABCD1234',
         });
 
       const addressId = createRes.body.data.id;
@@ -706,6 +736,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'Street 99',
           building: '99',
+          shortAddress: 'ABCD1234',
         });
 
       const addressId = createRes.body.data.id;
@@ -732,6 +763,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'Street 1',
           building: '1',
+          shortAddress: 'ABCD1234',
         });
 
       // Second address (not default)
@@ -745,6 +777,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'Street 2',
           building: '2',
+          shortAddress: 'ABCD1234',
           isDefault: false,
         });
 
@@ -783,6 +816,7 @@ describe('Users Module Integration Tests', () => {
           recipientPhone: '01011112222',
           street: 'Temp St',
           building: '10',
+          shortAddress: 'ABCD1234',
         });
 
       const addressId = createRes.body.data.id;

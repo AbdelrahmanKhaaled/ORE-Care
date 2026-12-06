@@ -200,6 +200,8 @@ describe("CheckoutView address step", () => {
     fireEvent.change(form.getByLabelText("Area"), { target: { value: "Al Olaya" } });
     fireEvent.change(form.getByLabelText("Street address"), { target: { value: "Abbas El Akkad" } });
     fireEvent.change(form.getByLabelText("Building"), { target: { value: "15" } });
+    expect(form.getByLabelText("Short Address (SPL)").getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(form.getByLabelText("Short Address (SPL)"), { target: { value: "abcd1234" } });
     addressService.getAddresses.mockResolvedValue([created]);
     fireEvent.click(form.getByRole("button", { name: "Save address" }));
 
@@ -210,6 +212,7 @@ describe("CheckoutView address step", () => {
           areaName: "Al Olaya",
           recipientPhone: "+201000000011",
           street: "Abbas El Akkad",
+          shortAddress: "ABCD1234",
           floor: null,
         }),
       ),
@@ -250,7 +253,8 @@ describe("CheckoutView review", () => {
 
     expect(summary().getByText("Subtotal (3 items)")).toBeTruthy();
     expect(summary().getByText("Shipping")).toBeTruthy();
-    expect(summary().getByText("Free")).toBeTruthy();
+    expect(summary().getByText("Calculated after address confirmation")).toBeTruthy();
+    expect(summary().queryByText("Free")).toBeNull();
     expect(summary().queryByText("Product discounts")).toBeNull();
     expect(summary().queryByText("Loyalty discount")).toBeNull();
     expect(summary().getByText("Grand total")).toBeTruthy();

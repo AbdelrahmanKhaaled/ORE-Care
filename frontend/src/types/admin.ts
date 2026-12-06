@@ -292,6 +292,7 @@ export interface OrderDetail
     floor: string | null;
     apartment: string | null;
     landmark: string | null;
+    shortAddress?: string | null;
   } | null;
   payment: {
     method: PaymentMethod;
