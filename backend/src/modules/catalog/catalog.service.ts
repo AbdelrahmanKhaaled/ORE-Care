@@ -111,6 +111,15 @@ export class CatalogService {
     };
   }
 
+  /** Best sellers by real sold quantity (see CatalogRepository.getBestSellers), same item shape as the catalog list. */
+  async listBestSellers(page: number, limit: number): Promise<PaginatedResult<ProductListItem>> {
+    const { items, total } = await this.catalogRepository.getBestSellers(page, limit);
+    return {
+      items: items.map((product) => this.toProductListItem(product)),
+      pagination: { page, limit, total, totalPages: total > 0 ? Math.ceil(total / limit) : 0 },
+    };
+  }
+
   /** Active on-sale products (same item shape as the catalog list), paginated. */
   async listFlashDeals(page: number, limit: number): Promise<PaginatedResult<ProductListItem>> {
     const { items, total } = await this.catalogRepository.getFlashDeals(page, limit);

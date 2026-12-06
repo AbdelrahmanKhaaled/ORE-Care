@@ -57,6 +57,16 @@ export class CatalogController {
   };
 
   /**
+   * Retrieves the best-selling products by sold quantity.
+   * GET /api/v1/products/best-sellers
+   */
+  listBestSellers = async (req: Request, res: Response): Promise<void> => {
+    const { page, limit } = getValidated<FlashDealsQueryInput>(req, 'query');
+    const result = await this.catalogService.listBestSellers(page, limit);
+    sendSuccess(res, result, 'Best sellers retrieved successfully', 200);
+  };
+
+  /**
    * Retrieves the active on-sale products (mobile Home "Flash Deals").
    * GET /api/v1/products/flash-deals
    */

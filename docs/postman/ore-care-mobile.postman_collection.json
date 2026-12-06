@@ -1183,6 +1183,95 @@
                 "description": "Purpose\n-------\nReturns the sellable stock of one product (ERP stock minus local reservations).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/inventory/products/:productId`\n\nPath Parameters:\n- `productId` — uses `{{productId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ productId, quantityOnHand, lowStockThreshold, inStock }` (`quantityOnHand` is the sellable quantity).\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — product not available.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
               },
               "response": []
+            },
+            {
+              "name": "Best Sellers",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "pm.test('pagination present', () => pm.expect(json.data.pagination).to.have.keys('page', 'limit', 'total', 'totalPages'));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/products/best-sellers?page=1&limit=20",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "products",
+                    "best-sellers"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "description": "Page number, ≥ 1 (default 1)."
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "description": "Items per page, 1–100 (default 20; larger values are capped to 100)."
+                    }
+                  ]
+                },
+                "description": "Purpose\n-------\nBest-selling products (Home / Catalog), ranked by real sales.\n\nAuthentication\n--------------\nPublic — no token required.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/products/best-sellers`\n\nQuery Parameters:\n- `page` (optional) — ≥ 1, default 1.\n- `limit` (optional) — 1–100, default 20.\n\nBusiness Rules\n--------------\n- Rank = SUM of `order_items.quantity` per product over orders in status CONFIRMED, PREPARING, READY_FOR_PICKUP, OUT_FOR_DELIVERY, DELIVERED or PICKED_UP. PENDING and CANCELLED orders never count.\n- Only ACTIVE, non-deleted products; products with no counted sales are not returned. Ties are ordered by product id.\n- Aggregated in the database. Independent of `sort=popularity` and `purchaseCount`.\n- Same item shape as `GET /catalog/products`.\n\nSuccess Response\n----------------\n- 200 — `data: { items: [...], pagination: { page, limit, total, totalPages } }`; `items: []` when nothing has sold.\n\nErrors\n------\n- 422 `VALIDATION_ERROR` — invalid input.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/products/best-sellers?page=1&limit=20",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "products",
+                        "best-sellers"
+                      ],
+                      "query": [
+                        {
+                          "key": "page",
+                          "value": "1",
+                          "description": "Page number, ≥ 1 (default 1)."
+                        },
+                        {
+                          "key": "limit",
+                          "value": "20",
+                          "description": "Items per page, 1–100 (default 20; larger values are capped to 100)."
+                        }
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Best sellers retrieved successfully\",\n  \"data\": {\n    \"items\": [\n      {\n        \"id\": \"0190…\",\n        \"name\": \"Moisturising Cream\",\n        \"nameAr\": null,\n        \"nameEn\": \"Moisturising Cream\",\n        \"slug\": \"moisturising-cream-ab12cd34\",\n        \"sku\": \"P1\",\n        \"barcode\": null,\n        \"shortDescription\": null,\n        \"price\": 34.5,\n        \"regularPrice\": 34.5,\n        \"salePrice\": null,\n        \"compareAtPrice\": null,\n        \"onSale\": false,\n        \"currency\": \"SAR\",\n        \"sizeValue\": null,\n        \"sizeUnit\": null,\n        \"inStock\": true,\n        \"availableQuantity\": 12,\n        \"ratingAvg\": 0,\n        \"ratingCount\": 0,\n        \"isFeatured\": false,\n        \"brand\": {\n          \"id\": \"…\",\n          \"name\": \"BRAND\",\n          \"slug\": \"brand\"\n        },\n        \"categories\": [],\n        \"primaryImage\": null\n      }\n    ],\n    \"pagination\": {\n      \"page\": 1,\n      \"limit\": 20,\n      \"total\": 1,\n      \"totalPages\": 1\n    }\n  }\n}"
+                }
+              ]
             }
           ]
         }

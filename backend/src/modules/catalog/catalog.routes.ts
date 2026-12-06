@@ -157,7 +157,7 @@ export function createCatalogRoutes(controller: CatalogController): Router {
   return router;
 }
 
-/** Public product routes mounted at `/products` (before the reviews router). */
+/** Public product routes mounted at `/products` (flash deals, best sellers; before the reviews router). */
 export function createFlashDealsRoutes(controller: CatalogController): Router {
   const router = Router();
 
@@ -175,5 +175,20 @@ export function createFlashDealsRoutes(controller: CatalogController): Router {
    *         description: Paginated product list (same item shape as /catalog/products)
    */
   router.get('/flash-deals', validate({ query: flashDealsQuerySchema }), controller.listFlashDeals);
+
+  /**
+   * @openapi
+   * /products/best-sellers:
+   *   get:
+   *     summary: Best-selling products by total ordered quantity (confirmed and completed orders), aggregated in the database
+   *     tags: [Catalog]
+   *     parameters:
+   *       - { in: query, name: page, schema: { type: integer, default: 1 } }
+   *       - { in: query, name: limit, schema: { type: integer, default: 20, maximum: 100 } }
+   *     responses:
+   *       200:
+   *         description: Paginated product list (same item shape as /catalog/products), best seller first
+   */
+  router.get('/best-sellers', validate({ query: flashDealsQuerySchema }), controller.listBestSellers);
   return router;
 }

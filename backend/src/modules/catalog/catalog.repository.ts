@@ -1,11 +1,12 @@
-import type {
-  Brand,
-  Category,
-  Prisma,
-  Product,
-  ProductImage,
-} from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../database/prisma.js';
+import {
+  Prisma,
+  type Brand,
+  type Category,
+  type Product,
+  type ProductImage,
+} from '../../generated/prisma/client.js';
+import { OrderStatus } from '../../generated/prisma/enums.js';
 import type { ProductListFilters, ProductSortOption } from './catalog.types.js';
 
 export type CategoryWithRelations = Category & {
@@ -49,6 +50,19 @@ export type ProductDetailWithRelations = ProductWithRelations & {
 const targetLabelSelect = { id: true, code: true, name: true } as const;
 
 /** Only ACTIVE (in INBUCO) and not-deleted products are ever visible to customers. */
+/**
+ * Orders whose items count as sales for Best Sellers: every status after the local order was placed and confirmed through
+ * completion (CONFIRMED .. PICKED_UP). PENDING (not confirmed yet) and CANCELLED never count.
+ */
+export const BEST_SELLER_ORDER_STATUSES: OrderStatus[] = [
+  OrderStatus.CONFIRMED,
+  OrderStatus.PREPARING,
+  OrderStatus.READY_FOR_PICKUP,
+  OrderStatus.OUT_FOR_DELIVERY,
+  OrderStatus.DELIVERED,
+  OrderStatus.PICKED_UP,
+];
+
 const visibleProductWhere = { status: 'ACTIVE', deletedAt: null } as const;
 
 const productListInclude = {
@@ -224,6 +238,37 @@ export class CatalogRepository {
       }),
     ]);
 
+    return { items: items as unknown as ProductWithRelations[], total };
+  }
+
+  /**
+   * Best sellers: total OrderItem quantity per product over eligible orders, aggregated by the database (GROUP BY / SUM),
+   * visible products only, best first (ties by id for stable pages). Products with no sales never appear.
+   */
+  async getBestSellers(page: number, limit: number): Promise<{ items: ProductWithRelations[]; total: number }> {
+    const statuses = Prisma.join(BEST_SELLER_ORDER_STATUSES);
+    const base = Prisma.sql`
+      FROM order_items oi
+      JOIN orders o ON o.id = oi.order_id
+      JOIN products p ON p.id = oi.product_id
+      WHERE o.status IN (${statuses}) AND p.status = 'ACTIVE' AND p.deleted_at IS NULL`;
+    const [ranked, counted] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ product_id: string }>>(Prisma.sql`
+        SELECT oi.product_id AS product_id ${base}
+        GROUP BY oi.product_id HAVING SUM(oi.quantity) > 0
+        ORDER BY SUM(oi.quantity) DESC, oi.product_id ASC
+        LIMIT ${limit} OFFSET ${(page - 1) * limit}`),
+      this.prisma.$queryRaw<Array<{ total: bigint | number }>>(Prisma.sql`
+        SELECT COUNT(*) AS total FROM (
+          SELECT oi.product_id ${base} GROUP BY oi.product_id HAVING SUM(oi.quantity) > 0
+        ) sellers`),
+    ]);
+    const total = Number(counted[0]?.total ?? 0);
+    const ids = ranked.map((row) => row.product_id);
+    if (ids.length === 0) return { items: [], total };
+    const products = await this.prisma.product.findMany({ where: { id: { in: ids }, ...visibleProductWhere }, include: productListInclude });
+    const byId = new Map(products.map((product) => [product.id, product]));
+    const items = ids.map((id) => byId.get(id)).filter((product) => product !== undefined);
     return { items: items as unknown as ProductWithRelations[], total };
   }
 
