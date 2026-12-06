@@ -27,7 +27,10 @@
     "cleanup:dummy-catalog": "tsx scripts/cleanup-dummy-catalog.ts",
     "reviews:backfill": "tsx prisma/scripts/backfill-order-reviews.ts",
     "prisma:studio": "prisma studio",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "seed:mobile-catalog": "tsx scripts/seed-mobile-catalog.ts",
+    "verify:mobile-catalog": "tsx scripts/verify-mobile-catalog.ts",
+    "clear:mobile-catalog": "tsx scripts/clear-mobile-catalog.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
