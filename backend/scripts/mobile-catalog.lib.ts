@@ -40,7 +40,176 @@ function shuffled<T>(items: readonly T[], rnd: () => number): T[] {
   }
   return out;
 }
-const img = (seed: string, size = 800) => `https://picsum.photos/seed/${seed}/${size}/${size}`;
+/**
+ * Public photos used for the dummy catalog (Wikimedia Commons / Flickr CC / rawpixel public-domain, hot-linked, NOT stored in the repo).
+ * Pools are per category; each product takes 4 consecutive pool images (1 main + 3 gallery). Reachability is checked by
+ * verify-mobile-catalog.ts (--images, on by default; reported separately from the data checks).
+ */
+const IMAGE_POOLS: Record<string, readonly string[]> = {
+  "skincare": [
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/00/Box_of_Korean_cosmetics.jpg/960px-Box_of_Korean_cosmetics.jpg",
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f6/Avoskin.jpg/960px-Avoskin.jpg",
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b4/Dr._Jart_Sephora_Sets.png/960px-Dr._Jart_Sephora_Sets.png",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/Facial_Cleansing_toners.jpg/960px-Facial_Cleansing_toners.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2c/Essential_natural_oils_and_skin_care_products.jpg/960px-Essential_natural_oils_and_skin_care_products.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Dog_rose_water.jpg/960px-Dog_rose_water.jpg",
+    "https://images.rawpixel.com/editor_1024/cHJpdmF0ZS9zdGF0aWMvaW1hZ2Uvd2Vic2l0ZS8yMDIyLTA0L2xyL2ZyaHlnaWVuZV9jbGVhbmxpbmVzc19za2luY2FyZV84NzA3NjMtaW1hZ2Uta3oyZTQ4amguanBn.jpg"
+  ],
+  "cleansers": [
+    "https://live.staticflickr.com/65535/53412476704_ee909229ae_b.jpg",
+    "https://live.staticflickr.com/65535/53411227377_23d1096bfe_b.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4c/Bath_and_Body_Works_hand_soaps.jpg/960px-Bath_and_Body_Works_hand_soaps.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b3/Konjac_sponge.jpg/960px-Konjac_sponge.jpg",
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/9/96/Green_shampoo_bottle.jpg/960px-Green_shampoo_bottle.jpg",
+    "https://live.staticflickr.com/65535/53412589650_b893bdb7bf_b.jpg"
+  ],
+  "serums": [
+    "https://images.rawpixel.com/editor_1024/cHJpdmF0ZS9sci9pbWFnZXMvd2Vic2l0ZS8yMDIzLTA0L2JzMjMzLWltYWdlLmpwZw.jpg",
+    "https://images.rawpixel.com/editor_1024/cHJpdmF0ZS9sci9pbWFnZXMvd2Vic2l0ZS8yMDIzLTA0L2JzMjM4LWltYWdlLmpwZw.jpg",
+    "https://images.rawpixel.com/editor_1024/cHJpdmF0ZS9zdGF0aWMvaW1hZ2Uvd2Vic2l0ZS8yMDIyLTA0L2xyL3B4MTAxMzc5Ny1pbWFnZS1rejJlYmJwaS5qcGc.jpg",
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a2/Suncademy_airless_bottle_sunscreen_citronella_active_ingredients.jpg/960px-Suncademy_airless_bottle_sunscreen_citronella_active_ingredients.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/HE%26SHE_CARE_Moisturizer.jpg/960px-HE%26SHE_CARE_Moisturizer.jpg",
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f6/Avoskin.jpg/960px-Avoskin.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2c/Essential_natural_oils_and_skin_care_products.jpg/960px-Essential_natural_oils_and_skin_care_products.jpg"
+  ],
+  "moisturizers": [
+    "https://live.staticflickr.com/65535/53145443465_d2980b11d7_b.jpg",
+    "https://live.staticflickr.com/65535/52302063517_0ab4d3d0fa_b.jpg",
+    "https://live.staticflickr.com/65535/52302060217_6f35b52f58_b.jpg",
+    "https://live.staticflickr.com/65535/52303538935_612762fa25_b.jpg",
+    "https://live.staticflickr.com/65535/52303320024_fe933fc88c_b.jpg",
+    "https://images.rawpixel.com/editor_1024/czNmcy1wcml2YXRlL3Jhd3BpeGVsX2ltYWdlcy93ZWJzaXRlX2NvbnRlbnQvbHIvZnJjcmVhbV9za2luX2NhcmVfZXllLWltYWdlLWt5YmR3NmIyLmpwZw.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/DeadSeaCream.JPG/960px-DeadSeaCream.JPG",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9d/Medical-cream-g.jpg/960px-Medical-cream-g.jpg"
+  ],
+  "sunscreen": [
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bd/LRP_sunscreen_bottle.jpg/960px-LRP_sunscreen_bottle.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bd/Daylogic_Sheer_Touch_SPF_30_Sunscreen_-_Sarah_Stierch.jpg/960px-Daylogic_Sheer_Touch_SPF_30_Sunscreen_-_Sarah_Stierch.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d0/Sunbum_sunscreen_spf_30.jpg/960px-Sunbum_sunscreen_spf_30.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Japanese_sunscreen.jpg/960px-Japanese_sunscreen.jpg",
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a2/Suncademy_airless_bottle_sunscreen_citronella_active_ingredients.jpg/960px-Suncademy_airless_bottle_sunscreen_citronella_active_ingredients.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/50/Sunscreen_Sonnencreme_in_Z%C3%BCrich_Switzerland.jpg/960px-Sunscreen_Sonnencreme_in_Z%C3%BCrich_Switzerland.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/51/Contoh_Produk_Wardah.jpg/960px-Contoh_Produk_Wardah.jpg"
+  ],
+  "eyecare": [
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fc/Under_eye_cream.jpg/960px-Under_eye_cream.jpg",
+    "https://live.staticflickr.com/65535/52417299251_1546750a95_b.jpg",
+    "https://live.staticflickr.com/65535/52401880324_6c4fc73e5b_b.jpg",
+    "https://live.staticflickr.com/65535/52417581534_1e067a1bc9_b.jpg",
+    "https://live.staticflickr.com/65535/52401880369_1086dddc05_b.jpg",
+    "https://live.staticflickr.com/65535/52402023830_579c14ac16_b.jpg"
+  ],
+  "masks": [
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/81/New_Zealand_Rotorua_Mineral_Face_Clay_Masks.jpg/960px-New_Zealand_Rotorua_Mineral_Face_Clay_Masks.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/Bentonite_Kaolin_Clay_Mask.jpg/960px-Bentonite_Kaolin_Clay_Mask.jpg",
+    "https://images.rawpixel.com/editor_1024/cHJpdmF0ZS9sci9pbWFnZXMvd2Vic2l0ZS8yMDIzLTA0L2JzODk2LWltYWdlLmpwZw.jpg",
+    "https://live.staticflickr.com/65535/52302060217_6f35b52f58_b.jpg",
+    "https://live.staticflickr.com/65535/52303320024_fe933fc88c_b.jpg"
+  ],
+  "hair": [
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/68/Dove_shampoo_bottle.jpg/960px-Dove_shampoo_bottle.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/df/Dove_shampoo_bottle_in_black_background.jpg/960px-Dove_shampoo_bottle_in_black_background.jpg",
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/9/96/Green_shampoo_bottle.jpg/960px-Green_shampoo_bottle.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/35/Care_seven_herbs_shampoo_%282019%29_01.jpg/960px-Care_seven_herbs_shampoo_%282019%29_01.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b0/Walnut-colour_Hair-Oil%2C_Hungarian_product%2C_1973.jpg/960px-Walnut-colour_Hair-Oil%2C_Hungarian_product%2C_1973.jpg",
+    "https://live.staticflickr.com/65535/52066594787_0ef13608bc_b.jpg"
+  ],
+  "body": [
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/14/Warm_Vanilla_Sugar_shower_gel_and_lotion.jpg/960px-Warm_Vanilla_Sugar_shower_gel_and_lotion.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c2/Bodysprays.jpg/960px-Bodysprays.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/07/Manukabodybutter.jpg/960px-Manukabodybutter.jpg",
+    "https://live.staticflickr.com/65535/55239501791_239feef170_b.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/DeadSeaCream.JPG/960px-DeadSeaCream.JPG",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/37/Eucerin_hand_cream.jpg/960px-Eucerin_hand_cream.jpg",
+    "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Woman_applying_cream_to_hand.jpg/960px-Woman_applying_cream_to_hand.jpg"
+  ]
+};
+const CATEGORY_IMAGES: Record<string, string> = {
+  "skincare": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/00/Box_of_Korean_cosmetics.jpg/960px-Box_of_Korean_cosmetics.jpg",
+  "cleansers": "https://live.staticflickr.com/65535/53411227377_23d1096bfe_b.jpg",
+  "serums": "https://images.rawpixel.com/editor_1024/cHJpdmF0ZS9sci9pbWFnZXMvd2Vic2l0ZS8yMDIzLTA0L2JzMjM4LWltYWdlLmpwZw.jpg",
+  "moisturizers": "https://live.staticflickr.com/65535/52302063517_0ab4d3d0fa_b.jpg",
+  "sunscreen": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bd/LRP_sunscreen_bottle.jpg/960px-LRP_sunscreen_bottle.jpg",
+  "eye-care": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fc/Under_eye_cream.jpg/960px-Under_eye_cream.jpg",
+  "masks": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/81/New_Zealand_Rotorua_Mineral_Face_Clay_Masks.jpg/960px-New_Zealand_Rotorua_Mineral_Face_Clay_Masks.jpg",
+  "hair-body": "https://live.staticflickr.com/65535/52066594787_0ef13608bc_b.jpg"
+};
+const brandLogo = (name: string) => `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&size=300&background=0D9488&color=ffffff&bold=true&format=png`;
+function poolFor(categoryKey: string, englishName: string): readonly string[] {
+  if (categoryKey === 'hair-body') return IMAGE_POOLS[/shampoo|hair|scalp/i.test(englishName) ? 'hair' : 'body'] as readonly string[];
+  return IMAGE_POOLS[categoryKey === 'eye-care' ? 'eyecare' : categoryKey] as readonly string[];
+}
+/** 4 distinct, deterministic images: [main, gallery 1..3]. */
+function imageUrlsFor(categoryKey: string, englishName: string, n: number): string[] {
+  const pool = poolFor(categoryKey, englishName);
+  return [0, 1, 2, 3].map((k) => pool[(n * 3 + k) % pool.length] as string);
+}
+
+/** [benefit EN, benefit AR] per key ingredient. */
+const BENEFIT: Record<string, readonly [string, string]> = {
+  'Hyaluronic Acid': ['draw and hold moisture for plump, bouncy skin', 'جذب الرطوبة والحفاظ عليها لبشرة ممتلئة ومرنة'],
+  'Rose Water': ['refresh and gently tone the skin with a soft floral finish', 'إنعاش البشرة وتوازنها بلطف مع لمسة زهرية ناعمة'],
+  Niacinamide: ['visibly refine pores and even out skin tone', 'تصغير مظهر المسام وتوحيد لون البشرة'],
+  'Glycolic Acid': ['gently exfoliate dull surface cells for smoother skin', 'تقشير الخلايا السطحية الباهتة بلطف لبشرة أكثر نعومة'],
+  'Centella Asiatica': ['calm redness and support a stressed skin barrier', 'تهدئة الاحمرار ودعم حاجز البشرة المجهد'],
+  Ceramides: ['restore the skin barrier and lock in hydration', 'ترميم حاجز البشرة وحبس الترطيب'],
+  Retinol: ['smooth fine lines and improve skin texture overnight', 'تنعيم الخطوط الدقيقة وتحسين ملمس البشرة أثناء الليل'],
+  'Amino Acids': ['cleanse softly while keeping skin comfortable and balanced', 'تنظيف لطيف مع الحفاظ على راحة البشرة وتوازنها'],
+  Micelles: ['lift away makeup and impurities without rubbing', 'إزالة المكياج والشوائب دون فرك'],
+  'Jojoba Oil': ['dissolve sunscreen and makeup while nourishing the skin', 'إذابة واقي الشمس والمكياج مع تغذية البشرة'],
+  'Salicylic Acid': ['unclog pores and keep oily or blemish-prone skin clear', 'تنظيف المسام والحفاظ على البشرة الدهنية أو المعرضة للشوائب'],
+  'Oat Extract': ['soothe sensitive, easily irritated skin', 'تهدئة البشرة الحساسة سريعة التهيج'],
+  'Kaolin Clay': ['absorb excess oil and purify congested skin', 'امتصاص الزيوت الزائدة وتنقية البشرة المسدودة'],
+  Squalane: ['melt away makeup and leave skin soft and supple', 'إزالة المكياج وترك البشرة ناعمة ومرنة'],
+  'Vitamin C': ['brighten dullness and defend against environmental stress', 'تفتيح البشرة الباهتة وحمايتها من الإجهاد البيئي'],
+  Peptides: ['support firmness and the look of youthful elasticity', 'دعم شد البشرة ومظهر المرونة الشبابية'],
+  'Azelaic Acid': ['clarify blemishes and visibly reduce uneven tone', 'تنقية الشوائب وتقليل تفاوت لون البشرة'],
+  'Aloe Vera': ['hydrate and cool the skin with a weightless finish', 'ترطيب البشرة وتبريدها بقوام خفيف'],
+  'Shea Butter': ['deeply nourish dry skin and seal in comfort', 'تغذية البشرة الجافة بعمق وحبس الراحة'],
+  Glycerin: ['keep skin hydrated and comfortable all day', 'الحفاظ على ترطيب البشرة وراحتها طوال اليوم'],
+  Panthenol: ['calm, soften and support compromised skin', 'تهدئة البشرة المتعبة وتنعيمها ودعمها'],
+  'Tinosorb S': ['deliver broad-spectrum UVA/UVB protection with an invisible finish', 'توفير حماية واسعة الطيف من UVA/UVB بلمسة نهائية غير مرئية'],
+  'Zinc Oxide': ['provide gentle mineral broad-spectrum sun protection', 'توفير حماية معدنية لطيفة واسعة الطيف من الشمس'],
+  'Vitamin E': ['add antioxidant protection and keep skin soft', 'إضافة حماية مضادة للأكسدة والحفاظ على نعومة البشرة'],
+  'Iron Oxides': ['add a natural tint and protect against visible light', 'إضافة لون طبيعي والحماية من الضوء المرئي'],
+  Caffeine: ['de-puff and visibly brighten tired eyes', 'تقليل الانتفاخ وتفتيح العيون المتعبة'],
+  'Cucumber Extract': ['cool and refresh the delicate eye area', 'تبريد منطقة العين الحساسة وإنعاشها'],
+  'Lactic Acid': ['gently resurface for a radiant, even glow', 'تقشير لطيف لإشراقة متجانسة'],
+  Collagen: ['plump and hydrate for a smooth, supple look', 'ترطيب وملء البشرة لمظهر ناعم ومرن'],
+  'Argan Oil': ['tame frizz and add shine to dry hair', 'ترويض الشعر الخشن ومنح الجفاف لمعاناً'],
+  Keratin: ['strengthen and smooth damaged hair', 'تقوية الشعر التالف وتنعيمه'],
+  Urea: ['soften rough, dry hands and lock in moisture', 'تنعيم اليدين الخشنتين والجافتين وحبس الرطوبة'],
+};
+const EFFECT_TAG: Record<string, string> = {
+  'Hyaluronic Acid': 'Hydrating', 'Rose Water': 'Toning', Niacinamide: 'Pore Care', 'Glycolic Acid': 'Exfoliating', 'Centella Asiatica': 'Soothing',
+  Ceramides: 'Barrier Repair', Retinol: 'Anti-Aging', 'Amino Acids': 'Gentle Cleansing', Micelles: 'Makeup Removal', 'Jojoba Oil': 'Nourishing',
+  'Salicylic Acid': 'Oil Control', 'Oat Extract': 'Soothing', 'Kaolin Clay': 'Oil Control', Squalane: 'Nourishing', 'Vitamin C': 'Brightening',
+  Peptides: 'Anti-Aging', 'Azelaic Acid': 'Blemish Care', 'Aloe Vera': 'Hydrating', 'Shea Butter': 'Nourishing', Glycerin: 'Hydrating', Panthenol: 'Soothing',
+  'Tinosorb S': 'Sun Protection', 'Zinc Oxide': 'Sun Protection', 'Vitamin E': 'Sun Protection', 'Iron Oxides': 'Sun Protection', Caffeine: 'De-Puffing',
+  'Cucumber Extract': 'Cooling', 'Lactic Acid': 'Glow', Collagen: 'Plumping', 'Argan Oil': 'Shine', Keratin: 'Repairing', Urea: 'Hand Care',
+};
+const CATEGORY_TAG: Record<string, string> = { skincare: 'Daily Care', cleansers: 'Cleanser', serums: 'Serum', moisturizers: 'Moisturizer', sunscreen: 'SPF', 'eye-care': 'Eye Care', masks: 'Mask', 'hair-body': 'Hair & Body' };
+const EXTRA_TAGS = ['Dermatologist Tested', 'Fragrance Free', 'Vegan', 'Sensitive Skin'] as const;
+/** Relevant, deterministic tags: key ingredient, effect, category and one trust tag. */
+function tagsFor(categoryKey: string, ingredient: string, n: number): string[] {
+  return [...new Set([ingredient, EFFECT_TAG[ingredient] ?? 'Hydrating', CATEGORY_TAG[categoryKey] ?? 'Daily Care', EXTRA_TAGS[n % EXTRA_TAGS.length] as string, ...(n % 3 === 0 ? ['Daily Care'] : [])])];
+}
+const HOW_TO: Record<string, string> = {
+  skincare: 'After cleansing, apply 2-3 drops or pumps to the face and neck and pat gently until absorbed. Use morning and evening, then follow with moisturizer. Apply sunscreen in the daytime.',
+  cleansers: 'Massage a small amount onto damp skin for 30 seconds, then rinse thoroughly with lukewarm water. Use morning and evening. Avoid contact with eyes.',
+  serums: 'Apply 3-4 drops to clean, dry skin on the face and neck, pat in gently and follow with moisturizer. Use once or twice daily; introduce active serums gradually and use sunscreen in the daytime.',
+  moisturizers: 'Apply a coin-sized amount to clean face and neck morning and night, massaging upward until absorbed. Follow with sunscreen in the daytime.',
+  sunscreen: 'Apply generously as the last skincare step, 15 minutes before sun exposure. Reapply every 2 hours and after swimming or sweating. Use two finger-lengths for face and neck.',
+  'eye-care': 'Dab a small amount around the orbital bone with the ring finger, from the inner corner outward. Use morning and evening. Avoid direct contact with the eyes.',
+  masks: 'Apply an even layer to clean skin, avoiding eyes and lips. Leave for 10-15 minutes (overnight masks stay on), then rinse or remove. Use 1-2 times a week.',
+  'hair-body': 'Warm a small amount between your palms and work through damp hair or onto skin. Rinse-off products: leave 1-2 minutes then rinse. Leave-in oils and creams: massage until absorbed.',
+};
+const INGREDIENT_BASE: Record<string, (key: string) => string> = {
+  cleansers: (k) => `Aqua, ${k}, Cocamidopropyl Betaine, Glycerin, Sodium Cocoyl Glycinate, Panthenol, Citric Acid, Phenoxyethanol`,
+  sunscreen: (k) => `Aqua, ${k}, Caprylic/Capric Triglyceride, Glycerin, Tocopherol, Xanthan Gum, Panthenol, Phenoxyethanol`,
+  'hair-body': (k) => `Aqua, ${k}, Cetearyl Alcohol, Glycerin, Behentrimonium Chloride, Panthenol, Tocopherol, Phenoxyethanol`,
+};
+const defaultIngredients = (k: string) => `Aqua, ${k}, Glycerin, Panthenol, Allantoin, Sodium Hyaluronate, Tocopherol, Phenoxyethanol, Ethylhexylglycerin`;
 
 // ───────────────────────────── static data ─────────────────────────────
 const CATEGORIES = [
@@ -226,7 +395,7 @@ export async function seedMobileCatalog(prisma: PrismaClient): Promise<SeedResul
       await tx.category.create({
         data: {
           id: categoryIds[i] as string, name: c.en, nameEn: c.en, nameAr: c.ar, slug: `${SLUG_PREFIX}${c.key}`,
-          description: c.dEn, descriptionEn: c.dEn, descriptionAr: c.dAr, imageUrl: img(`${SLUG_PREFIX}cat-${c.key}`, 600),
+          description: c.dEn, descriptionEn: c.dEn, descriptionAr: c.dAr, imageUrl: CATEGORY_IMAGES[c.key] as string,
           sortOrder: i + 1, isActive: true,
         },
       });
@@ -236,20 +405,25 @@ export async function seedMobileCatalog(prisma: PrismaClient): Promise<SeedResul
       await tx.brand.create({
         data: {
           id: brandIds[i] as string, name: b.name, normalizedName: b.name.toLowerCase(), slug: `${SLUG_PREFIX}${b.key}`,
-          logoUrl: img(`${SLUG_PREFIX}brand-${b.key}`, 300), tagline: `${b.name} - dermatologist-inspired skincare`,
+          logoUrl: brandLogo(b.name), tagline: `${b.name} - dermatologist-inspired skincare`,
           description: `${b.name} is a fictional brand created for mobile app testing.`, sortOrder: i + 1, isActive: true,
         },
       });
     }
-    const tagIds: string[] = [];
-    for (const t of TAGS) {
-      const existing = await tx.tag.findUnique({ where: { name: t.name }, select: { id: true } });
-      if (existing) { tagIds.push(existing.id); continue; }
-      const id = generateUuidV7();
-      await tx.tag.create({ data: { id, name: t.name, slug: `${SLUG_PREFIX}${t.key}` } });
-      tagIds.push(id);
-    }
+    const tagIdByName = new Map<string, string>();
+    const tagId = async (name: string): Promise<string> => {
+      const cached = tagIdByName.get(name);
+      if (cached) return cached;
+      const existing = await tx.tag.findUnique({ where: { name }, select: { id: true } });
+      const id = existing?.id ?? generateUuidV7();
+      if (!existing) await tx.tag.create({ data: { id, name, slug: `${SLUG_PREFIX}${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}` } });
+      tagIdByName.set(name, id);
+      return id;
+    };
 
+    const skinTypes = (await tx.skinType.findMany({ where: { isActive: true }, orderBy: { name: 'asc' }, select: { id: true } })).map((x) => x.id);
+    const skinConcerns = (await tx.skinConcern.findMany({ where: { isActive: true }, orderBy: { name: 'asc' }, select: { id: true } })).map((x) => x.id);
+    const beautyGoals = (await tx.beautyGoal.findMany({ where: { isActive: true }, orderBy: { name: 'asc' }, select: { id: true } })).map((x) => x.id);
     const productIds: string[] = [];
     for (const p of plan) {
       const [, en, ar, ingEn, ingAr, size, unit, price] = p.row;
@@ -257,18 +431,21 @@ export async function seedMobileCatalog(prisma: PrismaClient): Promise<SeedResul
       productIds.push(id);
       const category = CATEGORIES[p.category];
       const brand = BRANDS[p.brand];
-      const tagNames = p.tags.map((t) => (TAGS[t] as (typeof TAGS)[number]).name);
-      const howTo = `Apply an appropriate amount to clean skin morning and/or evening. Avoid the eye area unless the product is designed for it. Follow with moisturizer${category?.key === 'sunscreen' ? '' : ' and sunscreen in the daytime'}.`;
-      const ingredients = `Aqua, ${ingEn}, Glycerin, Panthenol, Allantoin, Phenoxyethanol, Ethylhexylglycerin`;
-      const description = `${en} by ${brand?.name} is formulated with ${ingEn} to support healthy, comfortable skin. Suitable for daily use, fragrance-conscious and dermatologist-tested. Dummy test data.`;
-      const descriptionAr = `${ar} من ${brand?.name} بتركيبة غنية بـ${ingAr} لدعم بشرة صحية ومريحة. مناسب للاستخدام اليومي. بيانات تجريبية.`;
-      const images = [0, 1, 2].map((k) => ({ url: img(`${p.code.toLowerCase()}-${k + 1}`), altText: `${en} - image ${k + 1}`, isPrimary: k === 0, sortOrder: k }));
+      const tagNames = tagsFor(CATEGORIES[p.category]?.key ?? 'skincare', p.row[3], p.n);
+      const catKey = (category as (typeof CATEGORIES)[number]).key;
+      const [benefitEn, benefitAr] = BENEFIT[ingEn] ?? ['support healthy, comfortable skin', 'دعم بشرة صحية ومريحة'];
+      const howTo = HOW_TO[catKey] as string;
+      const ingredients = (INGREDIENT_BASE[catKey] ?? defaultIngredients)(ingEn);
+      const sizeText = `${size} ${unit === 'PCS' ? 'pcs' : unit.toLowerCase()}`;
+      const description = `${en} by ${brand?.name} is ${/^[aeiou]/i.test((category as (typeof CATEGORIES)[number]).en) ? 'an' : 'a'} ${(category as (typeof CATEGORIES)[number]).en.toLowerCase()} formula with ${ingEn} to ${benefitEn}. Suitable for daily use, dermatologist-tested and free from artificial colorants. Size: ${sizeText}.`;
+      const descriptionAr = `${ar} من ${brand?.name} تركيبة من فئة ${(category as (typeof CATEGORIES)[number]).ar} غنية بـ${ingAr} من أجل ${benefitAr}. مناسب للاستخدام اليومي ومختبر من قبل أطباء الجلدية وخالٍ من الملونات الصناعية. الحجم: ${sizeText}.`;
+      const images = imageUrlsFor(catKey, en, p.n).map((url, k) => ({ url, altText: `${en} - ${k === 0 ? 'main image' : `gallery image ${k}`}`, isPrimary: k === 0, sortOrder: k }));
       await tx.product.create({
         data: {
           id, erpExternalId: p.code, sku: p.code, barcode: `6280${String(100000000 + p.n * 137).padStart(9, '0')}`,
           brandId: brandIds[p.brand] as string, name: en, nameEn: en, nameAr: ar,
           slug: `${SLUG_PREFIX}${en.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`.slice(0, 220),
-          shortDescription: `${ingEn} ${category?.en.toLowerCase()} for daily care.`.slice(0, 500),
+          shortDescription: `${ingEn} ${category?.en.toLowerCase()} to ${benefitEn}.`.slice(0, 500),
           description, descriptionEn: description, descriptionAr,
           erpPrice: price, regularPrice: price, salePrice: p.salePrice, compareAtPrice: p.compareAtPrice, erpOnSale: p.kind === 'FLASH_DEAL',
           erpTags: tagNames,
@@ -283,7 +460,11 @@ export async function seedMobileCatalog(prisma: PrismaClient): Promise<SeedResul
       await tx.productImage.createMany({ data: images.map((im) => ({ id: generateUuidV7(), productId: id, ...im })) });
       const cats = [...new Set([p.category, ...(p.extraCategory === null ? [] : [p.extraCategory])])];
       await tx.productCategory.createMany({ data: cats.map((c) => ({ productId: id, categoryId: categoryIds[c] as string })) });
-      await tx.productTag.createMany({ data: p.tags.map((t) => ({ productId: id, tagId: tagIds[t] as string })) });
+      const pick = <T,>(list: T[], n: number, k: number) => [...new Set([0, 1].slice(0, k).map((o) => list[(n * 3 + o * 2 + 1) % list.length] as T))];
+      if (skinTypes.length) await tx.productSkinType.createMany({ data: pick(skinTypes, p.n, 2).map((x) => ({ productId: id, skinTypeId: x })) });
+      if (skinConcerns.length) await tx.productSkinConcern.createMany({ data: pick(skinConcerns, p.n, 2).map((x) => ({ productId: id, skinConcernId: x })) });
+      if (beautyGoals.length) await tx.productBeautyGoal.createMany({ data: pick(beautyGoals, p.n, 1).map((x) => ({ productId: id, beautyGoalId: x })) });
+      await tx.productTag.createMany({ data: await Promise.all(tagNames.map(async (name) => ({ productId: id, tagId: await tagId(name) }))) });
       await tx.inventory.create({ data: { productId: id, erpAvailable: p.stock, reservedQuantity: 0, lowStockThreshold: 5, erpSyncedAt: now } });
       if (branch) await tx.productBranchStock.create({ data: { productId: id, branchId: branch.id, erpAvailable: p.stock } });
     }
@@ -352,7 +533,18 @@ export async function verifyMobileCatalog(prisma: PrismaClient, api: { get: (pat
   eq('Products = 50', products.length, EXPECTED.products);
   eq('All 50 products ACTIVE and not deleted', products.every((p) => p.status === 'ACTIVE' && p.deletedAt === null), true);
   eq('All 50 products have stock', products.every((p) => (p.inventory?.erpAvailable ?? 0) - (p.inventory?.reservedQuantity ?? 0) > 0), true);
-  eq('Every product has a category, brand, 3 images and tags', products.every((p) => p.categories.length >= 1 && p.brand && p.images.length === 3 && p.tags.length >= 2), true);
+  eq('Every product has a category, brand and 4+ tags', products.every((p) => p.categories.length >= 1 && p.brand && p.tags.length >= 4), true);
+  eq('50 products have 1 main image + 3 gallery images (4 distinct)', products.filter((p) => p.images.length === 4 && p.images.filter((i) => i.isPrimary).length === 1 && new Set(p.images.map((i) => i.url)).size === 4 && p.images.every((i) => i.url.startsWith('https://'))).length, EXPECTED.products);
+  eq('Products with names (name/nameAr/nameEn)', products.filter((p) => p.name && p.nameAr && p.nameEn).length, EXPECTED.products);
+  eq('Products with description/descriptionAr/descriptionEn/shortDescription', products.filter((p) => p.description && p.descriptionAr && p.descriptionEn && p.shortDescription).length, EXPECTED.products);
+  eq('Products with How to use + Ingredients + Key ingredient', products.filter((p) => p.howToUse && p.ingredients && p.keyIngredient).length, EXPECTED.products);
+  eq('Products with sku, barcode, price, currency, VAT', products.filter((p) => p.sku && p.barcode && Number(p.regularPrice) > 0 && p.currency === 'SAR' && p.vatRate !== null && p.pricesIncludeVat).length, EXPECTED.products);
+  eq('Products with size', products.filter((p) => p.sizeValue !== null && p.sizeUnit).length, EXPECTED.products);
+  eq('Products with raw INBUCO tags/images/fields', products.filter((p) => Array.isArray(p.erpTags) && Array.isArray(p.erpImages) && Array.isArray(p.erpFields) && (p.erpFields as unknown[]).length >= 2).length, EXPECTED.products);
+  eq('Categories have name/nameAr/nameEn/descriptions/image/slug', categories.every((c) => c.name && c.nameAr && c.nameEn && c.description && c.descriptionAr && c.descriptionEn && c.imageUrl?.startsWith('https://') && c.slug), true);
+  eq('Categories use distinct images', new Set(categories.map((c) => c.imageUrl)).size, EXPECTED.categories);
+  const brandRows = await prisma.brand.findMany({ where: { slug: { startsWith: SLUG_PREFIX } } });
+  eq('Brands (8) have logo, tagline, description', brandRows.length === 8 && brandRows.every((b) => b.logoUrl && b.tagline && b.description), true);
   eq('No duplicate category links', products.every((p) => new Set(p.categories.map((c) => c.categoryId)).size === p.categories.length), true);
 
   const isDeal = (p: (typeof products)[number]) => p.erpOnSale === true && p.salePrice !== null && Number(p.salePrice) > 0 && Number(p.salePrice) < Number(p.regularPrice);
@@ -402,6 +594,15 @@ export async function verifyMobileCatalog(prisma: PrismaClient, api: { get: (pat
   const c3 = await api.get(`${api.prefix}/catalog/products?page=3&limit=20`);
   eq('catalog/products pagination (limit 20)', itemsOf(c1.body).length === 20 && c3.body?.data?.pagination?.page === 3, true);
   const first = seedItems(itemsOf(catalog.body))[0];
+  const listItems = seedItems(itemsOf(catalog.body));
+  eq('API list: every item has names, price, currency, brand, categories, primaryImage, stock', listItems.length === EXPECTED.products && listItems.every((i) => i.name && i.nameAr && i.nameEn && i.sku && i.barcode && i.shortDescription && i.price > 0 && i.currency === 'SAR' && i.brand?.name && i.categories?.length && i.primaryImage?.startsWith('https://') && i.inStock === true && i.availableQuantity > 0), true);
+  const details = [] as any[];
+  for (const p of products) { const d = await api.get(`${api.prefix}/catalog/products/${p.slug}`); if (d.status === 200) details.push(d.body?.data); }
+  eq('API detail: 50 products return 200', details.length, EXPECTED.products);
+  eq('API detail: 1 main image + 3 gallery images each', details.filter((d) => d.images?.length === 4 && d.images.filter((i: any) => i.isPrimary).length === 1).length, EXPECTED.products);
+  eq('API detail: descriptions (Ar/En), How to use, Ingredients, Key ingredient', details.filter((d) => d.description && d.descriptionAr && d.descriptionEn && d.howToUse && d.ingredients && d.keyIngredient).length, EXPECTED.products);
+  eq('API detail: brand with logo, categories, stock status, size', details.filter((d) => d.brand?.logoUrl && d.categories?.length && d.stockStatus && d.sizeValue && d.sizeUnit).length, EXPECTED.products);
+  eq('API detail: skin types/concerns/goals present when reference data exists', details.filter((d) => d.skinTypes?.length > 0).length === EXPECTED.products || (await prisma.skinType.count()) === 0, true);
   eq('item shape has price/images/brand/categories', Boolean(first && 'price' in first && first.primaryImage && first.brand && first.categories?.length), true);
 
   const cats = await api.get(`${api.prefix}/catalog/categories`);
@@ -409,6 +610,7 @@ export async function verifyMobileCatalog(prisma: PrismaClient, api: { get: (pat
   const catList: any[] = Array.isArray(cats.body?.data) ? cats.body.data : (cats.body?.data?.categories ?? cats.body?.data?.items ?? []);
   const seedCats = catList.filter((c) => String(c.slug).startsWith(SLUG_PREFIX));
   eq('catalog/categories lists the 8 seed categories', seedCats.length, EXPECTED.categories);
+  eq('catalog/categories: every seed category has image, description, Ar/En names', seedCats.every((c) => c.imageUrl?.startsWith('https://') && c.description && c.nameAr && c.nameEn), true);
   eq('every listed seed category reports products', seedCats.every((c) => Number(c.productCount) > 0), true);
   return checks;
 }
@@ -419,4 +621,29 @@ function plan20(products: Array<{ id: string }>, sold: Array<{ productId: string
     .filter((s) => s.productId && ids.has(s.productId) && (s._sum.quantity ?? 0) > 0)
     .sort((a, b) => (b._sum.quantity ?? 0) - (a._sum.quantity ?? 0) || (a.productId as string).localeCompare(b.productId as string))
     .map((s) => s.productId as string);
+}
+
+/** Reachability of every seed image URL (external hosts). Reported separately from the data checks. */
+export async function checkImageUrls(prisma: PrismaClient): Promise<{ total: number; failed: string[] }> {
+  const urls = new Set<string>();
+  for (const p of await prisma.productImage.findMany({ where: { product: { erpExternalId: { startsWith: PREFIX } } }, select: { url: true } })) urls.add(p.url);
+  for (const c of await prisma.category.findMany({ where: { slug: { startsWith: SLUG_PREFIX } }, select: { imageUrl: true } })) if (c.imageUrl) urls.add(c.imageUrl);
+  for (const b of await prisma.brand.findMany({ where: { slug: { startsWith: SLUG_PREFIX } }, select: { logoUrl: true } })) if (b.logoUrl) urls.add(b.logoUrl);
+  const failed: string[] = [];
+  const list = [...urls];
+  const worker = async (): Promise<void> => {
+    for (let u = list.pop(); u !== undefined; u = list.pop()) {
+      let ok = false;
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        try {
+          const r = await fetch(u, { headers: { 'User-Agent': 'ore-care-dummy-catalog-check/1.0', Range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20_000) });
+          ok = (r.status === 200 || r.status === 206) && (r.headers.get('content-type') ?? '').startsWith('image/');
+        } catch { /* retry */ }
+        if (!ok) await new Promise((res) => setTimeout(res, 1500));
+      }
+      if (!ok) failed.push(u);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return { total: urls.size, failed };
 }
