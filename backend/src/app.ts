@@ -39,7 +39,7 @@ import { createCouponsModule } from '@/modules/coupons/coupons.module.js';
 import { createHealthModule } from '@/modules/health/health.module.js';
 import { createInventoryModule } from '@/modules/inventory/inventory.module.js';
 import { createLoyaltyModule } from '@/modules/loyalty/loyalty.module.js';
-import { createNotificationsModule } from '@/modules/notifications/notifications.module.js';
+import { createNotificationsModule, type PushNotificationsConfig } from '@/modules/notifications/notifications.module.js';
 import { createOrdersModule } from '@/modules/orders/orders.module.js';
 import type { OrderIntegration } from '@/modules/integrations/order-integration.service.js';
 import { logger } from '@/common/utils/logger.js';
@@ -69,10 +69,12 @@ export interface AppDependencies {
   notificationConfig?: NotificationConfig;
   /** Internal order events (order.preparing is the boundary for the future Shipment Gateway). */
   orderEvents?: OrderEventBus;
+  /** Push overrides (tests inject a fake FCM client); defaults to FIREBASE_SERVICE_ACCOUNT_PATH. */
+  push?: Omit<PushNotificationsConfig, 'serviceAccountPath'>;
 }
 
 export function createApp({
-  config, appInfo, prisma, realtime, orderIntegration, shippingClient, erpSource, notificationConfig, orderEvents = new OrderEventBus(),
+  config, appInfo, prisma, realtime, orderIntegration, shippingClient, erpSource, notificationConfig, orderEvents = new OrderEventBus(), push,
 }: AppDependencies): Express {
   const app = express();
 
@@ -177,6 +179,8 @@ export function createApp({
   const notificationsModule = createNotificationsModule({
     database: prisma,
     ...(realtime && { realtime: new SocketNotificationChannel(realtime) }),
+    // Order/system notifications are also pushed to the user's registered devices through FCM when configured.
+    push: { serviceAccountPath: config.FIREBASE_SERVICE_ACCOUNT_PATH, ...push },
   });
 
   const loyaltyModule = createLoyaltyModule({
@@ -255,10 +259,13 @@ export function createApp({
 
   /** Read by server.ts to arm the optional status poller; tests never start timers. */
   app.locals.shipments = ordersModule.shipments;
+  /** Reusable FCM sender (offers / Flash Deals, future system notifications): `sendOfferNotification`, `sendToUsers`. */
+  app.locals.push = notificationsModule.push;
 
   const apiRouter = Router();
   apiRouter.use('/health', healthModule.router);
   apiRouter.use('/auth', authModule.router);
+  apiRouter.use('/auth', usersModule.accountRouter);
   apiRouter.use('/users', usersModule.router);
   apiRouter.use('/catalog', catalogModule.router);
   apiRouter.use('/inventory', inventoryModule.router);
@@ -283,6 +290,7 @@ export function createApp({
   // Directly support root /api/* module routes as requested in specification
   if (config.API_PREFIX !== '/api') {
     app.use('/api/auth', authModule.router);
+    app.use('/api/auth', usersModule.accountRouter);
     app.use('/api/users', usersModule.router);
     app.use('/api/catalog', catalogModule.router);
     app.use('/api/inventory', inventoryModule.router);

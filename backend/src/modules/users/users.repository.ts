@@ -28,6 +28,20 @@ export interface UpdateUserProfilePayload {
   };
 }
 
+/** Replacement identity written on a deleted account (the row stays because orders reference it). */
+export interface AnonymizedIdentity {
+  fullName: string;
+  phoneE164: string;
+  passwordHash: string;
+}
+
+export interface AccountDeletionSummary {
+  refreshTokensRemoved: number;
+  deviceTokensRemoved: number;
+  addressesRemoved: number;
+  notificationsRemoved: number;
+}
+
 export class UsersRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -307,6 +321,61 @@ export class UsersRepository {
       include: {
         city: true,
       },
+    });
+  }
+
+  /**
+   * Deletes a customer's account in one transaction: the user row is anonymized and marked deleted (it cannot be removed
+   * while orders, coupon redemptions and loyalty records reference it), every session and device token is removed, and
+   * the personal data that nothing else depends on is deleted. Orders keep their own customer/delivery snapshots.
+   * Returns null when the account was already deleted (nothing is changed again).
+   */
+  async deleteAccount(
+    userId: string,
+    originalPhoneE164: string,
+    identity: AnonymizedIdentity,
+    deletedAt: Date,
+  ): Promise<AccountDeletionSummary | null> {
+    return this.prisma.$transaction(async (tx) => {
+      // Claims the deletion: a concurrent or repeated request finds deletedAt already set and changes nothing.
+      const claimed = await tx.user.updateMany({
+        where: { id: userId, deletedAt: null },
+        data: {
+          fullName: identity.fullName,
+          phoneE164: identity.phoneE164,
+          phoneCountryCode: '',
+          phoneNumber: '',
+          email: null,
+          passwordHash: identity.passwordHash,
+          phoneVerifiedAt: null,
+          lastLoginAt: null,
+          deletedAt,
+        },
+      });
+      if (claimed.count === 0) return null;
+
+      // Sessions: every refresh token goes, so no device can obtain a new access token.
+      const refreshTokens = await tx.refreshToken.deleteMany({ where: { userId } });
+      const deviceTokens = await tx.deviceToken.deleteMany({ where: { userId } });
+      await tx.otpVerification.deleteMany({ where: { OR: [{ userId }, { phoneE164: originalPhoneE164 }] } });
+
+      // Personal data with no business/legal retention need. Order deliveries keep their address snapshot.
+      const addresses = await tx.address.deleteMany({ where: { userId } });
+      await tx.userProfile.deleteMany({ where: { userId } });
+      await tx.cart.deleteMany({ where: { userId } });
+      await tx.wishlistItem.deleteMany({ where: { userId } });
+      const notifications = await tx.notification.deleteMany({ where: { userId } });
+      await tx.routine.deleteMany({ where: { userId } });
+      await tx.skinProfile.deleteMany({ where: { userId } });
+      await tx.aiAnalysisSession.deleteMany({ where: { userId } });
+      await tx.skinQuestionnaireResponse.deleteMany({ where: { userId } });
+
+      return {
+        refreshTokensRemoved: refreshTokens.count,
+        deviceTokensRemoved: deviceTokens.count,
+        addressesRemoved: addresses.count,
+        notificationsRemoved: notifications.count,
+      };
     });
   }
 }

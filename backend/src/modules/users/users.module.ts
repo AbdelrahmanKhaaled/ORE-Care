@@ -4,7 +4,7 @@ import { createAuthMiddleware } from '../../common/middlewares/auth.middleware.j
 import type { PrismaClient } from '../../database/prisma.js';
 import { UsersController } from './users.controller.js';
 import { UsersRepository } from './users.repository.js';
-import { createUsersRoutes } from './users.routes.js';
+import { createAccountRoutes, createUsersRoutes } from './users.routes.js';
 import { UsersService } from './users.service.js';
 
 export interface UsersModuleDependencies {
@@ -14,6 +14,8 @@ export interface UsersModuleDependencies {
 
 export interface UsersModule {
   router: Router;
+  /** DELETE /me only, for mounting under /auth. */
+  accountRouter: Router;
   service: UsersService;
   repository: UsersRepository;
   controller: UsersController;
@@ -29,9 +31,11 @@ export function createUsersModule({ database, authMiddleware }: UsersModuleDepen
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });
   const router = createUsersRoutes(controller, auth);
+  const accountRouter = createAccountRoutes(controller, auth);
 
   return {
     router,
+    accountRouter,
     service,
     repository,
     controller,

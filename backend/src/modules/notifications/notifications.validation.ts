@@ -41,3 +41,23 @@ export const createNotificationSchema = z.object({
   data: z.json().optional(),
   eventKey: z.string().trim().min(1).max(200).optional(),
 });
+
+/** FCM registration token: an opaque string issued by Firebase on the device (never an authentication credential). */
+const deviceTokenField = z
+  .string({ message: 'Token is required and must be a string' })
+  .trim()
+  .min(1, 'Token must be a non-empty string')
+  .max(4096, 'Token cannot exceed 4096 characters');
+
+export const registerDeviceTokenSchema = z.object({
+  token: deviceTokenField,
+  platform: z.enum(['android', 'ios'], { message: 'Platform must be exactly "android" or "ios"' }),
+});
+
+export type RegisterDeviceTokenInput = z.infer<typeof registerDeviceTokenSchema>;
+
+export const removeDeviceTokenSchema = z.object({
+  token: deviceTokenField,
+});
+
+export type RemoveDeviceTokenInput = z.infer<typeof removeDeviceTokenSchema>;

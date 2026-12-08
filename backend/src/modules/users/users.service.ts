@@ -1,6 +1,11 @@
+import crypto from 'node:crypto';
+
 import { AppError } from '../../common/errors/AppError.js';
+import { logger } from '../../common/utils/logger.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
+import { UserRole } from '../../generated/prisma/enums.js';
 import type {
+  AccountDeletionResponse,
   AddressResponse,
   DeliveryCityResponse,
   UserProfileResponse,
@@ -15,6 +20,17 @@ import type {
   UpdateAddressInput,
   UpdateProfileInput,
 } from './users.validation.js';
+
+/** Name shown wherever a deleted customer is still referenced (e.g. a review they wrote). */
+export const DELETED_USER_NAME = 'Deleted user';
+
+/**
+ * Unique, non-dialable placeholder for the phone of a deleted account (fits VARCHAR(20)). It frees the real number,
+ * which can then register a new account, and can never match a sign-in (sign-in numbers are E.164, starting with +).
+ */
+export function deletedPhonePlaceholder(userId: string): string {
+  return `del:${crypto.createHash('sha256').update(userId).digest('hex').slice(0, 16)}`;
+}
 
 /** Cities customers add are listed after the ones an admin seeded. */
 const CUSTOMER_CITY_SORT_ORDER = 1000;
@@ -85,6 +101,48 @@ export class UsersService {
     });
 
     return this.toUserProfileResponse(updatedUser);
+  }
+
+  /**
+   * Deletes the signed-in customer's account (DELETE /users/me, alias DELETE /auth/me). Idempotent.
+   * Personal data is removed, the account row is anonymized, all sessions and push device tokens are removed;
+   * orders and their financial/loyalty/coupon records are kept for business and legal retention.
+   */
+  async deleteAccount(userId: string): Promise<AccountDeletionResponse> {
+    const user = await this.usersRepository.getUserById(userId);
+    if (!user) {
+      throw AppError.notFound('User not found');
+    }
+    if (user.deletedAt !== null) {
+      return { deleted: true, deletedAt: user.deletedAt };
+    }
+    if (user.role !== UserRole.CUSTOMER) {
+      throw AppError.forbidden('Administrator accounts cannot be deleted from the app.');
+    }
+
+    const deletedAt = new Date();
+    const summary = await this.usersRepository.deleteAccount(
+      userId,
+      user.phoneE164,
+      {
+        fullName: DELETED_USER_NAME,
+        phoneE164: deletedPhonePlaceholder(userId),
+        // Not an scrypt hash, so no password can ever match it.
+        passwordHash: `deleted:${crypto.randomBytes(16).toString('hex')}`,
+      },
+      deletedAt,
+    );
+
+    if (!summary) {
+      // Deleted by a concurrent request between the read and the transaction.
+      const current = await this.usersRepository.getUserById(userId);
+      return { deleted: true, deletedAt: current?.deletedAt ?? deletedAt };
+    }
+
+    logger.info(
+      `Account ${userId} deleted: ${summary.refreshTokensRemoved} session(s) and ${summary.deviceTokensRemoved} device token(s) removed`,
+    );
+    return { deleted: true, deletedAt };
   }
 
   /**

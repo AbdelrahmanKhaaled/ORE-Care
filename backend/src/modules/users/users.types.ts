@@ -100,3 +100,8 @@ export interface UpdateAddressData {
   longitude?: number | null;
   isDefault?: boolean;
 }
+
+export interface AccountDeletionResponse {
+  deleted: true;
+  deletedAt: Date;
+}

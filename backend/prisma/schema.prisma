@@ -175,6 +175,12 @@ enum NotificationType {
   SYSTEM
 }
 
+/// Mobile OS of a push-notification device token.
+enum DevicePlatform {
+  ANDROID
+  IOS
+}
+
 enum LoyaltyTransactionType {
   EARN
   REDEEM
@@ -206,6 +212,7 @@ model User {
   profile                     UserProfile?
   otpVerifications            OtpVerification[]
   refreshTokens               RefreshToken[]
+  deviceTokens                DeviceToken[]
   adminAuditLogs              AdminAuditLog[]
   adminPermissions            AdminPermission[]
   addresses                   Address[]
@@ -291,6 +298,25 @@ model RefreshToken {
   @@index([userId], map: "idx_refresh_tokens_user_id")
   @@index([expiresAt], map: "idx_refresh_tokens_expires_at")
   @@map("refresh_tokens")
+}
+
+/// Firebase Cloud Messaging registration token of one app install. A push address only: never an authentication
+/// credential. A token belongs to exactly one user; registering it from another account moves it to that account.
+model DeviceToken {
+  id         String         @id @db.Char(36)
+  userId     String         @map("user_id") @db.Char(36)
+  /// SHA-256 (hex) of the token: the unique key (the table collation is case-insensitive, FCM tokens are not).
+  tokenHash  String         @unique(map: "uq_device_tokens_token_hash") @map("token_hash") @db.Char(64)
+  token      String         @db.VarChar(4096)
+  platform   DevicePlatform
+  lastSeenAt DateTime       @default(now()) @map("last_seen_at")
+  createdAt  DateTime       @default(now()) @map("created_at")
+  updatedAt  DateTime       @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "idx_device_tokens_user_id")
+  @@map("device_tokens")
 }
 
 model PermissionModule {

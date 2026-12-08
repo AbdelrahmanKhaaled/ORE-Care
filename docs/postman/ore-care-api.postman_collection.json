@@ -699,6 +699,98 @@
                 }
               },
               "response": []
+            },
+            {
+              "name": "Delete Account",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "if (pm.response.code === 200) {",
+                      "  pm.environment.set('accessToken', '');",
+                      "  pm.environment.set('refreshToken', '');",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "me"
+                  ]
+                },
+                "description": "Purpose\n-------\nPermanently deletes the signed-in customer's account. `DELETE /users/me` is the same endpoint.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**).\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/auth/me (alias: /users/me)`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Deletes personal data: profile, addresses, cart, wishlist, in-app notifications, skin profile / questionnaire / AI analyses, pending verification codes.\n- Revokes every session (all refresh tokens) and removes every push device token of the account. Any access token of the account is rejected from then on (401).\n- Keeps orders, payments, loyalty and coupon records for business/legal retention; the account row is anonymized (name \"Deleted user\", phone/email removed) and marked deleted.\n- The same phone number can sign up again as a new account.\n- Only the caller's own account can be deleted (no user id is accepted). Administrator accounts are refused (403).\n- Calling it again with the same token returns 401: the account no longer exists. On the device, clear stored tokens (including any biometric-protected credential).\n\nSuccess Response\n----------------\n- 200 — `data`: `{ deleted: true, deletedAt }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the account is already deleted.\n- 403 `FORBIDDEN` — administrator account."
+              },
+              "response": [
+                {
+                  "name": "200 Deleted",
+                  "originalRequest": {
+                    "method": "DELETE",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/auth/me",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "auth",
+                        "me"
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json; charset=utf-8"
+                    }
+                  ],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Account deleted successfully\",\n  \"data\": {\n    \"deleted\": true,\n    \"deletedAt\": \"2026-12-08T10:00:00.000Z\"\n  }\n}"
+                },
+                {
+                  "name": "401 Unauthorized / already deleted",
+                  "originalRequest": {
+                    "method": "DELETE",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/auth/me",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "auth",
+                        "me"
+                      ]
+                    }
+                  },
+                  "status": "Unauthorized",
+                  "code": 401,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json; charset=utf-8"
+                    }
+                  ],
+                  "body": "{\n  \"success\": false,\n  \"message\": \"User not found\",\n  \"code\": \"UNAUTHORIZED\",\n  \"error\": {\n    \"code\": \"UNAUTHORIZED\",\n    \"message\": \"User not found\"\n  }\n}"
+                }
+              ]
             }
           ]
         },
@@ -3250,6 +3342,307 @@
                 "description": "Purpose\n-------\nMarks every notification as read.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/notifications/read-all`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- None beyond validation.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ updatedCount }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists."
               },
               "response": []
+            },
+            {
+              "name": "Register Device Token",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/notifications/device-token",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications",
+                    "device-token"
+                  ]
+                },
+                "description": "Purpose\n-------\nRegisters this device for push notifications (Firebase Cloud Messaging) for the signed-in user.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/notifications/device-token`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `token` (string, required, non-empty, max 4096) — FCM registration token.\n- `platform` (string, required) — exactly `android` or `ios`.\n\nBusiness Rules\n--------------\n- `token` is the Firebase Cloud Messaging registration token from the device (FirebaseMessaging.getToken()). It is a push address only and is never accepted as a login credential.\n- Idempotent: registering the same token again does not create a duplicate (it refreshes `lastSeenAt`).\n- A token is owned by one user: registering it while signed in to another account moves it, so the previous account stops receiving pushes on this device.\n- Call it after sign-in / sign-up / token refresh (onTokenRefresh) and whenever the user enables notifications.\n- Order pushes carry `data.orderId` (plus `orderNumber`, `status`, `type`, `notificationId`). All data values are strings.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, platform, registeredAt, lastSeenAt }` (the token itself is not echoed).\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the account was deleted.\n- 422 `VALIDATION_ERROR` — missing/empty `token`, or `platform` other than `android` / `ios`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"token\": \"{{fcmToken}}\",\n  \"platform\": \"android\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 Registered",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/notifications/device-token",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "notifications",
+                        "device-token"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"token\": \"{{fcmToken}}\",\n  \"platform\": \"android\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json; charset=utf-8"
+                    }
+                  ],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Device token registered successfully\",\n  \"data\": {\n    \"id\": \"0193f1c2-7a6b-7c3d-9e8f-0a1b2c3d4e5f\",\n    \"platform\": \"android\",\n    \"registeredAt\": \"2026-12-08T10:00:00.000Z\",\n    \"lastSeenAt\": \"2026-12-08T10:00:00.000Z\"\n  }\n}"
+                },
+                {
+                  "name": "422 Invalid platform",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/notifications/device-token",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "notifications",
+                        "device-token"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"token\": \"{{fcmToken}}\",\n  \"platform\": \"web\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Unprocessable Entity",
+                  "code": 422,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json; charset=utf-8"
+                    }
+                  ],
+                  "body": "{\n  \"success\": false,\n  \"message\": \"Request validation failed\",\n  \"code\": \"VALIDATION_ERROR\",\n  \"error\": {\n    \"code\": \"VALIDATION_ERROR\",\n    \"message\": \"Request validation failed\",\n    \"details\": [\n      {\n        \"location\": \"body\",\n        \"path\": \"platform\",\n        \"message\": \"Platform must be exactly \\\"android\\\" or \\\"ios\\\"\"\n      }\n    ]\n  }\n}"
+                },
+                {
+                  "name": "401 Unauthorized",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/notifications/device-token",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "notifications",
+                        "device-token"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"token\": \"{{fcmToken}}\",\n  \"platform\": \"android\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Unauthorized",
+                  "code": 401,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json; charset=utf-8"
+                    }
+                  ],
+                  "body": "{\n  \"success\": false,\n  \"message\": \"Authentication token is required\",\n  \"code\": \"UNAUTHORIZED\",\n  \"error\": {\n    \"code\": \"UNAUTHORIZED\",\n    \"message\": \"Authentication token is required\"\n  }\n}"
+                }
+              ]
+            },
+            {
+              "name": "Remove Device Token",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/notifications/device-token",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "notifications",
+                    "device-token"
+                  ]
+                },
+                "description": "Purpose\n-------\nUnregisters this device from push notifications for the signed-in user (logout, notifications disabled, app unregisters the device).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**).\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/notifications/device-token`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `token` (string, required, non-empty) — the FCM registration token to remove.\n\nBusiness Rules\n--------------\n- Only a token registered to the signed-in user is removed; another user's token is never touched (`removed: false`).\n- Idempotent: removing an unknown or already-removed token returns 200 with `removed: false`.\n- On logout call this first (it needs the access token), then **Logout**.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ removed: boolean }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token.\n- 422 `VALIDATION_ERROR` — missing or empty `token`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"token\": \"{{fcmToken}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 Removed",
+                  "originalRequest": {
+                    "method": "DELETE",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/notifications/device-token",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "notifications",
+                        "device-token"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"token\": \"{{fcmToken}}\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json; charset=utf-8"
+                    }
+                  ],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Device token removed successfully\",\n  \"data\": {\n    \"removed\": true\n  }\n}"
+                },
+                {
+                  "name": "200 Not registered to this user",
+                  "originalRequest": {
+                    "method": "DELETE",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/notifications/device-token",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "notifications",
+                        "device-token"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"token\": \"{{fcmToken}}\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json; charset=utf-8"
+                    }
+                  ],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Device token was not registered\",\n  \"data\": {\n    \"removed\": false\n  }\n}"
+                }
+              ]
             }
           ]
         },

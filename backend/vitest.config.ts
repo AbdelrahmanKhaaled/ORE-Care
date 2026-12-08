@@ -23,6 +23,8 @@ export default defineConfig({
       SWAGGER_ENABLED: 'true',
       AI_PROVIDER: 'mock',
       OTP_PROVIDER: 'mock',
+      // Push stays disabled even when a developer's .env points at a real Firebase credential.
+      FIREBASE_SERVICE_ACCOUNT_PATH: '',
     },
   },
 });

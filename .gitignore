@@ -39,3 +39,7 @@ Thumbs.db
 
 # Images uploaded from the admin dashboard
 backend/uploads/
+
+# Firebase Admin service-account key and other local secrets (never commit)
+backend/.secrets/
+.secrets/

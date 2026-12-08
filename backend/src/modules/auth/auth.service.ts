@@ -194,7 +194,8 @@ export class AuthService {
     const attempt = this.otpRateLimiter.beginLogin(phoneE164, metadata.ipAddress);
 
     const user = await this.authRepository.findUserByPhone(phoneE164);
-    const storedHash = user && user.role === 'CUSTOMER' && user.passwordHash ? user.passwordHash : null;
+    // A deleted account never signs in (its phone is also replaced on deletion; this is a second guard).
+    const storedHash = user && user.role === 'CUSTOMER' && !user.deletedAt && user.passwordHash ? user.passwordHash : null;
     const passwordMatches = await comparePassword(input.password, storedHash ?? getDummyPasswordHash());
     if (!user || !storedHash || !passwordMatches) {
       throw AppError.unauthorized(INVALID_LOGIN_MESSAGE);
@@ -219,7 +220,7 @@ export class AuthService {
     this.otpRateLimiter.assertCanRequest(phoneE164, metadata.ipAddress);
 
     const user = await this.authRepository.findUserByPhone(phoneE164);
-    if (!user || user.role !== 'CUSTOMER') {
+    if (!user || user.role !== 'CUSTOMER' || user.deletedAt) {
       return { phoneE164, channel: 'WHATSAPP', expiresInSeconds: OTP_EXPIRY_MS / 1000 };
     }
 
@@ -235,7 +236,7 @@ export class AuthService {
     await this.consumeVerifiedOtp(phoneE164, 'PASSWORD_RESET', input.otpCode, metadata);
 
     const user = await this.authRepository.findUserByPhone(phoneE164);
-    if (!user || user.role !== 'CUSTOMER') {
+    if (!user || user.role !== 'CUSTOMER' || user.deletedAt) {
       throw AppError.badRequest(NO_ACTIVE_CODE_MESSAGE);
     }
     if (user.status === 'SUSPENDED') {
@@ -343,7 +344,7 @@ export class AuthService {
    */
   async adminLogin(input: AdminLoginInput, metadata: RequestMetadata = {}): Promise<AuthResponseData> {
     const user = await this.authRepository.findUserByEmail(input.email.toLowerCase().trim());
-    if (!user || (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN')) {
+    if (!user || user.deletedAt || (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN')) {
       throw AppError.unauthorized('Invalid email or password.');
     }
 
@@ -399,6 +400,12 @@ export class AuthService {
 
     if (tokenRecord.expiresAt < new Date()) {
       throw AppError.unauthorized('Refresh token has expired. Please log in again.');
+    }
+
+    // A deleted account has no sessions left (deletion removes them); a stray token is refused and revoked.
+    if (tokenRecord.user.deletedAt) {
+      await this.authRepository.revokeAllUserTokens(tokenRecord.userId);
+      throw AppError.unauthorized('Invalid refresh token.');
     }
 
     if (tokenRecord.user.status === 'SUSPENDED') {

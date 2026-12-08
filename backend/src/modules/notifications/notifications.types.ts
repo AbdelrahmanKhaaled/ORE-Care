@@ -41,3 +41,17 @@ export interface UnreadCountResponse {
 export interface MarkAllReadResponse {
   updatedCount: number;
 }
+
+export type DevicePlatformInput = 'android' | 'ios';
+
+export interface DeviceTokenResponse {
+  id: string;
+  platform: DevicePlatformInput;
+  registeredAt: Date;
+  lastSeenAt: Date;
+}
+
+export interface RemoveDeviceTokenResponse {
+  /** false when the token was not registered to the current user (already removed, or another user's token). */
+  removed: boolean;
+}

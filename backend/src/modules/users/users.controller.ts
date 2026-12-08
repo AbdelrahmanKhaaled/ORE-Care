@@ -42,6 +42,19 @@ export class UsersController {
   };
 
   /**
+   * Deletes the current user's account (personal data removed, sessions and device tokens revoked).
+   * DELETE /api/users/me (alias: DELETE /api/auth/me)
+   */
+  deleteAccount = async (req: Request, res: Response): Promise<void> => {
+    if (!req.user) {
+      throw AppError.unauthorized('Authentication required');
+    }
+
+    const result = await this.usersService.deleteAccount(req.user.id);
+    sendSuccess(res, result, 'Account deleted successfully', 200);
+  };
+
+  /**
    * Lists the cities and deliverable areas an address can be created in.
    * GET /api/users/delivery-areas
    */

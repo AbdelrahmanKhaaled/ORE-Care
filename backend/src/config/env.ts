@@ -63,6 +63,17 @@ export const envSchema = z
       .enum(['true', 'false'])
       .default('true')
       .transform((value) => value === 'true'),
+
+    /**
+     * Path of the Firebase Admin service-account JSON used for push notifications (FCM). Relative paths are
+     * resolved from the working directory, then from the repository root. Unset or empty = push disabled.
+     * The file is a secret: keep it outside Git (backend/.secrets/ is ignored).
+     */
+    FIREBASE_SERVICE_ACCOUNT_PATH: z
+      .string()
+      .trim()
+      .optional()
+      .transform((value) => value || undefined),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && !env.OTP_RATE_LIMIT_ENABLED) {

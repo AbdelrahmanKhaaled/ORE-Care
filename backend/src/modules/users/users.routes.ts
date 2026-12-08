@@ -80,6 +80,30 @@ export function createUsersRoutes(
 
   /**
    * @openapi
+   * /users/me:
+   *   delete:
+   *     summary: Delete the current customer's account
+   *     description: >
+   *       Removes the customer's personal data (profile, addresses, cart, wishlist, in-app notifications, skin
+   *       profile/analysis), revokes every session (refresh tokens) and removes every push device token. The account
+   *       row is anonymized and marked deleted; orders, payments, loyalty and coupon records are kept for business and
+   *       legal retention. The same phone number can register a new account afterwards. Any access token of the
+   *       account is rejected from then on (401). Administrator accounts cannot be deleted here (403).
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: "Account deleted: { deleted: true, deletedAt }"
+   *       401:
+   *         description: Unauthorized (missing/invalid token, or the account is already deleted)
+   *       403:
+   *         description: Administrator account
+   */
+  router.delete('/me', controller.deleteAccount);
+
+  /**
+   * @openapi
    * /users/delivery-areas:
    *   get:
    *     summary: List active cities with the areas addresses can be delivered to
@@ -275,6 +299,43 @@ export function createUsersRoutes(
     validate({ params: addressIdParamSchema }),
     controller.setDefaultAddress,
   );
+
+  return router;
+}
+
+/**
+ * Account routes mounted under /auth (DELETE /auth/me is an alias of DELETE /users/me for the mobile app).
+ * Authentication is applied per route so the public /auth endpoints (login, refresh, ...) are unaffected.
+ */
+export function createAccountRoutes(
+  controller: UsersController,
+  authMiddleware: RequestHandler = defaultAuthenticate,
+): Router {
+  const router = Router();
+
+  /**
+   * @openapi
+   * /auth/me:
+   *   delete:
+   *     summary: Delete the current customer's account
+   *     description: >
+   *       Removes the customer's personal data (profile, addresses, cart, wishlist, in-app notifications, skin
+   *       profile/analysis), revokes every session (refresh tokens) and removes every push device token. The account
+   *       row is anonymized and marked deleted; orders, payments, loyalty and coupon records are kept for business and
+   *       legal retention. The same phone number can register a new account afterwards. Any access token of the
+   *       account is rejected from then on (401). Administrator accounts cannot be deleted here (403).
+   *     tags: [Auth]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: "Account deleted: { deleted: true, deletedAt }"
+   *       401:
+   *         description: Unauthorized (missing/invalid token, or the account is already deleted)
+   *       403:
+   *         description: Administrator account
+   */
+  router.delete('/me', authMiddleware, controller.deleteAccount);
 
   return router;
 }
