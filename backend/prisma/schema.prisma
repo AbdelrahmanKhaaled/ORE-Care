@@ -213,6 +213,7 @@ model User {
   otpVerifications            OtpVerification[]
   refreshTokens               RefreshToken[]
   deviceTokens                DeviceToken[]
+  biometricCredentials        BiometricCredential[]
   adminAuditLogs              AdminAuditLog[]
   adminPermissions            AdminPermission[]
   addresses                   Address[]
@@ -319,6 +320,46 @@ model DeviceToken {
 
   @@index([userId], map: "idx_device_tokens_user_id")
   @@map("device_tokens")
+}
+
+/// Device-bound key for biometric sign-in (see docs/api/auth.md). Biometrics never leave the device: the backend
+/// stores only the device's public key and verifies signatures over its own one-time challenges. No private key,
+/// image, template or other biometric data is stored here.
+model BiometricCredential {
+  id         String    @id @db.Char(36)
+  userId     String    @map("user_id") @db.Char(36)
+  /// App-generated UUID of the installation, stored lowercase. One credential per device.
+  deviceId   String    @unique(map: "uq_biometric_credentials_device_id") @map("device_id") @db.Char(36)
+  /// DER SubjectPublicKeyInfo, base64.
+  publicKey  String    @map("public_key") @db.VarChar(512)
+  /// Signature algorithm of the key, e.g. "ES256" (ECDSA P-256 with SHA-256).
+  algorithm  String    @db.VarChar(16)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  lastUsedAt DateTime? @map("last_used_at")
+  revokedAt  DateTime? @map("revoked_at")
+
+  user       User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  challenges BiometricChallenge[]
+
+  @@index([userId], map: "idx_biometric_credentials_user_id")
+  @@map("biometric_credentials")
+}
+
+/// One-time sign-in challenge for a biometric credential: short-lived and consumed by a conditional update.
+model BiometricChallenge {
+  id           String    @id @db.Char(36)
+  credentialId String    @map("credential_id") @db.Char(36)
+  /// 32 random bytes, base64url (no padding).
+  challenge    String    @db.VarChar(64)
+  expiresAt    DateTime  @map("expires_at")
+  usedAt       DateTime? @map("used_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  credential BiometricCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+
+  @@index([credentialId], map: "idx_biometric_challenges_credential_id")
+  @@map("biometric_challenges")
 }
 
 model PermissionModule {

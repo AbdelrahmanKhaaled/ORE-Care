@@ -358,6 +358,9 @@ export class UsersRepository {
       });
       if (claimed.count === 0) return null;
 
+      // Biometric sign-in keys first (their challenges cascade): this locks them in the same order as a biometric
+      // sign-in (user row, then credential), so a sign-in racing the deletion either finishes first or finds nothing.
+      await tx.biometricCredential.deleteMany({ where: { userId } });
       // Sessions: every refresh token goes, so no device can obtain a new access token.
       const refreshTokens = await tx.refreshToken.deleteMany({ where: { userId } });
       const deviceTokens = await tx.deviceToken.deleteMany({ where: { userId } });

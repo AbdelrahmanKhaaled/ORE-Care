@@ -49,6 +49,7 @@ and language default to `otp_code` / `en`. If Meta refuses the message the code 
 - **Refresh Token:** Long-lived JWT (`30d` by default) with an embedded unique `tokenId` (UUID v7 nonce) to ensure per-second uniqueness.
 - **SHA-256 Token Hashing:** The database only stores a 64-character SHA-256 hash of the refresh token (`tokenHash`), preventing token exposure in the event of a database leak.
 - **Token Reuse Detection:** If an already-revoked refresh token is presented (potential token theft/replay attack), the system immediately revokes **all** active sessions for that user and denies authentication.
+- **Biometric sign-in (§5)** issues sessions through the same token issuance: the same access token, and a refresh token stored in the same table with the same rotation and reuse detection. It is not a separate token system.
 
 ---
 
@@ -65,6 +66,10 @@ and language default to `otp_code` / `en`. If Meta refuses the message the code 
 | `POST` | `/api/auth/admin/login` | Sign in as an administrator using email & password | Public |
 | `POST` | `/api/auth/refresh` | Rotate refresh token and obtain a fresh access token | Public |
 | `POST` | `/api/auth/logout` | Revoke the active refresh token and end session | Public / Authenticated |
+| `POST` | `/api/auth/biometric/register` | Register this device's public key for biometric sign-in (§5) | Authenticated (customer) |
+| `POST` | `/api/auth/biometric/challenge` | One-time challenge for a biometric sign-in (§5) | Public |
+| `POST` | `/api/auth/biometric/verify` | Verify the device signature and sign in (§5) | Public |
+| `DELETE` | `/api/auth/biometric/{deviceId}` | Disable biometric sign-in for one of your devices (§5) | Authenticated |
 
 ---
 
@@ -292,3 +297,179 @@ All error scenarios return standardized envelopes:
   "code": "FORBIDDEN"
 }
 ```
+
+---
+
+## 5. Biometric sign-in (device-bound keys)
+
+Face ID / Touch ID / fingerprint sign-in for the customer app. **The biometric check happens only on the device.**
+The backend never receives, stores or processes a face image, fingerprint, biometric template or any other
+biometric data, and never sees the private key. It stores the device's **public key** and accepts a signature over a
+one-time challenge it issued as proof that the device's biometric-protected private key was used. It cannot tell
+(and does not care) which biometric unlocked the key.
+
+### 5.1 Flow
+
+```
+First time (after a normal sign-in)                 Later (no session, e.g. after logout)
+-----------------------------------                 -------------------------------------
+POST /auth/login            -> tokens               POST /auth/biometric/challenge {deviceId}
+create P-256 key in Secure Enclave /                   -> {challengeId, signedMessage, ...}
+  Android Keystore (biometric required)             biometric prompt unlocks the key; sign signedMessage
+POST /auth/biometric/register (Bearer)              POST /auth/biometric/verify {deviceId, challengeId, signature}
+  {deviceId, publicKey, algorithm: "ES256"}            -> {user, tokens}   (same as POST /auth/login)
+```
+
+### 5.2 Cryptographic contract
+
+| Item | Value |
+|---|---|
+| Algorithm | `ES256`: ECDSA on NIST P-256 (secp256r1 / prime256v1) with SHA-256. The only value accepted. |
+| Key storage | iOS: Secure Enclave key (`kSecAttrTokenIDSecureEnclave`, `kSecAttrKeyTypeECSECPrimeRandom`, 256 bits) with an access control requiring `.biometryCurrentSet` (or `.biometryAny`). Android: Keystore `KeyPairGenerator` `EC` / `secp256r1`, `PURPOSE_SIGN`, `DIGEST_SHA256`, `setUserAuthenticationRequired(true)` (StrongBox when available), used through `BiometricPrompt` with a `CryptoObject(Signature)`. |
+| `publicKey` encoding | Base64 of **either** the DER SubjectPublicKeyInfo (91 bytes; Android `publicKey.encoded`) **or** the raw uncompressed point `0x04 ‖ X ‖ Y` (65 bytes; iOS `SecKeyCopyExternalRepresentation`). Both are stored as the same SPKI. |
+| `challenge` encoding | 32 random bytes, base64url without padding (43 ASCII characters). Treat it as an opaque string. |
+| What is signed | The UTF-8 bytes of **`signedMessage`**, returned by the challenge endpoint, exactly as received. It is always `ore-care-biometric-login:v1:<challengeId>:<challenge>` (all ASCII). Do not sign the challenge alone, do not decode it, do not add a newline. |
+| Hashing | SHA-256, done by the platform signing call: iOS `SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, data)`; Android `Signature.getInstance("SHA256withECDSA")`. Do not pre-hash. |
+| `signature` encoding | Base64 of the **DER** (ASN.1 `SEQUENCE { r, s }`, X9.62) signature, usually 70–72 bytes, which is what both calls above return. The raw 64-byte `r ‖ s` form is refused. |
+| Base64 | Standard alphabet (RFC 4648 §4) expected; the URL-safe alphabet and missing padding are also accepted. No line breaks (Android: `Base64.NO_WRAP`). |
+| What is submitted | `deviceId`, `challengeId` and `signature`. The raw challenge and the message are **not** sent back: the server rebuilds the message from what it stored. |
+
+**Test vector** (public data only; the private key was discarded). The server accepts this signature for this key
+and message; use it to check message construction and encodings:
+
+```
+publicKey (raw point, iOS form)  BK9fQ98DW20FOuJeH+60RunPwgYYSKrocJXnLcpSG12piQ/MDVm3bfzWZxknmtqjEutGwBF7oIHnJX6ra83cFbg=
+publicKey (SPKI, Android form)   MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEr19D3wNbbQU64l4f7rRG6c/CBhhIquhwlectylIbXamJD8wNWbdt/NZnGSea2qMS60bAEXuggeclfqtrzdwVuA==
+challengeId                      0193b2f4-7c1e-7a3d-9f5b-2c8e4d6a1b90
+challenge                        qUFCoDB1Mu4OPJn-c1zxfVHYXab7IMH6xV2qb85sGEg
+signedMessage                    ore-care-biometric-login:v1:0193b2f4-7c1e-7a3d-9f5b-2c8e4d6a1b90:qUFCoDB1Mu4OPJn-c1zxfVHYXab7IMH6xV2qb85sGEg
+signature (DER, base64)          MEUCIGmKNuZbEwggcF4ll1YxngJhMgLRl608Y7nOeY3EoI/wAiEAvIUsEFlIKYu1E+c7oL4gWDMN5aWO5NMPBIpD4FfZ0dc=
+```
+
+For manual tests without a phone, `backend/scripts/biometric-test-device.ts` creates a software test key
+(`keygen`) and signs a `signedMessage` (`sign`).
+
+### 5.3 `deviceId`
+
+- A **UUID generated by the app** (`UUID().uuidString` / `UUID.randomUUID()`, v4 recommended) when biometric
+  sign-in is turned on, stored next to the key reference in the Keychain / encrypted storage. Not a hardware
+  identifier, not the FCM token. Any case is accepted; the server stores and returns it lowercase.
+- **One credential per device.** Re-registering the same `deviceId` from the same account replaces the key
+  (`200`). A `deviceId` whose credential belongs to **another account** is refused with `409` while that credential is
+  active. When a different customer turns biometric sign-in on, the app should create a **new** key and a **new**
+  `deviceId`, and discard the old ones.
+- A customer can have several devices; each has its own `deviceId` and key.
+
+### 5.4 Endpoints
+
+#### `POST /api/v1/auth/biometric/register` (Bearer access token)
+```json
+{ "deviceId": "3f2b8c1e-9d4a-4f6b-8e2a-1c5d7e9f0a3b", "publicKey": "BK9fQ98DW20F...83cFbg=", "algorithm": "ES256" }
+```
+`201 Created` (new) or `200 OK` (this device was already registered by this customer; key replaced or unchanged):
+```json
+{
+  "success": true,
+  "message": "Biometric sign-in enabled for this device",
+  "data": {
+    "deviceId": "3f2b8c1e-9d4a-4f6b-8e2a-1c5d7e9f0a3b",
+    "algorithm": "ES256",
+    "createdAt": "2026-12-09T10:15:00.000Z",
+    "updatedAt": "2026-12-09T10:15:00.000Z",
+    "lastUsedAt": null
+  }
+}
+```
+Errors: `401` no/invalid access token · `403` not a customer account, or suspended · `409` device set up on another
+account · `422` invalid `deviceId`, key or algorithm, **or any extra field** (bodies are strict: no `userId`, no
+biometric data, no private key).
+
+#### `POST /api/v1/auth/biometric/challenge` (public)
+```json
+{ "deviceId": "3f2b8c1e-9d4a-4f6b-8e2a-1c5d7e9f0a3b" }
+```
+`200 OK`:
+```json
+{
+  "success": true,
+  "message": "Biometric challenge created",
+  "data": {
+    "challengeId": "0193b2f4-7c1e-7a3d-9f5b-2c8e4d6a1b90",
+    "challenge": "qUFCoDB1Mu4OPJn-c1zxfVHYXab7IMH6xV2qb85sGEg",
+    "signedMessage": "ore-care-biometric-login:v1:0193b2f4-7c1e-7a3d-9f5b-2c8e4d6a1b90:qUFCoDB1Mu4OPJn-c1zxfVHYXab7IMH6xV2qb85sGEg",
+    "algorithm": "ES256",
+    "expiresAt": "2026-12-09T10:17:00.000Z",
+    "expiresInSeconds": 120
+  }
+}
+```
+Errors: `401` "Biometric sign-in is not set up on this device. Please sign in with your password." (unknown or
+revoked device: delete the local key and show password sign-in) · `422` invalid `deviceId` · `429` too many requests.
+No tokens or account details are ever returned here.
+
+#### `POST /api/v1/auth/biometric/verify` (public)
+```json
+{
+  "deviceId": "3f2b8c1e-9d4a-4f6b-8e2a-1c5d7e9f0a3b",
+  "challengeId": "0193b2f4-7c1e-7a3d-9f5b-2c8e4d6a1b90",
+  "signature": "MEUCIGmKNuZbEwggcF4ll1YxngJhMgLRl608Y7nOeY3EoI/wAiEAvIUsEFlIKYu1E+c7oL4gWDMN5aWO5NMPBIpD4FfZ0dc="
+}
+```
+`200 OK`: exactly the `POST /auth/login` response.
+```json
+{
+  "success": true,
+  "message": "Signed in successfully",
+  "data": {
+    "user": { "id": "0193…", "fullName": "Sara Ahmed", "phoneE164": "+966501234567", "email": null,
+              "role": "CUSTOMER", "status": "ACTIVE", "avatarUrl": null },
+    "tokens": { "accessToken": "eyJhbGciOi…", "refreshToken": "eyJhbGciOi…" }
+  }
+}
+```
+The refresh token is an ordinary session: rotate it with `POST /auth/refresh`, end it with `POST /auth/logout`.
+
+| Status | Message | App action |
+|---|---|---|
+| `401` | Biometric sign-in is not set up on this device. Please sign in with your password. | Device unknown/revoked, or account gone: delete the local key, password sign-in. |
+| `401` | This biometric sign-in request is not valid. Please try again. | Unknown `challengeId`, or a challenge of another device / replaced by a newer one: request a new challenge. |
+| `401` | This biometric sign-in request has expired. Please try again. | Older than 120 s: request a new challenge. |
+| `401` | This biometric sign-in request has already been used. Please try again. | Request a new challenge. |
+| `401` | Biometric verification failed. Please try again or sign in with your password. | Signature does not match the registered key (wrong bytes signed, wrong encoding, or the key was replaced). |
+| `401` | Biometric sign-in could not be completed. Please sign in with your password. | The device was revoked, or the account suspended/deleted, while signing in. |
+| `403` | Your account has been suspended. Please contact customer support. | Same as password sign-in. |
+| `422` | Request validation failed | Malformed body or extra field. |
+| `429` | Too many biometric sign-in attempts… | Wait (`details.retryAfterSeconds`). |
+
+#### `DELETE /api/v1/auth/biometric/{deviceId}` (Bearer access token)
+`200 OK`: `{ "success": true, "message": "Biometric sign-in disabled for this device", "data": { "deviceId": "3f2b8c1e-…", "revoked": true } }`.
+Repeating it is harmless. `404` when the device has no biometric sign-in on **your** account (including another
+customer's device) · `401` no/invalid token · `422` invalid `deviceId`. Sessions are **not** signed out and other
+devices keep biometric sign-in. Delete the local key too.
+
+### 5.5 Challenge lifecycle
+
+1. Issued by `POST /challenge` for the device's active credential: 32 random bytes, valid **120 seconds**, stored
+   with its credential. Issuing a new one deletes the device's earlier challenges (at most one outstanding).
+2. Consumed by `POST /verify` with one conditional update
+   (`UPDATE … SET used_at = now WHERE id = ? AND credential_id = ? AND used_at IS NULL AND expires_at > now`),
+   **before** the signature is checked: each challenge allows exactly one attempt, whatever its outcome, and of any
+   number of concurrent attempts exactly one can win.
+3. Deleted when the credential is re-registered, revoked or removed (account deletion).
+
+### 5.6 Security rules
+
+- The account is always taken from the stored credential, never from the request; bodies are strict.
+- Sign-in is completed in one transaction that stores the session only if, at that moment, the account is active and
+  not deleted and the credential is not revoked (conditional updates on the user row, then the credential row, then
+  the refresh-token insert). A revocation, suspension or deletion that commits first makes the sign-in fail with no
+  session; one that commits later behaves like a sign-out policy event (see below).
+- Account rules match password sign-in: deleted accounts get `401`; suspended accounts get `403`, and only after a
+  valid signature. Biometric sign-in is for customer accounts only.
+- **Logout does not remove the biometric registration.** `POST /auth/logout` revokes that session only;
+  biometric sign-in keeps working until the device is revoked (`DELETE /auth/biometric/{deviceId}`), re-registered
+  by another key, or the account is deleted.
+- **Revoking a device does not sign out** existing sessions, matching the current logout policy.
+- **Account deletion** removes every biometric credential and challenge of the account in the same transaction.
+- Throttling (15 minute window): 20 challenges per device / 60 per IP; 10 failed verifications per device / 50 per IP.
+- No public key is returned by any endpoint and no biometric endpoint exists for admins.

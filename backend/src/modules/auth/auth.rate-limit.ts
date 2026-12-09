@@ -97,3 +97,54 @@ const verifyPhoneKey = (phoneE164: string) => `otp:verify:phone:${phoneE164}`;
 const verifyIpKey = (ipAddress: string | undefined) => `otp:verify:ip:${ipAddress || 'unknown'}`;
 const loginPhoneKey = (phoneE164: string) => `login:phone:${phoneE164}`;
 const loginIpKey = (ipAddress: string | undefined) => `login:ip:${ipAddress || 'unknown'}`;
+
+export const BIOMETRIC_RATE_LIMITS = {
+  challengePerDevice: { limit: 20, windowMs: FIFTEEN_MINUTES_MS },
+  challengePerIp: { limit: 60, windowMs: FIFTEEN_MINUTES_MS },
+  verifyFailuresPerDevice: { limit: 10, windowMs: FIFTEEN_MINUTES_MS },
+  verifyFailuresPerIp: { limit: 50, windowMs: FIFTEEN_MINUTES_MS },
+} as const satisfies Record<string, RateLimitRule>;
+
+const BIOMETRIC_CHALLENGE_LIMIT_MESSAGE = 'Too many biometric sign-in requests. Please wait a few minutes and try again.';
+const BIOMETRIC_VERIFY_LIMIT_MESSAGE = 'Too many biometric sign-in attempts. Please wait a few minutes and try again.';
+
+/**
+ * Throttles the two unauthenticated biometric endpoints per device and per client IP. Verification attempts are
+ * counted up front and returned on success, like password sign-in.
+ */
+export class BiometricRateLimiter {
+  private readonly enabled: boolean;
+  private readonly limiter: SlidingWindowRateLimiter;
+
+  constructor({ enabled = true, limiter = new SlidingWindowRateLimiter() }: OtpRateLimiterOptions = {}) {
+    this.enabled = enabled;
+    this.limiter = limiter;
+  }
+
+  assertCanRequestChallenge(deviceId: string, ipAddress: string | undefined): void {
+    if (!this.enabled) return;
+    const decision = this.limiter.consume([
+      { key: `biometric:challenge:device:${deviceId}`, rule: BIOMETRIC_RATE_LIMITS.challengePerDevice },
+      { key: `biometric:challenge:ip:${ipAddress || 'unknown'}`, rule: BIOMETRIC_RATE_LIMITS.challengePerIp },
+    ]);
+    if (!decision.allowed) throw tooManyRequests(BIOMETRIC_CHALLENGE_LIMIT_MESSAGE, decision.retryAfterMs);
+  }
+
+  beginVerification(deviceId: string, ipAddress: string | undefined): OtpVerificationAttempt {
+    if (!this.enabled) return { succeeded: () => undefined };
+    const deviceKey = `biometric:verify:device:${deviceId}`;
+    const ipKey = `biometric:verify:ip:${ipAddress || 'unknown'}`;
+    const decision = this.limiter.consume([
+      { key: deviceKey, rule: BIOMETRIC_RATE_LIMITS.verifyFailuresPerDevice },
+      { key: ipKey, rule: BIOMETRIC_RATE_LIMITS.verifyFailuresPerIp },
+    ]);
+    if (!decision.allowed) throw tooManyRequests(BIOMETRIC_VERIFY_LIMIT_MESSAGE, decision.retryAfterMs);
+
+    return {
+      succeeded: () => {
+        this.limiter.reset(deviceKey);
+        this.limiter.refund(ipKey);
+      },
+    };
+  }
+}

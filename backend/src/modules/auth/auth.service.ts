@@ -468,6 +468,20 @@ export class AuthService {
   }
 
   private async issueTokens(user: UserWithProfile, metadata: RequestMetadata): Promise<AuthTokens> {
+    const { tokens, refreshTokenRecord } = this.prepareSession(user, metadata);
+    await this.authRepository.createRefreshToken(refreshTokenRecord);
+    return tokens;
+  }
+
+  /**
+   * Builds a new access/refresh token pair and the refresh-token row that makes it a session, without storing the
+   * row. Every sign-in uses it; biometric sign-in stores the row inside its own transaction. Tokens are only valid
+   * once the row is stored, and that row goes through the usual refresh rotation and replay protection (BG-12).
+   */
+  prepareSession(
+    user: UserWithProfile,
+    metadata: RequestMetadata,
+  ): { tokens: AuthTokens; refreshTokenRecord: Prisma.RefreshTokenCreateInput } {
     const accessToken = generateAccessToken({
       userId: user.id,
       phoneE164: user.phoneE164,
@@ -483,21 +497,21 @@ export class AuthService {
       tokenId: generateUuidV7(),
     });
 
-    const tokenHash = hashSha256(refreshToken);
-
-    await this.authRepository.createRefreshToken({
-      id: generateUuidV7(),
-      user: { connect: { id: user.id } },
-      tokenHash,
-      expiresAt: new Date(Date.now() + REFRESH_TOKEN_EXPIRY_MS),
-      ipAddress: metadata.ipAddress,
-      userAgent: metadata.userAgent,
-    });
-
-    return { accessToken, refreshToken };
+    return {
+      tokens: { accessToken, refreshToken },
+      refreshTokenRecord: {
+        id: generateUuidV7(),
+        user: { connect: { id: user.id } },
+        tokenHash: hashSha256(refreshToken),
+        expiresAt: new Date(Date.now() + REFRESH_TOKEN_EXPIRY_MS),
+        ipAddress: metadata.ipAddress,
+        userAgent: metadata.userAgent,
+      },
+    };
   }
 
-  private sanitizeUser(user: UserWithProfile): AuthUserDto {
+  /** The user object of every sign-in response. */
+  sanitizeUser(user: UserWithProfile): AuthUserDto {
     return {
       id: user.id,
       fullName: user.fullName,

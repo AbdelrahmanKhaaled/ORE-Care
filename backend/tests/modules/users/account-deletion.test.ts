@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 import type { Express } from 'express';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,13 +15,14 @@ import { hashDeviceToken } from '@/modules/notifications/device-tokens.repositor
 import { createUsersModule } from '@/modules/users/users.module.js';
 import { DELETED_USER_NAME, deletedPhonePlaceholder } from '@/modules/users/users.service.js';
 
+import { createBiometricModels } from '../../helpers/fake-biometric.js';
 import { createDeviceTokenModel, type DeviceTokenRow } from '../../helpers/fake-push.js';
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const PASSWORD = 'Glow2026';
 
-/** In-memory Prisma covering auth, users, device tokens and the tables account deletion touches. */
+/** In-memory Prisma covering auth, users, device tokens, biometric keys and the tables account deletion touches. */
 function createAccountPrisma() {
   const users: Row[] = [];
   const profiles: Row[] = [];
@@ -45,6 +48,7 @@ function createAccountPrisma() {
   };
   const withProfile = (user: Row | undefined) =>
     user ? { ...user, profile: profiles.find((p) => p.userId === user.id) ?? null } : null;
+  const biometric = createBiometricModels((userId) => withProfile(users.find((u) => u.id === userId)));
 
   const db: Row = {
     $queryRaw: vi.fn().mockResolvedValue([{ 1: 1 }]),
@@ -93,6 +97,8 @@ function createAccountPrisma() {
       deleteMany: vi.fn(async ({ where }: Row) => deleteWhere(refreshTokens, where)),
     },
     deviceToken: createDeviceTokenModel(users as never, deviceTokens).model,
+    biometricCredential: biometric.biometricCredential,
+    biometricChallenge: biometric.biometricChallenge,
     otpVerification: {
       deleteMany: vi.fn(async ({ where }: Row) => deleteWhere(otps, where)),
       updateMany: vi.fn(async () => ({ count: 0 })),
@@ -106,7 +112,7 @@ function createAccountPrisma() {
   db.$transaction = vi.fn(async (work: ((tx: Row) => Promise<unknown>) | Promise<unknown>[]) =>
     Array.isArray(work) ? Promise.all(work) : work(db));
 
-  return { db, users, profiles, refreshTokens, deviceTokens, otps, orders, loyaltyAccounts, personal };
+  return { db, users, profiles, refreshTokens, deviceTokens, otps, orders, loyaltyAccounts, personal, biometric };
 }
 
 type AccountDb = ReturnType<typeof createAccountPrisma>;
@@ -268,6 +274,37 @@ describe('Account deletion (DELETE /users/me, DELETE /auth/me)', () => {
       expect(me.status).toBe(401);
       expect(register.status).toBe(401);
       expect(store.deviceTokens).toHaveLength(0);
+    });
+
+    it('removes the biometric keys: the device can no longer get a challenge or sign in, even with an earlier challenge', async () => {
+      const sara = (await login(SARA_PHONE)).body.data.tokens;
+      const omar = (await login(OMAR_PHONE)).body.data.tokens;
+      const enrol = async (accessToken: string) => {
+        const device = { deviceId: crypto.randomUUID(), keys: crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }) };
+        const publicKey = device.keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+        await request(app).post('/api/v1/auth/biometric/register').set(bearer(accessToken))
+          .send({ deviceId: device.deviceId, publicKey, algorithm: 'ES256' }).expect(201);
+        return device;
+      };
+      const saraPhone = await enrol(sara.accessToken);
+      await enrol(sara.accessToken);
+      const omarPhone = await enrol(omar.accessToken);
+      const pending = (await request(app).post('/api/v1/auth/biometric/challenge').send({ deviceId: saraPhone.deviceId })).body.data;
+
+      await request(app).delete('/api/v1/auth/me').set(bearer(sara.accessToken)).expect(200);
+
+      expect(store.biometric.credentials.filter((c) => c.userId === saraId)).toHaveLength(0);
+      expect(store.biometric.challenges).toHaveLength(0);
+      const signature = crypto.sign('sha256', Buffer.from(pending.signedMessage, 'utf8'), saraPhone.keys.privateKey).toString('base64');
+      const verify = await request(app).post('/api/v1/auth/biometric/verify')
+        .send({ deviceId: saraPhone.deviceId, challengeId: pending.challengeId, signature });
+      expect(verify.status).toBe(401);
+      expect(JSON.stringify(verify.body)).not.toContain('accessToken');
+      expect((await request(app).post('/api/v1/auth/biometric/challenge').send({ deviceId: saraPhone.deviceId })).status).toBe(401);
+      expect(store.refreshTokens.filter((t) => t.userId === saraId)).toHaveLength(0);
+      // Other accounts keep theirs.
+      expect(store.biometric.credentials.map((c) => c.deviceId)).toEqual([omarPhone.deviceId]);
+      expect((await request(app).post('/api/v1/auth/biometric/challenge').send({ deviceId: omarPhone.deviceId })).status).toBe(200);
     });
 
     it('rejects the refresh token of the deleted account', async () => {
