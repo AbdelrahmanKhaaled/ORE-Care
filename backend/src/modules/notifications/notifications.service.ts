@@ -1,8 +1,10 @@
 import { AppError } from '../../common/errors/AppError.js';
 import { logger } from '../../common/utils/logger.js';
+import { type AppLanguage, DEFAULT_LANGUAGE, resolveLanguage } from '../../common/utils/language.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { type NotificationPublisher, notificationIdFromEventKey } from './notification-events.js';
+import { type NotificationTemplateRef, renderNotificationTemplate } from './notification-templates.js';
 import type { NotificationProvider } from './notification.provider.js';
 import type { NotificationRealtimeChannel } from './notification-realtime.js';
 import type { NotificationRecord, NotificationsRepository } from './notifications.repository.js';
@@ -36,7 +38,10 @@ export class NotificationsService implements NotificationPublisher {
     if (!parsed.success) {
       throw AppError.internal('Invalid notification payload', parsed.error.issues);
     }
-    const { userId, type, title, message, data, eventKey } = parsed.data;
+    const { userId, type, data, eventKey, template } = parsed.data;
+    const { title, message } = template
+      ? await this.localize(userId, template, { title: parsed.data.title, message: parsed.data.message })
+      : parsed.data;
 
     let record: NotificationRecord;
     try {
@@ -126,6 +131,30 @@ export class NotificationsService implements NotificationPublisher {
   // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------
+
+  /**
+   * Renders the template in the recipient's preferred language. A missing profile, a null or unsupported value, or a
+   * failed lookup all mean English; a rendering problem keeps the English text the producer supplied.
+   */
+  private async localize(
+    userId: string,
+    template: NotificationTemplateRef,
+    english: { title: string; message: string },
+  ): Promise<{ title: string; message: string }> {
+    let language: AppLanguage = DEFAULT_LANGUAGE;
+    try {
+      language = resolveLanguage(await this.notificationsRepository.getPreferredLanguage(userId));
+    } catch (error) {
+      logger.warn(`Notification language lookup failed for user ${userId}; using ${DEFAULT_LANGUAGE}`, error);
+    }
+    try {
+      const rendered = renderNotificationTemplate(template, language);
+      return { title: rendered.title.slice(0, 150), message: rendered.body.slice(0, 500) };
+    } catch (error) {
+      logger.warn(`Notification template ${template.key} could not be rendered; using the English text`, error);
+      return english;
+    }
+  }
 
   private async getOwnedNotification(userId: string, notificationId: string): Promise<NotificationRecord> {
     const notification = await this.notificationsRepository.getNotificationById(notificationId);

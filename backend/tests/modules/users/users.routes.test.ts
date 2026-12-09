@@ -398,6 +398,41 @@ describe('Users Module Integration Tests', () => {
   // 2. UPDATE PROFILE (PATCH /api/v1/users/me)
   // ===========================================================================
   describe('PATCH /api/v1/users/me', () => {
+    describe('notification language (preferredLanguage)', () => {
+      const patchMe = (body: Record<string, unknown>) =>
+        request(app).patch('/api/v1/users/me').set('Authorization', `Bearer ${primaryUserToken}`).send(body);
+      const storedLanguage = () => mockPrisma.fixtures.profiles.find((p) => p.userId === primaryUserId)?.preferredLanguage;
+
+      it('reports English for a profile that never chose a language', async () => {
+        const res = await request(app).get('/api/v1/users/me').set('Authorization', `Bearer ${primaryUserToken}`);
+
+        expect(res.status).toBe(200);
+        expect(res.body.data.preferredLanguage).toBe('en');
+      });
+
+      it('sets the language to ar or en through the existing profile update', async () => {
+        const arabic = await patchMe({ preferredLanguage: 'ar' });
+        expect(arabic.status).toBe(200);
+        expect(arabic.body.data.preferredLanguage).toBe('ar');
+        expect(storedLanguage()).toBe('ar');
+        const me = await request(app).get('/api/v1/users/me').set('Authorization', `Bearer ${primaryUserToken}`);
+        expect(me.body.data.preferredLanguage).toBe('ar');
+
+        const english = await patchMe({ preferredLanguage: ' EN ' });
+        expect(english.status).toBe(200);
+        expect(english.body.data.preferredLanguage).toBe('en');
+        expect(storedLanguage()).toBe('en');
+      });
+
+      it.each(['fr', 'ar-SA', '', 7, null])('rejects the unsupported language %j with 422 and stores nothing', async (value) => {
+        const res = await patchMe({ preferredLanguage: value });
+
+        expect(res.status).toBe(422);
+        expect(res.body.code).toBe('VALIDATION_ERROR');
+        expect(storedLanguage()).toBeUndefined();
+      });
+    });
+
     it('updates user profile details successfully', async () => {
       const res = await request(app)
         .patch('/api/v1/users/me')

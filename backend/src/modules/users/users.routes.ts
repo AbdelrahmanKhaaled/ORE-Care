@@ -66,6 +66,10 @@ export function createUsersRoutes(
    *                 format: date
    *               preferredAreaId:
    *                 type: string
+   *               preferredLanguage:
+   *                 type: string
+   *                 enum: [en, ar]
+   *                 description: App language; notification titles and bodies are sent in it (English by default)
    *     responses:
    *       200:
    *         description: Profile updated successfully

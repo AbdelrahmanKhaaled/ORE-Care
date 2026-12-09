@@ -242,13 +242,15 @@ model User {
 }
 
 model UserProfile {
-  userId          String    @id @map("user_id") @db.Char(36)
-  avatarUrl       String?   @map("avatar_url") @db.VarChar(500)
-  gender          Gender?
-  dateOfBirth     DateTime? @map("date_of_birth") @db.Date
-  preferredAreaId String?   @map("preferred_area_id") @db.Char(36)
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  userId            String    @id @map("user_id") @db.Char(36)
+  avatarUrl         String?   @map("avatar_url") @db.VarChar(500)
+  gender            Gender?
+  dateOfBirth       DateTime? @map("date_of_birth") @db.Date
+  preferredAreaId   String?   @map("preferred_area_id") @db.Char(36)
+  /// App language for notifications: "en" or "ar" (see common/utils/language.ts). Anything else is read as "en".
+  preferredLanguage String    @default("en") @map("preferred_language") @db.VarChar(5)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
 
   user          User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   preferredArea Area? @relation(fields: [preferredAreaId], references: [id], onDelete: SetNull)

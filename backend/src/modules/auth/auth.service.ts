@@ -36,7 +36,8 @@ const PENDING_SIGNUP_TTL_MS = 30 * 60 * 1000; // resends allowed for 30 minutes 
 const PHONE_TAKEN_MESSAGE = 'This phone number is already registered. Please sign in instead.';
 const INVALID_LOGIN_MESSAGE = 'Incorrect phone number or password.';
 const SUSPENDED_MESSAGE = 'Your account has been suspended. Please contact customer support.';
-const NO_ACTIVE_CODE_MESSAGE = 'No active verification code found for this phone number. Please request a new code.';
+const COMPROMISED_REFRESH_MESSAGE = 'Compromised refresh token detected. All sessions revoked. Please log in again.';
+const NO_ACTIVE_CODE_MESSAGE ='No active verification code found for this phone number. Please request a new code.';
 
 function hashSha256(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -395,7 +396,7 @@ export class AuthService {
     // Token reuse detection: if a revoked token is used, assume breach and revoke all tokens
     if (tokenRecord.revokedAt !== null) {
       await this.authRepository.revokeAllUserTokens(tokenRecord.userId);
-      throw AppError.unauthorized('Compromised refresh token detected. All sessions revoked. Please log in again.');
+      throw AppError.unauthorized(COMPROMISED_REFRESH_MESSAGE);
     }
 
     if (tokenRecord.expiresAt < new Date()) {
@@ -428,20 +429,23 @@ export class AuthService {
       tokenId: generateUuidV7(),
     });
 
-    const newRecordId = generateUuidV7();
-    const newTokenHash = hashSha256(newRefreshToken);
-
-    await this.authRepository.createRefreshToken({
-      id: newRecordId,
+    // The old token is revoked and its replacement stored atomically; the checks above ran on a read that a
+    // concurrent request may have outdated, so the conditional claim is the authority on whether this use wins.
+    const rotated = await this.authRepository.rotateRefreshToken(tokenRecord.id, {
+      id: generateUuidV7(),
       user: { connect: { id: user.id } },
-      tokenHash: newTokenHash,
+      tokenHash: hashSha256(newRefreshToken),
       expiresAt: new Date(Date.now() + REFRESH_TOKEN_EXPIRY_MS),
       ipAddress: metadata.ipAddress,
       userAgent: metadata.userAgent,
     });
 
-    // Mark current token as rotated and revoked
-    await this.authRepository.revokeRefreshToken(tokenRecord.id, newRecordId);
+    if (!rotated) {
+      // Another use of the same token (a concurrent refresh, a replay, a logout, or account deletion) got there
+      // first: the token was used more than once, so the reuse-detection policy above applies.
+      await this.authRepository.revokeAllUserTokens(tokenRecord.userId);
+      throw AppError.unauthorized(COMPROMISED_REFRESH_MESSAGE);
+    }
 
     return {
       accessToken: newAccessToken,
@@ -456,11 +460,8 @@ export class AuthService {
     if (!refreshTokenStr) return;
 
     try {
-      const tokenHash = hashSha256(refreshTokenStr);
-      const tokenRecord = await this.authRepository.findRefreshTokenByHash(tokenHash);
-      if (tokenRecord && !tokenRecord.revokedAt) {
-        await this.authRepository.revokeRefreshToken(tokenRecord.id);
-      }
+      // One conditional UPDATE: a refresh racing this logout loses its own atomic claim and is refused.
+      await this.authRepository.revokeActiveRefreshTokenByHash(hashSha256(refreshTokenStr));
     } catch {
       // Ignore errors on logout to ensure graceful termination
     }

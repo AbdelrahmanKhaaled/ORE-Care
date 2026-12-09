@@ -20,6 +20,9 @@ const UNREGISTERED_TOKEN_CODES = new Set([
   'messaging/invalid-registration-token',
 ]);
 
+/** `data` key holding the recipient's user id on every user-targeted push (BG-17). */
+export const TARGET_USER_KEY = 'targetUserId';
+
 /** Keys FCM refuses in the `data` map. */
 const RESERVED_DATA_KEY = /^(from|notification|message_type|collapse_key)$|^(google|gcm)\./i;
 
@@ -183,11 +186,23 @@ export class FirebaseNotificationService {
     return this.sendToUsers([userId], message);
   }
 
+  /**
+   * Sends to every device of each user (deleted accounts are never targeted). Each user's devices get their own send
+   * carrying `data.targetUserId` = that user's id, so the app can drop a push meant for another account on the device.
+   */
   async sendToUsers(userIds: string[], message: PushMessage): Promise<PushSendResult> {
     if (!this.messaging) return emptyResult('DISABLED');
     try {
       const targets = await this.deviceTokens.findTargetsForUsers([...new Set(userIds)]);
-      return await this.sendToTokens(targets.map((target) => target.token), message);
+      const tokensByUser = new Map<string, string[]>();
+      for (const target of targets) tokensByUser.set(target.userId, [...(tokensByUser.get(target.userId) ?? []), target.token]);
+
+      const total = emptyResult('NO_TARGETS');
+      for (const [userId, tokens] of tokensByUser) {
+        // Set last: the recipient's id always wins over anything the caller put in `data`.
+        addResult(total, await this.deliver(tokens, { ...message, data: { ...message.data, [TARGET_USER_KEY]: userId } }));
+      }
+      return { ...total, status: summarize(total) };
     } catch (error) {
       logger.warn(`Push to ${userIds.length} user(s) failed (${errorCode(error)})`);
       return emptyResult('FAILED');
@@ -211,11 +226,7 @@ export class FirebaseNotificationService {
         const page = await this.deviceTokens.findTargetsPage(afterId, MULTICAST_LIMIT);
         if (page.length === 0) break;
         afterId = page[page.length - 1]!.id;
-        const result = await this.sendToTokens(page.map((target) => target.token), message);
-        total.targeted += result.targeted;
-        total.successCount += result.successCount;
-        total.failureCount += result.failureCount;
-        total.invalidTokensRemoved += result.invalidTokensRemoved;
+        addResult(total, await this.sendToTokens(page.map((target) => target.token), message));
         if (page.length < MULTICAST_LIMIT) break;
       }
     } catch (error) {
@@ -224,8 +235,16 @@ export class FirebaseNotificationService {
     return { ...total, status: summarize(total) };
   }
 
-  /** Sends to explicit tokens (deduplicated, in batches of 500) and deletes the ones FCM reports as unregistered. */
+  /**
+   * Sends to explicit tokens (deduplicated, in batches of 500) and deletes the ones FCM reports as unregistered. These
+   * devices have no individual recipient here, so a `targetUserId` in `data` is removed rather than sent to all of them.
+   */
   async sendToTokens(tokens: string[], message: PushMessage): Promise<PushSendResult> {
+    const { [TARGET_USER_KEY]: _ignored, ...data } = message.data ?? {};
+    return this.deliver(tokens, { ...message, data });
+  }
+
+  private async deliver(tokens: string[], message: PushMessage): Promise<PushSendResult> {
     if (!this.messaging) return emptyResult('DISABLED');
     const unique = [...new Set(tokens.filter((token) => typeof token === 'string' && token.trim()))];
     if (unique.length === 0) return emptyResult('NO_TARGETS');
@@ -270,6 +289,13 @@ export class FirebaseNotificationService {
     }
     return { ...result, status: summarize(result) };
   }
+}
+
+function addResult(total: PushSendResult, result: PushSendResult): void {
+  total.targeted += result.targeted;
+  total.successCount += result.successCount;
+  total.failureCount += result.failureCount;
+  total.invalidTokensRemoved += result.invalidTokensRemoved;
 }
 
 function emptyResult(status: PushSendResult['status']): PushSendResult {

@@ -165,16 +165,38 @@ export class AuthRepository {
   }
 
   /**
-   * Revokes a refresh token, optionally linking it to the rotated token replacement.
+   * Rotates a refresh token in one transaction: the current token is claimed with a conditional
+   * `UPDATE ... WHERE id = ? AND revoked_at IS NULL`, and the replacement is stored only when that claim
+   * changed exactly one row. The database row lock serializes concurrent claims of the same token, so of any
+   * number of simultaneous refreshes (or a refresh racing a logout) at most one succeeds. Returns false, having
+   * written nothing, when the token was already revoked or removed.
    */
-  async revokeRefreshToken(id: string, replacedById?: string): Promise<RefreshToken> {
-    return this.prisma.refreshToken.update({
-      where: { id },
-      data: {
-        revokedAt: new Date(),
-        ...(replacedById && { replacedById }),
-      },
+  async rotateRefreshToken(
+    currentId: string,
+    replacement: Prisma.RefreshTokenCreateInput & { id: string },
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.refreshToken.updateMany({
+        where: { id: currentId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      if (claimed.count !== 1) return false;
+
+      await tx.refreshToken.create({ data: replacement });
+      await tx.refreshToken.update({ where: { id: currentId }, data: { replacedById: replacement.id } });
+      return true;
     });
+  }
+
+  /**
+   * Revokes the token with this hash if it is still active (one conditional UPDATE). Returns the rows changed (0 or 1).
+   */
+  async revokeActiveRefreshTokenByHash(tokenHash: string): Promise<number> {
+    const result = await this.prisma.refreshToken.updateMany({
+      where: { tokenHash, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return result.count;
   }
 
   /**

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { SUPPORTED_LANGUAGES } from '../../common/utils/language.js';
+
 /** Saudi National Address short address (SPL): 4 letters followed by 4 digits, e.g. ABCD1234. */
 export const SHORT_ADDRESS_PATTERN = /^[A-Z]{4}[0-9]{4}$/;
 
@@ -40,6 +42,13 @@ export const updateProfileSchema = z
       .trim()
       .min(1, 'Invalid preferred area ID')
       .nullable()
+      .optional(),
+    /** App language used for notifications. */
+    preferredLanguage: z
+      .string({ message: 'Preferred language must be a string' })
+      .trim()
+      .toLowerCase()
+      .pipe(z.enum(SUPPORTED_LANGUAGES, { message: `Preferred language must be one of: ${SUPPORTED_LANGUAGES.join(', ')}` }))
       .optional(),
   })
   .refine((data) => Object.values(data).some((val) => val !== undefined), {

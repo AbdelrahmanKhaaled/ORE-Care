@@ -274,3 +274,88 @@ describe('PushNotificationProvider', () => {
     warn.mockRestore();
   });
 });
+
+describe('BG-17: targetUserId on user-targeted pushes', () => {
+  const message = { title: 'Order confirmed', body: 'Your order is confirmed.', data: { orderId: 'o-1', status: 'CONFIRMED' } };
+
+  it('sends each recipient of a multi-user push its own targetUserId, only to that user\'s devices', async () => {
+    const fcm = createFakeMessaging();
+    const store = fakeStore([{ userId: 'u1', token: 't1' }, { userId: 'u1', token: 't2' }, { userId: 'u2', token: 't3' }, { userId: 'u3', token: 't4' }]);
+    const service = new FirebaseNotificationService(store, fcm);
+
+    const result = await service.sendToUsers(['u1', 'u2'], message);
+
+    expect(result).toEqual({ status: 'SENT', targeted: 3, successCount: 3, failureCount: 0, invalidTokensRemoved: 0 });
+    expect(fcm.sent.map((m) => ({ tokens: m.tokens, targetUserId: m.data?.targetUserId }))).toEqual([
+      { tokens: ['t1', 't2'], targetUserId: 'u1' },
+      { tokens: ['t3'], targetUserId: 'u2' },
+    ]);
+    for (const sent of fcm.sent) {
+      expect(sent.data).toMatchObject({ orderId: 'o-1', status: 'CONFIRMED' });
+      expect(typeof sent.data?.targetUserId).toBe('string');
+    }
+  });
+
+  it('always uses the recipient\'s id, even when the caller put another targetUserId in data', async () => {
+    const fcm = createFakeMessaging();
+    const service = new FirebaseNotificationService(fakeStore([{ userId: 'u2', token: 't3' }]), fcm);
+
+    await service.sendToUser('u2', { ...message, data: { ...message.data, targetUserId: 'u1' } });
+
+    expect(fcm.sent[0]!.data?.targetUserId).toBe('u2');
+  });
+
+  it('targets nobody (and invents no id) for a user without registered devices', async () => {
+    const fcm = createFakeMessaging();
+    const service = new FirebaseNotificationService(fakeStore([{ userId: 'u1', token: 't1' }]), fcm);
+
+    const result = await service.sendToUsers(['deleted-or-unknown'], message);
+
+    expect(result.status).toBe('NO_TARGETS');
+    expect(fcm.sent).toHaveLength(0);
+  });
+
+  it('adds targetUserId per recipient to an offer sent to specific users', async () => {
+    const fcm = createFakeMessaging();
+    const service = new FirebaseNotificationService(fakeStore([{ userId: 'u1', token: 't1' }, { userId: 'u2', token: 't2' }]), fcm);
+
+    await service.sendOfferNotification({ title: 'Flash Deal', body: '30% off', data: { dealId: 'd-1' }, userIds: ['u1', 'u2'] });
+
+    expect(fcm.sent.map((m) => [m.tokens, m.data])).toEqual([
+      [['t1'], { type: 'PROMOTION', dealId: 'd-1', targetUserId: 'u1' }],
+      [['t2'], { type: 'PROMOTION', dealId: 'd-1', targetUserId: 'u2' }],
+    ]);
+  });
+
+  it('never sends targetUserId on a true broadcast or a token-only push, even if the caller supplied one', async () => {
+    const fcm = createFakeMessaging();
+    const service = new FirebaseNotificationService(fakeStore([{ userId: 'u1', token: 't1' }, { userId: 'u2', token: 't2' }]), fcm);
+
+    await service.sendOfferNotification({ title: 'Flash Deal', body: '30% off', data: { dealId: 'd-1', targetUserId: 'u1' } });
+    await service.sendOfferNotification({ title: 'Flash Deal', body: '30% off', tokens: ['t2'], data: { targetUserId: 'u1' } });
+    await service.sendToTokens(['t1'], { ...message, data: { ...message.data, targetUserId: 'u9' } });
+
+    expect(fcm.sent).toHaveLength(3);
+    expect(fcm.sent[0]!.tokens).toEqual(['t1', 't2']);
+    for (const sent of fcm.sent) expect(sent.data).not.toHaveProperty('targetUserId');
+    expect(fcm.sent[0]!.data).toEqual({ type: 'PROMOTION', dealId: 'd-1' });
+  });
+
+  it('pushes a stored notification with exactly the machine-readable keys and targetUserId = its recipient', async () => {
+    const fcm = createFakeMessaging();
+    const push = new FirebaseNotificationService(fakeStore([{ userId: 'u1', token: 't1' }, { userId: 'u2', token: 't2' }]), fcm);
+    const provider = new PushNotificationProvider(push, { awaitDelivery: true });
+
+    await provider.send({
+      id: 'n-2', userId: 'u2', type: 'ORDER_STATUS', title: 'Order confirmed', message: 'Your order is confirmed.',
+      data: { orderId: 'o-1', orderNumber: 'ORE-1', status: 'CONFIRMED', deepLink: '/orders/o-1' },
+    });
+
+    expect(fcm.sent).toHaveLength(1);
+    expect(fcm.sent[0]!.tokens).toEqual(['t2']);
+    expect(fcm.sent[0]!.data).toEqual({
+      orderId: 'o-1', orderNumber: 'ORE-1', status: 'CONFIRMED', deepLink: '/orders/o-1',
+      notificationId: 'n-2', type: 'ORDER_STATUS', targetUserId: 'u2',
+    });
+  });
+});

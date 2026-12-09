@@ -125,7 +125,9 @@ function createInMemoryPrisma() {
       }),
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
-    $transaction: vi.fn(async (operations: Promise<unknown>[]) => Promise.all(operations)),
+    // Batch form (array) and interactive form (callback receiving the transaction client).
+    $transaction: vi.fn(async (work: Promise<unknown>[] | ((tx: unknown) => Promise<unknown>)) =>
+      Array.isArray(work) ? Promise.all(work) : work(mockPrisma)),
     refreshToken: {
       create: vi.fn(async ({ data }) => {
         const record = {
@@ -149,9 +151,13 @@ function createInMemoryPrisma() {
         Object.assign(record, data);
         return record;
       }),
+      // Mirrors a single conditional UPDATE: every `where` field is matched and written without yielding,
+      // so concurrent callers claiming the same row see each other's write (like the InnoDB row lock).
       updateMany: vi.fn(async ({ where, data }) => {
-        const matched = refreshTokens.filter(
-          (t) => t.userId === where.userId && (where.revokedAt === null ? !t.revokedAt : true),
+        const matched = refreshTokens.filter((t) =>
+          Object.entries(where as Record<string, unknown>).every(([key, value]) =>
+            value === null ? t[key] === null || t[key] === undefined : t[key] === value,
+          ),
         );
         matched.forEach((t) => Object.assign(t, data));
         return { count: matched.length };
@@ -1180,6 +1186,185 @@ describe('Authentication Module (API Routes)', () => {
       const refreshRes = await request(app).post('/api/auth/refresh').send({ refreshToken });
 
       expect(refreshRes.status).toBe(401);
+    });
+  });
+
+  // ===========================================================================
+  // 4. REFRESH TOKEN SECURITY (BG-12: mobile biometric unlock -> POST /auth/refresh)
+  // ===========================================================================
+  describe('Refresh token security (BG-12)', () => {
+    const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
+    const refresh = (refreshToken: string) => request(app).post('/api/v1/auth/refresh').send({ refreshToken });
+    let customer: UserRow;
+
+    const customerLogin = async (): Promise<{ accessToken: string; refreshToken: string }> => {
+      const res = await request(app).post('/api/v1/auth/login').send({ phone: testCustomerInput, password: testPassword });
+      expect(res.status).toBe(200);
+      return res.body.data.tokens;
+    };
+    const customerTokens = () => mockDb._raw.refreshTokens.filter((t) => t.userId === customer.id);
+    const activeCustomerTokens = () => customerTokens().filter((t) => t.revokedAt === null);
+    const rowOf = (refreshToken: string) => customerTokens().find((t) => t.tokenHash === sha256(refreshToken));
+
+    /**
+     * Holds every refresh-token lookup until `count` lookups have happened, so all callers read the token as still
+     * active before any of them rotates it: the check-then-rotate race window is forced open, not left to timing.
+     */
+    const holdTokenReads = (count: number) => {
+      const read = mockDb.refreshToken.findUnique.getMockImplementation()!;
+      let arrived = 0;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      mockDb.refreshToken.findUnique.mockImplementation(async (args) => {
+        const result = await read(args);
+        arrived += 1;
+        if (arrived >= count) release();
+        await gate;
+        return result;
+      });
+    };
+
+    beforeEach(() => {
+      customer = addCustomer({ deletedAt: null }); // as stored for a live account (the access-token check requires it)
+    });
+
+    it('A. a valid refresh token returns a working access token and a new refresh token', async () => {
+      const login = await customerLogin();
+
+      const res = await refresh(login.refreshToken);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ success: true, data: { accessToken: expect.any(String), refreshToken: expect.any(String) } });
+      expect(res.body.data.refreshToken).not.toBe(login.refreshToken);
+      const me = await request(app).get('/api/v1/users/me').set('Authorization', `Bearer ${res.body.data.accessToken}`);
+      expect(me.status).toBe(200);
+      expect(me.body.data.id).toBe(customer.id);
+      // Only the SHA-256 hash of a refresh token is stored, never the token itself.
+      expect(rowOf(res.body.data.refreshToken)).toBeDefined();
+      expect(JSON.stringify(mockDb._raw.refreshTokens)).not.toContain(res.body.data.refreshToken);
+    });
+
+    it('B. rotation: the first use succeeds, the old token is revoked and linked to its replacement', async () => {
+      const { refreshToken: first } = await customerLogin();
+
+      const rotated = await refresh(first);
+      const second = rotated.body.data.refreshToken as string;
+
+      expect(rotated.status).toBe(200);
+      expect(rowOf(first)).toMatchObject({ revokedAt: expect.any(Date), replacedById: rowOf(second)!.id });
+      expect(activeCustomerTokens().map((t) => t.tokenHash)).toEqual([sha256(second)]);
+      // The replacement keeps rotating normally.
+      const next = await refresh(second);
+      expect(next.status).toBe(200);
+      expect(rowOf(second)).toMatchObject({ revokedAt: expect.any(Date), replacedById: rowOf(next.body.data.refreshToken)!.id });
+    });
+
+    it('C/G. replaying a rotated token is refused and, per the reuse policy, revokes every session', async () => {
+      const { refreshToken: first } = await customerLogin();
+      const second = (await refresh(first)).body.data.refreshToken as string;
+
+      const replay = await refresh(first);
+
+      expect(replay.status).toBe(401);
+      expect(replay.body).toMatchObject({ success: false, code: 'UNAUTHORIZED' });
+      expect(replay.body.message).toContain('Compromised refresh token');
+      expect(customerTokens()).toHaveLength(2); // no session was created from the old token
+      expect(activeCustomerTokens()).toHaveLength(0);
+      // The descendant issued before the replay is revoked too: the whole session family is gone.
+      expect((await refresh(second)).status).toBe(401);
+      expect(customerTokens()).toHaveLength(2);
+    });
+
+    it.each([2, 5])('D. of %i simultaneous refreshes with the same token exactly one succeeds', async (requests) => {
+      const { refreshToken } = await customerLogin();
+      holdTokenReads(requests);
+
+      const responses = await Promise.all(Array.from({ length: requests }, () => refresh(refreshToken)));
+
+      // Every request read the token while it was still active: the race really happened.
+      expect(mockDb.refreshToken.findUnique).toHaveBeenCalledTimes(requests);
+      expect(responses.filter((r) => r.status === 200)).toHaveLength(1);
+      expect(responses.filter((r) => r.status === 401)).toHaveLength(requests - 1);
+      for (const loser of responses.filter((r) => r.status === 401)) {
+        expect(loser.body.data?.refreshToken).toBeUndefined();
+        expect(loser.body.message).toContain('Compromised refresh token');
+      }
+      // One replacement token was ever stored for the old token, linked as its successor.
+      const replacements = customerTokens().filter((t) => t.tokenHash !== sha256(refreshToken));
+      expect(replacements).toHaveLength(1);
+      expect(rowOf(refreshToken)!.replacedById).toBe(replacements[0]!.id);
+      // The duplicate use triggered the existing reuse policy: no valid session remains from the shared token.
+      expect(activeCustomerTokens()).toHaveLength(0);
+      const winner = responses.find((r) => r.status === 200)!;
+      expect((await refresh(winner.body.data.refreshToken)).status).toBe(401);
+    });
+
+    it('E. after logout the token cannot refresh and no active session is left', async () => {
+      const { refreshToken } = await customerLogin();
+
+      const logout = await request(app).post('/api/v1/auth/logout').send({ refreshToken });
+      const attempt = await refresh(refreshToken);
+
+      expect(logout.status).toBe(200);
+      expect(logout.body).toMatchObject({ success: true, data: { loggedOut: true } });
+      expect(attempt.status).toBe(401);
+      expect(customerTokens()).toHaveLength(1); // nothing was issued from the revoked token
+      expect(activeCustomerTokens()).toHaveLength(0);
+    });
+
+    it('E. a refresh racing a logout of the same token cannot recreate the session', async () => {
+      const { refreshToken } = await customerLogin();
+      const read = mockDb.refreshToken.findUnique.getMockImplementation()!;
+      let tokenRead!: () => void;
+      let release!: () => void;
+      const readDone = new Promise<void>((resolve) => {
+        tokenRead = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      mockDb.refreshToken.findUnique.mockImplementation(async (args) => {
+        const result = await read(args); // sees the token as active
+        tokenRead();
+        await gate;
+        return result;
+      });
+
+      const refreshing = refresh(refreshToken).then((res) => res);
+      await readDone;
+      const logout = await request(app).post('/api/v1/auth/logout').send({ refreshToken });
+      release();
+      const attempt = await refreshing;
+
+      expect(logout.status).toBe(200);
+      expect(attempt.status).toBe(401);
+      expect(customerTokens()).toHaveLength(1);
+      expect(activeCustomerTokens()).toHaveLength(0);
+    });
+
+    it('F. a deleted account cannot refresh an existing session and gets no new token', async () => {
+      const { refreshToken } = await customerLogin();
+      customer.deletedAt = new Date();
+
+      const attempt = await refresh(refreshToken);
+
+      expect(attempt.status).toBe(401);
+      expect(attempt.body.data?.accessToken).toBeUndefined();
+      expect(customerTokens()).toHaveLength(1);
+      expect(activeCustomerTokens()).toHaveLength(0);
+    });
+
+    it('refuses an expired refresh token without issuing a new one', async () => {
+      const { refreshToken } = await customerLogin();
+      rowOf(refreshToken)!.expiresAt = new Date(Date.now() - 1000);
+
+      const attempt = await refresh(refreshToken);
+
+      expect(attempt.status).toBe(401);
+      expect(attempt.body.message).toContain('expired');
+      expect(customerTokens()).toHaveLength(1);
     });
   });
 });

@@ -1,5 +1,6 @@
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { NotificationType } from '../../generated/prisma/enums.js';
+import type { NotificationTemplateRef } from './notification-templates.js';
 
 /** Input used by other modules to notify a user. */
 export interface CreateNotificationInput {
@@ -11,6 +12,11 @@ export interface CreateNotificationInput {
   data?: Prisma.InputJsonValue;
   /** Idempotency key; a repeated key returns the existing notification instead of creating one. */
   eventKey?: string;
+  /**
+   * Localized text: when set, `title` and `message` are replaced by this template rendered in the recipient's
+   * preferred language (English fallback). `title` and `message` stay required as the English text.
+   */
+  template?: NotificationTemplateRef;
 }
 
 export interface NotificationResponse {

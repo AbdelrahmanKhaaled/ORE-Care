@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { NotificationType } from '../../generated/prisma/enums.js';
+import { NOTIFICATION_TEMPLATE_KEYS } from './notification-templates.js';
 
 const notificationTypeValues = Object.values(NotificationType) as [NotificationType, ...NotificationType[]];
 
@@ -40,6 +41,12 @@ export const createNotificationSchema = z.object({
   message: z.string().trim().min(1, 'Message is required').max(500, 'Message cannot exceed 500 characters'),
   data: z.json().optional(),
   eventKey: z.string().trim().min(1).max(200).optional(),
+  template: z
+    .object({
+      key: z.enum(NOTIFICATION_TEMPLATE_KEYS),
+      params: z.record(z.string(), z.string()).optional(),
+    })
+    .optional(),
 });
 
 /** FCM registration token: an opaque string issued by Firebase on the device (never an authentication credential). */

@@ -1,3 +1,4 @@
+import type { AppLanguage } from '../../common/utils/language.js';
 import type { Gender, UserRole, UserStatus } from '../../generated/prisma/enums.js';
 
 export interface UserAreaSummary {
@@ -21,6 +22,8 @@ export interface UserProfileResponse {
   gender: Gender | null;
   dateOfBirth: string | null;
   preferredAreaId: string | null;
+  /** App language for notifications ("en" when never set). */
+  preferredLanguage: AppLanguage;
   preferredArea?: UserAreaSummary | null;
   createdAt: Date | string;
   updatedAt: Date | string;

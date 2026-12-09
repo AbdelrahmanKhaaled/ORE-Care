@@ -1,3 +1,4 @@
+import type { AppLanguage } from '../../common/utils/language.js';
 import type {
   Address,
   Area,
@@ -25,6 +26,7 @@ export interface UpdateUserProfilePayload {
     gender?: Gender | null;
     dateOfBirth?: Date | null;
     preferredAreaId?: string | null;
+    preferredLanguage?: AppLanguage;
   };
 }
 
@@ -109,12 +111,14 @@ export class UsersRepository {
             gender: payload.profile.gender,
             dateOfBirth: payload.profile.dateOfBirth,
             preferredAreaId: payload.profile.preferredAreaId,
+            preferredLanguage: payload.profile.preferredLanguage,
           },
           update: {
             avatarUrl: payload.profile.avatarUrl,
             gender: payload.profile.gender,
             dateOfBirth: payload.profile.dateOfBirth,
             preferredAreaId: payload.profile.preferredAreaId,
+            preferredLanguage: payload.profile.preferredLanguage,
           },
         },
       };

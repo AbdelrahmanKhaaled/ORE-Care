@@ -163,6 +163,49 @@ describe('Order push notifications (FCM)', () => {
     expect(fcm.sent[1]!.tokens).toEqual(['sarah-android']);
   });
 
+  describe('BG-17: targetUserId', () => {
+    it('sends every order push with targetUserId = the order owner, next to the unchanged machine-readable keys', async () => {
+      const order = await placeOrder();
+      await confirm(order.id);
+      await advance(order.id, 'PREPARING');
+
+      expect(fcm.sent).toHaveLength(3);
+      for (const message of fcm.sent) {
+        expect(Object.keys(message.data ?? {}).sort()).toEqual(
+          ['deepLink', 'notificationId', 'orderId', 'orderNumber', 'status', 'targetUserId', 'type'],
+        );
+        expect(message.data).toMatchObject({ orderId: order.id, orderNumber: order.orderNumber, type: 'ORDER_STATUS', targetUserId: customer.id });
+        expect(message.data?.targetUserId).not.toBe(admin.id); // never the actor who changed the status
+        expect(message.data?.targetUserId).not.toBe(order.id);
+      }
+    });
+
+    it('gives each customer\'s devices their own targetUserId', async () => {
+      const sarahOrder = await placeOrder();
+      addToCart(db, otherCustomer.id, productId, 1);
+      const ahmedPlaced = await request(app).post('/api/orders').set(auth(otherCustomer.token)).send({ addressId: seedAddress(db, otherCustomer.id) });
+      expect(ahmedPlaced.status).toBe(201);
+      await confirm(sarahOrder.id);
+      await confirm(ahmedPlaced.body.data.id);
+
+      const toSarah = fcm.sent.filter((m) => m.tokens.includes('sarah-android'));
+      const toAhmed = fcm.sent.filter((m) => m.tokens.includes('ahmed-android'));
+      expect(toSarah).toHaveLength(2);
+      expect(toAhmed).toHaveLength(2);
+      expect(toSarah.every((m) => m.data?.targetUserId === customer.id && !m.tokens.includes('ahmed-android'))).toBe(true);
+      expect(toAhmed.every((m) => m.data?.targetUserId === otherCustomer.id && m.tokens.length === 1)).toBe(true);
+    });
+
+    it('does not push to a deleted account', async () => {
+      const order = await placeOrder();
+      db.state.users.find((u) => u.id === customer.id)!.deletedAt = new Date();
+
+      expect((await confirm(order.id)).status).toBe(200);
+
+      expect(fcm.sent).toHaveLength(1); // only the push sent before the account was deleted
+    });
+  });
+
   it('stops pushing to the previous account once a device is registered by another user', async () => {
     await registerDevice(otherCustomer, 'sarah-iphone', 'ios');
 

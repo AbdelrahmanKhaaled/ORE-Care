@@ -83,8 +83,10 @@ function createAccountPrisma() {
         Object.assign(row, data);
         return { ...row };
       }),
+      // A single conditional UPDATE: every `where` field must match (null = IS NULL).
       updateMany: vi.fn(async ({ where, data }: Row) => {
-        const rows = refreshTokens.filter((t) => t.userId === where.userId && t.revokedAt === null);
+        const rows = refreshTokens.filter((t) =>
+          Object.entries(where as Row).every(([key, value]) => (value === null ? t[key] === null || t[key] === undefined : t[key] === value)));
         rows.forEach((t) => Object.assign(t, data));
         return { count: rows.length };
       }),
@@ -275,6 +277,9 @@ describe('Account deletion (DELETE /users/me, DELETE /auth/me)', () => {
       const refresh = await request(app).post('/api/v1/auth/refresh').send({ refreshToken: sara.refreshToken });
 
       expect(refresh.status).toBe(401);
+      expect(refresh.body.data?.accessToken).toBeUndefined();
+      // The deletion removed every session row and the refresh attempt stored no new one.
+      expect(store.refreshTokens.filter((t) => t.userId === saraId)).toHaveLength(0);
     });
 
     it('refuses a refresh token that survived for a deleted account and revokes it', async () => {

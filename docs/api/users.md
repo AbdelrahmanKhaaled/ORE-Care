@@ -64,6 +64,7 @@ Authorization: Bearer <jwt-access-token>
     "gender": "FEMALE",
     "dateOfBirth": "1995-05-15",
     "preferredAreaId": "01923e38-5678-7def-8901-abcdef056789",
+    "preferredLanguage": "en",
     "preferredArea": {
       "id": "01923e38-5678-7def-8901-abcdef056789",
       "name": "New Cairo - Fifth Settlement",
@@ -89,9 +90,12 @@ Updates editable fields on the user and profile entities.
   "email": "sarah.nour@example.com",
   "gender": "FEMALE",
   "dateOfBirth": "1995-05-15",
-  "preferredAreaId": "01923e38-5678-7def-8901-abcdef056789"
+  "preferredAreaId": "01923e38-5678-7def-8901-abcdef056789",
+  "preferredLanguage": "ar"
 }
 ```
+
+`preferredLanguage` is the app language (`"en"` or `"ar"`, case-insensitive) used for notification titles and bodies. The app should send it after sign-in and whenever the user changes the app language. A profile that never set it reports `"en"`, and English is used for any missing or unsupported value.
 
 #### Response (`200 OK`)
 ```json
@@ -108,6 +112,7 @@ Updates editable fields on the user and profile entities.
     "gender": "FEMALE",
     "dateOfBirth": "1995-05-15",
     "preferredAreaId": "01923e38-5678-7def-8901-abcdef056789",
+    "preferredLanguage": "ar",
     "updatedAt": "2026-09-28T10:00:00.000Z"
   }
 }
@@ -116,7 +121,7 @@ Updates editable fields on the user and profile entities.
 #### Error Responses:
 - `409 Conflict`: If the email address is already registered to another user account.
 - `400 Bad Request`: If `preferredAreaId` does not exist or is inactive.
-- `422 Unprocessable Entity`: If body is empty or fails format constraints.
+- `422 Unprocessable Entity`: If body is empty or fails format constraints (including a `preferredLanguage` other than `en` / `ar`).
 
 ---
 

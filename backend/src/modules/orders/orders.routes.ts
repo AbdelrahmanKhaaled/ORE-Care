@@ -171,11 +171,16 @@ export function createOrdersRoutes(
    *         application/json:
    *           schema:
    *             type: object
-   *             required: [addressId]
    *             properties:
+   *               fulfillmentType:
+   *                 type: string
+   *                 enum: [DELIVERY, PICKUP]
+   *                 default: DELIVERY
+   *                 description: PICKUP orders send no addressId and have a delivery fee of 0
    *               addressId:
    *                 type: string
    *                 format: uuid
+   *                 description: Required for DELIVERY, refused for PICKUP
    *               notes:
    *                 type: string
    *                 maxLength: 500
@@ -203,7 +208,7 @@ export function createOrdersRoutes(
    * @openapi
    * /orders/preview:
    *   post:
-   *     summary: Price the current cart for delivery to an address without placing the order
+   *     summary: Price the current cart for delivery or branch pickup without placing the order
    *     description: Applies the same cart and address checks as POST /orders and returns the totals and payment methods it would use.
    *     tags: [Orders]
    *     security:
@@ -214,11 +219,16 @@ export function createOrdersRoutes(
    *         application/json:
    *           schema:
    *             type: object
-   *             required: [addressId]
    *             properties:
+   *               fulfillmentType:
+   *                 type: string
+   *                 enum: [DELIVERY, PICKUP]
+   *                 default: DELIVERY
+   *                 description: PICKUP orders send no addressId and have a delivery fee of 0
    *               addressId:
    *                 type: string
    *                 format: uuid
+   *                 description: Required for DELIVERY, refused for PICKUP
    *               loyaltyPoints:
    *                 type: integer
    *                 minimum: 0

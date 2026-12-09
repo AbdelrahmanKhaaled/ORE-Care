@@ -87,6 +87,12 @@ export class NotificationsRepository {
     return result.count;
   }
 
+  /** The user's stored app language, or null when they have no profile. */
+  async getPreferredLanguage(userId: string): Promise<string | null> {
+    const profile = await this.prisma.userProfile.findUnique({ where: { userId }, select: { preferredLanguage: true } });
+    return profile?.preferredLanguage ?? null;
+  }
+
   async getUnreadCount(userId: string): Promise<number> {
     return this.prisma.notification.count({ where: { userId, readAt: null } });
   }

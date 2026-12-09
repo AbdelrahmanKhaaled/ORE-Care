@@ -142,6 +142,30 @@ The response is `200` with the updated notification. If the notification is alre
 
 ---
 
+### Language of notification text
+
+Order notification titles and bodies are stored and pushed in the recipient's `preferredLanguage` (`PATCH /users/me`): Arabic for `"ar"`, English for `"en"` and for any missing, null or unsupported value. All texts live in `backend/src/modules/notifications/notification-templates.ts`. Only the title and body are translated; `data` is identical in both languages. INBUCO order.confirmed / order.cancelled notifications use the same mechanism.
+
+### FCM `data` payload (push)
+
+Every value is a string. An order status push carries:
+
+```json
+{
+  "orderId": "…",
+  "orderNumber": "ORE-20261209-ABCD1234",
+  "status": "CONFIRMED",
+  "deepLink": "/orders/…",
+  "notificationId": "…",
+  "type": "ORDER_STATUS",
+  "targetUserId": "…"
+}
+```
+
+`targetUserId` (BG-17) is the user id of the recipient and is set on **every push sent to specific users**: each user's devices receive their own id, and it always overrides any value a caller put in `data`. The app should not display a push whose `targetUserId` is not the signed-in user. A broadcast to every device, or a send to explicit device tokens, has no individual recipient, so it carries no `targetUserId`.
+
+---
+
 ## 5. Security
 
 - Every route requires the `authenticate` middleware. The user id always comes from the token, and none is accepted from the request.

@@ -61,6 +61,67 @@ describe('Fulfillment and ERP boundary', () => {
     'validates fulfillment input %j', async (body) => { expect((await place(body)).status).toBe(422); },
   );
 
+  describe('checkout preview fulfilment (pickup preview regression)', () => {
+    const preview = (body: Record<string, unknown>) => request(app).post('/api/orders/preview').set(auth(customer.token)).send(body);
+
+    it('A/C. previews PICKUP as PICKUP with a delivery fee of 0, no address and no address or shipping lookup', async () => {
+      const res = await preview({ fulfillmentType: 'PICKUP' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        fulfillmentType: 'PICKUP', deliveryFee: 0, deliveryAddress: null, paymentMethods: ['CASH_ON_DELIVERY'],
+        itemCount: 2, subtotalAmount: 100, discountAmount: 0, loyaltyDiscountAmount: 0, totalAmount: 100,
+      });
+      expect(db.address.findUnique).not.toHaveBeenCalled();
+      expect(db.state.shipments).toHaveLength(0);
+      expect(db.state.orders).toHaveLength(0);
+    });
+
+    it('B/E. previews DELIVERY, sent explicitly or by default, as DELIVERY with the address (unchanged)', async () => {
+      for (const body of [{ fulfillmentType: 'DELIVERY', addressId }, { addressId }]) {
+        const res = await preview(body);
+        expect(res.status).toBe(200);
+        expect(res.body.data).toMatchObject({
+          fulfillmentType: 'DELIVERY', deliveryFee: 0, subtotalAmount: 100, totalAmount: 100,
+          deliveryAddress: { recipientName: 'Sarah Nour', shortAddress: 'ABCD1234' },
+        });
+      }
+      expect(db.address.findUnique).toHaveBeenCalledTimes(2);
+      expect((await preview({ fulfillmentType: 'DELIVERY' })).status).toBe(422); // delivery still needs an address
+    });
+
+    it('places the pickup order exactly as previewed: PICKUP, delivery fee 0, same total', async () => {
+      const quoted = (await preview({ fulfillmentType: 'PICKUP' })).body.data;
+
+      const placed = await place({ fulfillmentType: 'PICKUP' });
+
+      expect(placed.status).toBe(201);
+      expect(placed.body.data).toMatchObject({ fulfillmentType: 'PICKUP', deliveryFee: 0, totalAmount: quoted.totalAmount, deliveryAddress: null });
+      expect(db.state.orders[0]).toMatchObject({ fulfillmentType: 'PICKUP', deliveryFee: '0.00' });
+    });
+
+    it('D. confirms a pickup order with no shipping quote, shipping reference or shipping charge', async () => {
+      const { body } = await place({ fulfillmentType: 'PICKUP' });
+      await pickupBranch(body.data.id);
+
+      const confirmed = await confirm(body.data.id);
+
+      expect(confirmed.status).toBe(200);
+      expect(confirmed.body.data).toMatchObject({ status: 'CONFIRMED', fulfillmentType: 'PICKUP', deliveryFee: 0, shipment: null });
+      expect(db.state.shipments).toHaveLength(0);
+      expect(erp.submitOrder).toHaveBeenCalledTimes(1);
+      expect(erp.submitOrder.mock.calls[0]![0].order).toMatchObject({ order_type: 'pickup-test', shipping: 0, total: 100 });
+    });
+
+    it('E. still blocks a delivery order without a verified shipping quote at confirmation', async () => {
+      const { body } = await place({ fulfillmentType: 'DELIVERY', addressId });
+
+      expect(body.data).toMatchObject({ fulfillmentType: 'DELIVERY', deliveryFee: 0 });
+      expect((await confirm(body.data.id)).status).toBe(400);
+      expect(erp.submitOrder).not.toHaveBeenCalled();
+    });
+  });
+
   it('requires an active branch and restricts branch selection to staff', async () => {
     const { body } = await place({ fulfillmentType: 'PICKUP' });
     expect((await confirm(body.data.id)).status).toBe(400);

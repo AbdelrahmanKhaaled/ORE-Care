@@ -4,6 +4,7 @@ import { AppError } from '../../common/errors/AppError.js';
 import { logger } from '../../common/utils/logger.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import { UserRole } from '../../generated/prisma/enums.js';
+import { resolveLanguage } from '../../common/utils/language.js';
 import type {
   AccountDeletionResponse,
   AddressResponse,
@@ -97,6 +98,7 @@ export class UsersService {
         gender: input.gender,
         dateOfBirth: parsedBirthDate,
         preferredAreaId: input.preferredAreaId,
+        preferredLanguage: input.preferredLanguage,
       },
     });
 
@@ -366,6 +368,7 @@ export class UsersService {
       gender: user.profile?.gender ?? null,
       dateOfBirth: formattedBirthDate,
       preferredAreaId: user.profile?.preferredAreaId ?? null,
+      preferredLanguage: resolveLanguage(user.profile?.preferredLanguage),
       preferredArea: user.profile?.preferredArea
         ? {
             id: user.profile.preferredArea.id,

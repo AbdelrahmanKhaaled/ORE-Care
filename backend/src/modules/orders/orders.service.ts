@@ -156,6 +156,7 @@ export class OrdersService {
     const orderId = generateUuidV7();
     const orderNumber = generateOrderNumber();
     const {
+      fulfillmentType,
       cart,
       address,
       lines,
@@ -193,7 +194,7 @@ export class OrdersService {
           orderNumber,
           userId,
           status: OrderStatus.PENDING,
-          fulfillmentType: input.fulfillmentType ?? FulfillmentType.DELIVERY,
+          fulfillmentType,
           currency: ORDER_CURRENCY,
           subtotalAmount: fromCents(subtotalCents),
           discountAmount: fromCents(discountCents),
@@ -284,13 +285,13 @@ export class OrdersService {
    * applying the same cart and address checks, without creating anything.
    */
   async previewOrder(userId: string, input: CreateOrderInput): Promise<OrderPreviewResponse> {
-    const { cart, address, lines, subtotalCents, deliveryFeeCents, discountCents, coupon, loyalty, totalCents } =
+    const { fulfillmentType, cart, address, lines, subtotalCents, deliveryFeeCents, discountCents, coupon, loyalty, totalCents } =
       await this.prepareCheckout(userId, input, generateUuidV7());
     const { discountCents: loyaltyDiscountCents, ...loyaltyQuote } = loyalty;
 
     return {
       currency: ORDER_CURRENCY,
-      fulfillmentType: FulfillmentType.DELIVERY,
+      fulfillmentType,
       paymentMethods: [PaymentMethod.CASH_ON_DELIVERY],
       itemCount: cart.items.reduce((sum, item) => sum + item.quantity, 0),
       subtotalAmount: subtotalCents / 100,
@@ -924,7 +925,9 @@ export class OrdersService {
     this.assertCartItemsOrderable(cart.items);
     this.assertExpectedCoupon(cart.coupon?.code ?? null, input.couponCode);
 
-    const pickup = input.fulfillmentType === FulfillmentType.PICKUP;
+    // The single fulfilment decision for both preview and order creation.
+    const fulfillmentType = input.fulfillmentType ?? FulfillmentType.DELIVERY;
+    const pickup = fulfillmentType === FulfillmentType.PICKUP;
     if (!pickup && !input.addressId) throw AppError.badRequest('Address ID is required for delivery');
     const address = pickup ? null : await this.ordersRepository.getAddressById(input.addressId!);
     if (!pickup) {
@@ -957,6 +960,7 @@ export class OrdersService {
     const totalCents = payableCents - loyalty.discountCents;
 
     return {
+      fulfillmentType,
       cart,
       address,
       lines,

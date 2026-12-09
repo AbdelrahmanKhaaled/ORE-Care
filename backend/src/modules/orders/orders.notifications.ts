@@ -1,52 +1,22 @@
 import { NotificationType, OrderStatus } from '../../generated/prisma/enums.js';
 import { type NotificationEventName, notificationEventKey } from '../notifications/notification-events.js';
+import {
+  type NotificationTemplateKey,
+  type NotificationTemplateParams,
+  renderNotificationTemplate,
+} from '../notifications/notification-templates.js';
 import type { CreateNotificationInput } from '../notifications/notifications.types.js';
 
-interface OrderNotificationTemplate {
-  event: NotificationEventName;
-  title: string;
-  message: (orderNumber: string) => string;
-}
-
-const ORDER_NOTIFICATION_TEMPLATES: Partial<Record<OrderStatus, OrderNotificationTemplate>> = {
-  [OrderStatus.READY_FOR_PICKUP]: {
-    event: 'ORDER_READY_FOR_PICKUP', title: 'Ready for pickup',
-    message: (orderNumber) => `Your order ${orderNumber} is ready for collection at your confirmed branch.`,
-  },
-  [OrderStatus.PICKED_UP]: {
-    event: 'ORDER_PICKED_UP', title: 'Order collected',
-    message: (orderNumber) => `Your order ${orderNumber} has been collected. Enjoy!`,
-  },
-  [OrderStatus.PENDING]: {
-    event: 'ORDER_CREATED',
-    title: 'Order received',
-    message: (orderNumber) => `We have received your order ${orderNumber} and will confirm it shortly.`,
-  },
-  [OrderStatus.CONFIRMED]: {
-    event: 'ORDER_CONFIRMED',
-    title: 'Order confirmed',
-    message: (orderNumber) => `Your order ${orderNumber} has been confirmed.`,
-  },
-  [OrderStatus.PREPARING]: {
-    event: 'ORDER_PREPARING',
-    title: 'Your order is being prepared',
-    message: (orderNumber) => `We are preparing your order ${orderNumber}.`,
-  },
-  [OrderStatus.OUT_FOR_DELIVERY]: {
-    event: 'ORDER_OUT_FOR_DELIVERY',
-    title: 'Your order is on the way',
-    message: (orderNumber) => `Your order ${orderNumber} is out for delivery.`,
-  },
-  [OrderStatus.DELIVERED]: {
-    event: 'ORDER_DELIVERED',
-    title: 'Order delivered',
-    message: (orderNumber) => `Your order ${orderNumber} has been delivered. Enjoy!`,
-  },
-  [OrderStatus.CANCELLED]: {
-    event: 'ORDER_CANCELLED',
-    title: 'Order cancelled',
-    message: (orderNumber) => `Your order ${orderNumber} has been cancelled.`,
-  },
+/** Notified statuses: the idempotency event and the text template (CONFIRMED picks its template from the order). */
+const ORDER_NOTIFICATION_EVENTS: Partial<Record<OrderStatus, { event: NotificationEventName; template: NotificationTemplateKey }>> = {
+  [OrderStatus.PENDING]: { event: 'ORDER_CREATED', template: 'ORDER_CREATED' },
+  [OrderStatus.CONFIRMED]: { event: 'ORDER_CONFIRMED', template: 'ORDER_CONFIRMED_DELIVERY' },
+  [OrderStatus.PREPARING]: { event: 'ORDER_PREPARING', template: 'ORDER_PREPARING' },
+  [OrderStatus.OUT_FOR_DELIVERY]: { event: 'ORDER_OUT_FOR_DELIVERY', template: 'ORDER_OUT_FOR_DELIVERY' },
+  [OrderStatus.DELIVERED]: { event: 'ORDER_DELIVERED', template: 'ORDER_DELIVERED' },
+  [OrderStatus.READY_FOR_PICKUP]: { event: 'ORDER_READY_FOR_PICKUP', template: 'ORDER_READY_FOR_PICKUP' },
+  [OrderStatus.PICKED_UP]: { event: 'ORDER_PICKED_UP', template: 'ORDER_PICKED_UP' },
+  [OrderStatus.CANCELLED]: { event: 'ORDER_CANCELLED', template: 'ORDER_CANCELLED' },
 };
 
 export interface OrderNotificationSubject {
@@ -59,23 +29,39 @@ export interface OrderNotificationSubject {
   currency?: string;
 }
 
-/** Customer notification for an order reaching `status`, or null when the status is not notified. */
+/**
+ * Customer notification for an order reaching `status`, or null when the status is not notified. `title` and `message`
+ * are the English text; `template` lets NotificationsService render them in the customer's language instead.
+ */
 export function buildOrderStatusNotification(
   order: OrderNotificationSubject,
   status: OrderStatus,
 ): CreateNotificationInput | null {
-  const template = ORDER_NOTIFICATION_TEMPLATES[status];
-  if (!template) return null;
+  const entry = ORDER_NOTIFICATION_EVENTS[status];
+  if (!entry) return null;
+
+  let key = entry.template;
+  const params: NotificationTemplateParams = { orderNumber: order.orderNumber };
+  if (status === OrderStatus.CONFIRMED) {
+    if (order.pickup) {
+      key = 'ORDER_CONFIRMED_PICKUP';
+      params.branchName = order.pickup.branchName;
+      params.branchAddress = order.pickup.branchAddress;
+      if (order.pickup.estimatedReadyAt) params.estimatedReadyAt = order.pickup.estimatedReadyAt.toISOString();
+    } else {
+      params.deliveryFee = Number(order.deliveryFee ?? 0).toFixed(2);
+      params.totalAmount = Number(order.totalAmount ?? 0).toFixed(2);
+      params.currency = order.currency ?? '';
+    }
+  }
+  const template = { key, params };
+  const english = renderNotificationTemplate(template);
 
   return {
     userId: order.userId,
     type: NotificationType.ORDER_STATUS,
-    title: template.title,
-    message: (template.message(order.orderNumber) + (status === OrderStatus.CONFIRMED
-      ? order.pickup
-        ? ` Collect from ${order.pickup.branchName}, ${order.pickup.branchAddress}.${order.pickup.estimatedReadyAt ? ` Expected ready: ${order.pickup.estimatedReadyAt.toISOString()}.` : ''}`
-        : ` Delivery: ${Number(order.deliveryFee ?? 0).toFixed(2)} ${order.currency ?? ''}. Total: ${Number(order.totalAmount ?? 0).toFixed(2)} ${order.currency ?? ''}.`
-      : '')).slice(0, 500),
+    title: english.title,
+    message: english.body.slice(0, 500),
     data: {
       orderId: order.id,
       orderNumber: order.orderNumber,
@@ -86,6 +72,7 @@ export function buildOrderStatusNotification(
         estimatedReadyAt: order.pickup.estimatedReadyAt?.toISOString() ?? null,
       } }),
     },
-    eventKey: notificationEventKey(template.event, order.id, order.userId),
+    eventKey: notificationEventKey(entry.event, order.id, order.userId),
+    template,
   };
 }
