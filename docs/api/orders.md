@@ -200,7 +200,8 @@ On success (single transaction): creates `Order` (PENDING), `OrderItem` snapshot
 | `400` | `Selected address is not available for delivery` | Area/city inactive or not deliverable |
 | `404` | `Address not found` | Address missing or owned by another user |
 | `409` | `Some items in your cart are unavailable` | See `details.items[]` with `reason: UNAVAILABLE \| INSUFFICIENT_STOCK` |
-| `422` | `Request validation failed` | Invalid body |
+| `409` | `This Idempotency-Key was already used with a different request…` | `details.reason: IDEMPOTENCY_KEY_CONFLICT` |
+| `422` | `Request validation failed` | Invalid body, or a malformed (or, when required, missing) `Idempotency-Key` |
 
 ```json
 {
@@ -218,6 +219,30 @@ On success (single transaction): creates `Order` (PENDING), `OrderItem` snapshot
   }
 }
 ```
+
+#### Idempotency (`Idempotency-Key` header)
+
+Retrying `POST /orders` after a timeout or a lost response must never place a second order. Send a client-generated key:
+
+```http
+POST /api/v1/orders
+Authorization: Bearer <jwt-access-token>
+Idempotency-Key: 4f0d6a1e-3b7c-4c53-9a53-2d8f6d1f9a10
+Content-Type: application/json
+```
+
+| Rule | Behaviour |
+|---|---|
+| Format | One UUID (any version, any letter case; stored lower-case). Anything else, an empty value or a repeated header: `422` with `details[0] = { location: "headers", path: "Idempotency-Key" }`. |
+| Required? | **Optional** by default (existing clients keep working). `ORDER_IDEMPOTENCY_REQUIRED=true` makes a missing key `422`; enable it once every client sends one. |
+| Scope | Server-defined (`orders.create`) and bound to the signed-in customer: the same key used by two customers never collides. Clients cannot choose a scope, user or resource. |
+| First request | Creates the order normally. The key is committed in the same database transaction as the order. Response header `Idempotency-Replayed: false`. |
+| Same key + same payload | Returns the order created by the first request (`201`, header `Idempotency-Replayed: true`) and does nothing else: no new order, stock reservation, coupon or loyalty redemption, notification or other side effect. The order is returned as it is now (its status may have advanced). |
+| Same key + different payload | `409` with `error.details.reason = "IDEMPOTENCY_KEY_CONFLICT"`; nothing is executed and nothing of the first request is returned. |
+| Concurrent requests, same key | Exactly one creates the order; the others return it (`Idempotency-Replayed: true`). |
+| Failed attempt | Validation errors, business-rule errors (empty cart, stock, ...) and database failures leave no record: retry with the **same** key. |
+
+The compared payload is `fulfillmentType` (default `DELIVERY`), `addressId`, `notes`, `loyaltyPoints` (default `0`) and `couponCode` (omitted and `null` differ). The cart is server state and is not part of the comparison: a replay after the order committed returns that order even though the cart is now empty. Keys are kept permanently (no expiry yet).
 
 ### 7.2 List Own Orders (`GET /api/orders?page=1&limit=20`)
 

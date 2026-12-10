@@ -38,6 +38,9 @@ export const envSchema = z
 
     SWAGGER_ENABLED: booleanFromString,
 
+    /** true: POST /orders refuses requests without an Idempotency-Key header (enable once every client sends one). */
+    ORDER_IDEMPOTENCY_REQUIRED: booleanFromString,
+
     UPLOADS_DIR: z.string().trim().min(1).default('uploads'),
     PUBLIC_BASE_URL: z
       .string()

@@ -193,6 +193,8 @@ enum LoyaltyTransactionType {
 
 model User {
   reviewedReturns ReturnRequest[] @relation("ReturnReviewer")
+  accountDeletionRequests AccountDeletionRequest[]
+  idempotencyRecords IdempotencyRecord[]
   id               String     @id @db.Char(36)
   fullName         String     @map("full_name") @db.VarChar(120)
   phoneCountryCode String     @map("phone_country_code") @db.VarChar(5)
@@ -1189,6 +1191,7 @@ model Order {
   erpSubmission ErpOrderSubmission?
   shipment Shipment?
   returnRequest ReturnRequest?
+  refund Refund?
   id                    String          @id @db.Char(36)
   orderNumber           String          @unique(map: "uq_orders_order_number") @map("order_number") @db.VarChar(30)
   userId                String          @map("user_id") @db.Char(36)
@@ -1213,6 +1216,8 @@ model Order {
   completedAt           DateTime?       @map("completed_at")
   cancelledAt           DateTime?       @map("cancelled_at")
   cancelReason          String?         @map("cancel_reason") @db.VarChar(255)
+  /// Policy reason of a cancellation (see ORE Care cancellation policy 5.1-5.4); null for rows cancelled before it existed.
+  cancelReasonCode      String?         @map("cancel_reason_code") @db.VarChar(40)
   createdAt             DateTime        @default(now()) @map("created_at")
   updatedAt             DateTime        @updatedAt @map("updated_at")
 
@@ -1249,6 +1254,8 @@ enum ShippingQuoteStatus {
   FAILED
 }
 
+/// PENDING = RETURN_REQUESTED / awaiting ADMIN_REVIEW. REFUND_PENDING and REFUNDED were added for the refund step
+/// (lifecycle order: ... RETURNED -> REFUND_PENDING -> REFUNDED -> COMPLETED; the declaration order is not the lifecycle).
 enum ReturnRequestStatus {
   PENDING
   APPROVED
@@ -1256,6 +1263,59 @@ enum ReturnRequestStatus {
   RETURN_IN_PROGRESS
   RETURNED
   COMPLETED
+  /// Appended after COMPLETED on purpose: MySQL enums are index based, so new members at the end are an in-place ALTER.
+  REFUND_PENDING
+  REFUNDED
+}
+
+/// Why the customer returns the order (refund policy 1.1 withdrawal vs 1.3 defective / non-conforming).
+enum ReturnReason {
+  CHANGE_OF_MIND
+  DEFECTIVE
+  DAMAGED
+  WRONG_ITEM
+}
+
+enum ReturnResolution {
+  REFUND
+  REPLACEMENT
+}
+
+/// Who pays the return shipping (refund policy 1.5).
+enum ReturnShippingBearer {
+  CUSTOMER
+  STORE
+}
+
+enum RefundSource {
+  CANCELLATION
+  RETURN
+}
+
+/// AWAITING_PAYOUT_DETAILS: cash-on-delivery refund waiting for the customer's IBAN / e-wallet.
+/// PENDING: ready to be executed. PROCESSING: claimed (gateway call or manual payout in flight).
+/// UNKNOWN: the gateway outcome is uncertain; never retried blindly, reconciled instead.
+enum RefundStatus {
+  AWAITING_PAYOUT_DETAILS
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  UNKNOWN
+}
+
+enum RefundPayoutMethod {
+  IBAN
+  EWALLET
+}
+
+enum AccountDeletionStatus {
+  PENDING
+  BLOCKED_BY_ACTIVE_ORDERS
+  APPROVED
+  CANCELLED
+  COMPLETED
+  REJECTED
 }
 
 /// Separate from order status: an accepted ERP request survives a failed local transaction.
@@ -1346,13 +1406,130 @@ model ReturnRequest {
   reviewedAt DateTime? @map("reviewed_at")
   operationStatus IntegrationOperationStatus @default(PENDING) @map("operation_status")
   lastError String? @map("last_error") @db.VarChar(500)
+  /// Null on rows created before the policy-based flow.
+  reasonCode ReturnReason? @map("reason_code")
+  resolution ReturnResolution @default(REFUND)
+  /// Derived from the reason (change of mind: customer, defective/damaged/wrong item: store).
+  shippingBearer ReturnShippingBearer? @map("shipping_bearer")
+  /// Delivery time the withdrawal window was measured from.
+  deliveredAt DateTime? @map("delivered_at")
+  /// Policy points an administrator must confirm during review (e.g. the personal-care exclusion).
+  policyFlags Json? @map("policy_flags")
+  /// true: the goods may be resold. Recorded exactly once; the ERP restock itself needs an INBUCO contract.
+  restockRequested Boolean @default(false) @map("restock_requested")
+  restockRecordedAt DateTime? @map("restock_recorded_at")
+  returnedAt DateTime? @map("returned_at")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
   shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
   reviewer User? @relation("ReturnReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  history ReturnStatusHistory[]
+  refund Refund?
   @@index([status, createdAt])
   @@map("return_requests")
+}
+
+/// Append-only audit trail of every return transition (the application never updates or deletes rows; the FK is
+/// RESTRICT so history cannot disappear with its return request).
+model ReturnStatusHistory {
+  id String @id @db.Char(36)
+  returnRequestId String @map("return_request_id") @db.Char(36)
+  fromStatus ReturnRequestStatus? @map("from_status")
+  toStatus ReturnRequestStatus @map("to_status")
+  note String? @db.VarChar(500)
+  changedBy String? @map("changed_by") @db.Char(36)
+  createdAt DateTime @default(now()) @map("created_at")
+  returnRequest ReturnRequest @relation(fields: [returnRequestId], references: [id], onDelete: Restrict)
+  @@index([returnRequestId, createdAt], map: "idx_return_history_request")
+  @@map("return_status_history")
+}
+
+/// One refund per order (whole-order cancellation or return): the unique order_id makes a second refund impossible.
+/// Prepaid refunds go through the PaymentGateway with `id` as the idempotency key; cash-on-delivery refunds are
+/// tracked here and paid out manually to the customer's IBAN / e-wallet. Never marked SUCCEEDED without evidence.
+model Refund {
+  id String @id @db.Char(36)
+  orderId String @unique(map: "uq_refunds_order_id") @map("order_id") @db.Char(36)
+  source RefundSource
+  returnRequestId String? @unique(map: "uq_refunds_return_request_id") @map("return_request_id") @db.Char(36)
+  paymentId String? @map("payment_id") @db.Char(36)
+  method PaymentMethod
+  /// Always > 0 (CHECK in the migration); never above what was paid (enforced by the application).
+  amount Decimal @db.Decimal(12, 2)
+  currency String @db.Char(3)
+  status RefundStatus
+  reason String @db.VarChar(255)
+  payoutMethod RefundPayoutMethod? @map("payout_method")
+  /// Full IBAN / wallet id, needed only to pay out; cleared once the refund SUCCEEDED. API output is masked.
+  /// Sized for application-level encryption of the value.
+  payoutDestination String? @map("payout_destination") @db.VarChar(255)
+  payoutMask String? @map("payout_mask") @db.VarChar(40)
+  provider String? @db.VarChar(50)
+  providerReference String? @map("provider_reference") @db.VarChar(191)
+  /// Manual payout reference entered by the administrator.
+  payoutReference String? @map("payout_reference") @db.VarChar(191)
+  attempts Int @default(0)
+  lastError String? @map("last_error") @db.VarChar(500)
+  requestedBy String? @map("requested_by") @db.Char(36)
+  processedBy String? @map("processed_by") @db.Char(36)
+  processedAt DateTime? @map("processed_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  returnRequest ReturnRequest? @relation(fields: [returnRequestId], references: [id], onDelete: Restrict)
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  @@unique([provider, providerReference], map: "uq_refunds_provider_ref")
+  @@index([status, createdAt], map: "idx_refunds_status")
+  @@index([paymentId], map: "idx_refunds_payment_id")
+  @@map("refunds")
+}
+
+/// Customer deletion request. `open_user_id` equals user_id while the request is open (PENDING, BLOCKED_BY_ACTIVE_ORDERS,
+/// APPROVED) and is NULL once it is closed (CANCELLED, REJECTED, COMPLETED): its unique index allows one open request per
+/// user (MySQL has no partial unique indexes); a CHECK in the migration keeps it set exactly while `status` is open; open_user_id = user_id is maintained by the application.
+model AccountDeletionRequest {
+  id String @id @db.Char(36)
+  userId String @map("user_id") @db.Char(36)
+  status AccountDeletionStatus @default(PENDING)
+  openUserId String? @unique(map: "uq_account_deletion_open_user") @map("open_user_id") @db.Char(36)
+  /// Orders blocking the deletion at the last evaluation: [{ id, orderNumber, status }].
+  blockingOrders Json? @map("blocking_orders")
+  blockingOrderCount Int @default(0) @map("blocking_order_count")
+  lastEvaluatedAt DateTime? @map("last_evaluated_at")
+  requestedAt DateTime @default(now()) @map("requested_at")
+  requestedIp String? @map("requested_ip") @db.VarChar(45)
+  approvedAt DateTime? @map("approved_at")
+  approvedBy String? @map("approved_by") @db.Char(36)
+  /// Closing time (CANCELLED, REJECTED or COMPLETED) and the cancellation / rejection reason.
+  resolvedAt DateTime? @map("resolved_at")
+  resolvedBy String? @map("resolved_by") @db.Char(36)
+  resolutionReason String? @map("resolution_reason") @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  @@index([status, requestedAt], map: "idx_account_deletion_status")
+  @@index([userId, requestedAt], map: "idx_account_deletion_user")
+  @@map("account_deletion_requests")
+}
+
+/// Replay protection for customer-initiated creates (Idempotency-Key header). Written in the same transaction as the
+/// resource it protects, so the key exists if and only if the resource was committed. `resource_id` has no foreign key
+/// on purpose: the record is inserted first (to fail fast on a duplicate key) and is generic across scopes.
+model IdempotencyRecord {
+  id String @id @db.Char(36)
+  userId String @map("user_id") @db.Char(36)
+  scope String @db.VarChar(40)
+  /// Client UUID, lowercase (the table collation is case-insensitive, so case variants cannot collide differently).
+  key String @db.Char(36)
+  /// SHA-256 of the normalized request payload: a replay with a different hash is a key conflict.
+  requestHash String @map("request_hash") @db.Char(64)
+  resourceId String @map("resource_id") @db.Char(36)
+  createdAt DateTime @default(now()) @map("created_at")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, scope, key], map: "uq_idempotency_user_scope_key")
+  @@index([createdAt], map: "idx_idempotency_created")
+  @@map("idempotency_records")
 }
 
 model OrderItem {
@@ -1462,6 +1639,7 @@ model Payment {
 
   order           Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
   collectedByUser User? @relation("PaymentCollector", fields: [collectedBy], references: [id], onDelete: SetNull)
+  refunds         Refund[]
 
   @@unique([provider, providerReference], map: "uq_payments_provider_ref")
   @@index([orderId], map: "idx_payments_order_id")

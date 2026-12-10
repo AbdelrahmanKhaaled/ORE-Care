@@ -2017,6 +2017,16 @@
           "name": "Place Order",
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// One key per logical order attempt: reused on retries, cleared by you for a new order.",
+                  "if (!pm.environment.get('idempotencyKey')) pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -2040,6 +2050,12 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text",
+                "description": "Client-generated UUID, one per logical order attempt. Reuse it when retrying the same request."
               }
             ],
             "url": {
@@ -2051,7 +2067,7 @@
                 "orders"
               ]
             },
-            "description": "Purpose\n-------\nCreates a PENDING cash-on-delivery order from the whole cart.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/orders`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Same body as **Preview**.\n\nBusiness Rules\n--------------\n- The cart is emptied in the same transaction; coupon and points are redeemed atomically.\n- Stock is reserved only when the store confirms the order.\n- Creates an `ORDER_STATUS` notification.\n\nSuccess Response\n----------------\n- 201 — `data`: the order (see **Orders › Details**). Saves `orderId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — cart empty or address not deliverable.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — address not found.\n- 409 `CONFLICT` — cart changed (`CART_CHANGED`), unavailable items, coupon/points problems.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+            "description": "Purpose\n-------\nCreates a PENDING cash-on-delivery order from the whole cart.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/orders`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- Same body as **Preview**.\n\nBusiness Rules\n--------------\n- The cart is emptied in the same transaction; coupon and points are redeemed atomically.\n- Stock is reserved only when the store confirms the order.\n- Creates an `ORDER_STATUS` notification.\n\nSuccess Response\n----------------\n- 201 — `data`: the order (see **Orders › Details**). Saves `orderId`.\n\nErrors\n------\n- 400 `BAD_REQUEST` — cart empty or address not deliverable.\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — address not found.\n- 409 `CONFLICT` — cart changed (`CART_CHANGED`), unavailable items, coupon/points problems.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).\n\nIdempotency\n-----------\nHeader `Idempotency-Key` (one UUID per logical order attempt; the collection stores it in the `idempotencyKey` variable, generated once by the pre-request script). Re-sending THIS request returns the same order (response header `Idempotency-Replayed: true`) instead of creating another; changing the body with the same key returns 409 `IDEMPOTENCY_KEY_CONFLICT`. To place a genuinely new order, clear the `idempotencyKey` environment variable (a new key is generated on the next send). Optional unless the server sets ORDER_IDEMPOTENCY_REQUIRED=true.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"addressId\": \"{{addressId}}\",\n  \"notes\": \"Please call before delivery\",\n  \"loyaltyPoints\": 0\n}",
@@ -2067,6 +2083,16 @@
         {
           "name": "Place Order (Pickup)",
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// One key per logical order attempt: reused on retries, cleared by you for a new order.",
+                  "if (!pm.environment.get('idempotencyKey')) pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -2087,6 +2113,12 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text",
+                "description": "Client-generated UUID, one per logical order attempt. Reuse it when retrying the same request."
               }
             ],
             "url": {
@@ -2098,7 +2130,7 @@
                 "orders"
               ]
             },
-            "description": "Purpose\n-------\nPlaces a store-pickup order from the current cart.\n\nAuthentication: `Bearer {{accessToken}}`.\nBody: same schema as **Preview Order (Pickup)**; do not send `addressId` or `branchId`. Saves `orderId`.\nPickup orders never create a Logestechs shipment.\nVerified from source: orders.validation.ts `createOrderSchema`, orders.routes.ts `POST /orders`.",
+            "description": "Purpose\n-------\nPlaces a store-pickup order from the current cart.\n\nAuthentication: `Bearer {{accessToken}}`.\nBody: same schema as **Preview Order (Pickup)**; do not send `addressId` or `branchId`. Saves `orderId`.\nPickup orders never create a Logestechs shipment.\nVerified from source: orders.validation.ts `createOrderSchema`, orders.routes.ts `POST /orders`.\n\nIdempotency\n-----------\nHeader `Idempotency-Key` (one UUID per logical order attempt; the collection stores it in the `idempotencyKey` variable, generated once by the pre-request script). Re-sending THIS request returns the same order (response header `Idempotency-Replayed: true`) instead of creating another; changing the body with the same key returns 409 `IDEMPOTENCY_KEY_CONFLICT`. To place a genuinely new order, clear the `idempotencyKey` environment variable (a new key is generated on the next send). Optional unless the server sets ORDER_IDEMPOTENCY_REQUIRED=true.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"fulfillmentType\": \"PICKUP\",\n  \"notes\": \"Pickup please\",\n  \"loyaltyPoints\": 0\n}",

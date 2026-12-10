@@ -47,6 +47,8 @@ export interface OrdersModuleDependencies {
   auditService?: AuditService;
   /** Logestechs client override (tests); defaults to the env-configured client. */
   shippingClient?: LogestechsClient;
+  /** POST /orders requires an Idempotency-Key header (ORDER_IDEMPOTENCY_REQUIRED). */
+  idempotencyRequired?: boolean;
 }
 
 export interface OrdersModule {
@@ -72,6 +74,7 @@ export function createOrdersModule({
   auditService,
   integration,
   shippingClient,
+  idempotencyRequired = false,
 }: OrdersModuleDependencies): OrdersModule {
   const repository = new OrdersRepository(database);
   const inventory = inventoryService ?? new InventoryService(new InventoryRepository(database));
@@ -90,7 +93,7 @@ export function createOrdersModule({
   const service = new OrdersService(repository, inventory, loyalty, coupons, notifications, reviews, cart, provider, shipments);
   shipments.attachOrders(service);
   const audit = auditService ?? createAuditModule(database).service;
-  const controller = new OrdersController(service, audit);
+  const controller = new OrdersController(service, audit, idempotencyRequired);
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });
   const permit = createPermissionGuard(new PermissionsRepository(database));

@@ -196,6 +196,7 @@ export function createApp({
   const ordersModule = createOrdersModule({
     integration: orderIntegration,
     shippingClient,
+    idempotencyRequired: config.ORDER_IDEMPOTENCY_REQUIRED,
     database: prisma,
     inventoryService: inventoryModule.service,
     loyaltyService: loyaltyModule.service,

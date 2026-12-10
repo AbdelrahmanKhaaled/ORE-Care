@@ -245,6 +245,24 @@ export class OrdersRepository {
   // Orders
   // ---------------------------------------------------------------------------
 
+  /** The idempotency record of (user, scope, key), if one was committed. */
+  async findIdempotencyRecord(
+    userId: string,
+    scope: string,
+    key: string,
+    db: OrdersDbClient = this.prisma,
+  ): Promise<{ requestHash: string; resourceId: string } | null> {
+    return db.idempotencyRecord.findUnique({
+      where: { userId_scope_key: { userId, scope, key } },
+      select: { requestHash: true, resourceId: true },
+    });
+  }
+
+  /** Throws a unique-constraint error (P2002) when (user, scope, key) is already claimed. */
+  async createIdempotencyRecord(data: Prisma.IdempotencyRecordUncheckedCreateInput, db: OrdersDbClient = this.prisma): Promise<void> {
+    await db.idempotencyRecord.create({ data, select: { id: true } });
+  }
+
   async createOrder(data: Prisma.OrderUncheckedCreateInput, db: OrdersDbClient = this.prisma): Promise<{ id: string }> {
     return db.order.create({ data, select: { id: true } });
   }

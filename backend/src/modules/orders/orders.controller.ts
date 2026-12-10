@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 
 import { AppError } from '../../common/errors/AppError.js';
+import { IDEMPOTENCY_KEY_HEADER, parseIdempotencyKey } from '../../common/utils/idempotency.js';
 import { getValidated } from '../../common/middlewares/validation.middleware.js';
 import { sendSuccess } from '../../common/utils/response.js';
 import { OrderStatus } from '../../generated/prisma/enums.js';
@@ -21,6 +22,8 @@ export class OrdersController {
   constructor(
     private readonly ordersService: OrdersService,
     private readonly auditService: AuditService,
+    /** true: POST /orders must carry an Idempotency-Key header. */
+    private readonly idempotencyRequired = false,
   ) {}
 
   /**
@@ -30,8 +33,11 @@ export class OrdersController {
   createOrder = async (req: Request, res: Response): Promise<void> => {
     const actor = this.requireActor(req);
     const body = getValidated<CreateOrderBodyInput>(req, 'body');
-    const result = await this.ordersService.createOrder(actor.id, body);
-    sendSuccess(res, result, 'Order placed successfully', 201);
+    // Validated after the body, so a malformed request never reaches (or consumes) an idempotency key.
+    const key = parseIdempotencyKey(req.get(IDEMPOTENCY_KEY_HEADER), this.idempotencyRequired);
+    const { order, replayed } = await this.ordersService.placeOrder(actor.id, body, key);
+    if (key) res.setHeader('Idempotency-Replayed', String(replayed));
+    sendSuccess(res, order, 'Order placed successfully', 201);
   };
 
   /**

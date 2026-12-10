@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import { AppError } from '../../common/errors/AppError.js';
 import { logger } from '../../common/utils/logger.js';
+import { hashRequestPayload, idempotencyKeyConflict, IdempotencyScope } from '../../common/utils/idempotency.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import { resolveProductPricing } from '../../common/utils/product-pricing.js';
 import { STORE_CURRENCY } from '../../config/currency.js';
@@ -153,8 +154,39 @@ export class OrdersService {
    * order never consumes either.
    */
   async createOrder(userId: string, input: CreateOrderInput): Promise<OrderDetailResponse> {
+    return (await this.placeOrder(userId, input)).order;
+  }
+
+  /**
+   * `createOrder` with optional replay protection. With an Idempotency-Key (already validated and normalized by the
+   * caller) the key's record is inserted as the FIRST statement of the order transaction, so it exists if and only if the
+   * order committed:
+   *  - the same key and payload again returns the committed order (`replayed: true`) without touching stock, coupon,
+   *    loyalty, ERP, shipment or notifications;
+   *  - the same key with another payload is a 409 IDEMPOTENCY_KEY_CONFLICT;
+   *  - a concurrent request with the same key waits on the unique index (user, scope, key) and then either replays the
+   *    winner's order or, if the winner rolled back, proceeds;
+   *  - a failed or rolled-back attempt leaves no record, so the client may retry with the same key.
+   * The key is scoped to the authenticated customer and to the server-defined `orders.create` scope.
+   */
+  async placeOrder(userId: string, input: CreateOrderInput, idempotencyKey?: string): Promise<{ order: OrderDetailResponse; replayed: boolean }> {
+    const idempotency = idempotencyKey ? { key: idempotencyKey, requestHash: hashOrderRequest(input) } : undefined;
+    if (idempotency) {
+      const replay = await this.replayIfRecorded(userId, idempotency);
+      if (replay) return { order: replay, replayed: true };
+    }
+
     const orderId = generateUuidV7();
     const orderNumber = generateOrderNumber();
+    let prepared: Awaited<ReturnType<OrdersService['prepareCheckout']>>;
+    try {
+      prepared = await this.prepareCheckout(userId, input, orderId);
+    } catch (error) {
+      // A concurrent request with the same key may have committed (and emptied the cart) in the meantime.
+      const replay = idempotency ? await this.replayIfRecorded(userId, idempotency) : null;
+      if (replay) return { order: replay, replayed: true };
+      throw error;
+    }
     const {
       fulfillmentType,
       cart,
@@ -167,117 +199,145 @@ export class OrdersService {
       coupon,
       loyalty,
       totalCents,
-    } = await this.prepareCheckout(userId, input, orderId);
+    } = prepared;
 
     const contact = await this.ordersRepository.getUserContact(userId);
     if (!contact) {
       throw AppError.unauthorized('User not found');
     }
 
-    await this.ordersRepository.runInTransaction(async (tx) => {
-      // Claiming the cart lines first makes a concurrent duplicate submission fail instead of
-      // creating a second order from the same cart.
-      const claimed = await this.ordersRepository.deleteCartItems(
-        cart.id,
-        cart.items.map((item) => item.id),
-        tx,
-      );
-      if (claimed !== cart.items.length) {
-        throw AppError.conflict('Your cart changed while the order was being placed. Please review your cart.', {
-          reason: 'CART_CHANGED',
-        });
-      }
+    try {
+      await this.ordersRepository.runInTransaction(async (tx) => {
+        // First statement: claims (user, scope, key). A duplicate fails here, before anything else is touched, and the
+        // record is rolled back together with the order if any later step fails.
+        if (idempotency) {
+          await this.ordersRepository.createIdempotencyRecord(
+            { id: generateUuidV7(), userId, scope: IdempotencyScope.ORDERS_CREATE, key: idempotency.key,
+              requestHash: idempotency.requestHash, resourceId: orderId },
+            tx,
+          );
+        }
+        // Claiming the cart lines first makes a concurrent duplicate submission fail instead of
+        // creating a second order from the same cart.
+        const claimed = await this.ordersRepository.deleteCartItems(
+          cart.id,
+          cart.items.map((item) => item.id),
+          tx,
+        );
+        if (claimed !== cart.items.length) {
+          throw AppError.conflict('Your cart changed while the order was being placed. Please review your cart.', {
+            reason: 'CART_CHANGED',
+          });
+        }
 
-      await this.ordersRepository.createOrder(
-        {
-          id: orderId,
-          orderNumber,
-          userId,
-          status: OrderStatus.PENDING,
-          fulfillmentType,
-          currency: ORDER_CURRENCY,
-          subtotalAmount: fromCents(subtotalCents),
-          discountAmount: fromCents(discountCents),
-          deliveryFee: fromCents(deliveryFeeCents),
-          couponId: coupon?.couponId ?? null,
-          couponCode: coupon?.code ?? null,
-          loyaltyPointsRedeemed: loyalty.pointsApplied,
-          loyaltyDiscountAmount: fromCents(loyalty.discountCents),
-          totalAmount: fromCents(totalCents),
-          customerName: contact.fullName,
-          customerPhone: contact.phoneE164,
-          notes: input.notes ?? null,
-        },
-        tx,
-      );
-
-      if (coupon) {
-        await this.couponsService.redeemForOrder(
+        await this.ordersRepository.createOrder(
           {
-            quote: coupon,
-            cartId: cart.id,
+            id: orderId,
+            orderNumber,
             userId,
-            orderId,
-            subtotalCents,
-            deliveryFeeCents: baseDeliveryFeeCents,
+            status: OrderStatus.PENDING,
+            fulfillmentType,
+            currency: ORDER_CURRENCY,
+            subtotalAmount: fromCents(subtotalCents),
+            discountAmount: fromCents(discountCents),
+            deliveryFee: fromCents(deliveryFeeCents),
+            couponId: coupon?.couponId ?? null,
+            couponCode: coupon?.code ?? null,
+            loyaltyPointsRedeemed: loyalty.pointsApplied,
+            loyaltyDiscountAmount: fromCents(loyalty.discountCents),
+            totalAmount: fromCents(totalCents),
+            customerName: contact.fullName,
+            customerPhone: contact.phoneE164,
+            notes: input.notes ?? null,
           },
           tx,
         );
-      }
 
-      await this.loyaltyService.redeemForOrder(
-        { userId, orderId, orderNumber, points: loyalty.pointsApplied },
-        tx,
-      );
+        if (coupon) {
+          await this.couponsService.redeemForOrder(
+            {
+              quote: coupon,
+              cartId: cart.id,
+              userId,
+              orderId,
+              subtotalCents,
+              deliveryFeeCents: baseDeliveryFeeCents,
+            },
+            tx,
+          );
+        }
 
-      await this.ordersRepository.createOrderItems(
-        lines.map(({ lineTotalCents: _lineTotalCents, ...data }) => data),
-        tx,
-      );
+        await this.loyaltyService.redeemForOrder(
+          { userId, orderId, orderNumber, points: loyalty.pointsApplied },
+          tx,
+        );
 
-      for (const line of lines) {
-        await this.reserveStockForLine(orderNumber, orderId, userId, line, tx);
-      }
+        await this.ordersRepository.createOrderItems(
+          lines.map(({ lineTotalCents: _lineTotalCents, ...data }) => data),
+          tx,
+        );
 
-      if (address) await this.ordersRepository.createOrderDelivery(
-        {
-          orderId,
-          addressId: address.id,
-          recipientName: address.recipientName,
-          recipientPhone: address.recipientPhone,
-          cityName: address.area.city.name,
-          areaName: address.area.name,
-          street: address.street,
-          building: address.building,
-          floor: address.floor,
-          apartment: address.apartment,
-          landmark: address.landmark,
-          shortAddress: address.shortAddress,
-          latitude: address.latitude,
-          longitude: address.longitude,
-        },
-        tx,
-      );
+        for (const line of lines) {
+          await this.reserveStockForLine(orderNumber, orderId, userId, line, tx);
+        }
 
-      await this.ordersRepository.createPaymentRecord(
-        {
-          id: generateUuidV7(),
-          orderId,
-          method: PaymentMethod.CASH_ON_DELIVERY,
-          status: PaymentStatus.PENDING,
-          amount: fromCents(totalCents),
-          currency: ORDER_CURRENCY,
-        },
-        tx,
-      );
+        if (address) await this.ordersRepository.createOrderDelivery(
+          {
+            orderId,
+            addressId: address.id,
+            recipientName: address.recipientName,
+            recipientPhone: address.recipientPhone,
+            cityName: address.area.city.name,
+            areaName: address.area.name,
+            street: address.street,
+            building: address.building,
+            floor: address.floor,
+            apartment: address.apartment,
+            landmark: address.landmark,
+            shortAddress: address.shortAddress,
+            latitude: address.latitude,
+            longitude: address.longitude,
+          },
+          tx,
+        );
 
-      await this.ordersRepository.createStatusHistory(
-        { id: generateUuidV7(), orderId, fromStatus: null, toStatus: OrderStatus.PENDING, changedBy: userId },
-        tx,
-      );
-    });
+        await this.ordersRepository.createPaymentRecord(
+          {
+            id: generateUuidV7(),
+            orderId,
+            method: PaymentMethod.CASH_ON_DELIVERY,
+            status: PaymentStatus.PENDING,
+            amount: fromCents(totalCents),
+            currency: ORDER_CURRENCY,
+          },
+          tx,
+        );
 
-    return this.respondAndNotify(orderId, OrderStatus.PENDING);
+        await this.ordersRepository.createStatusHistory(
+          { id: generateUuidV7(), orderId, fromStatus: null, toStatus: OrderStatus.PENDING, changedBy: userId },
+          tx,
+        );
+      });
+    } catch (error) {
+      // Lost the race on the unique key: the winner's order is the answer. Any other failure (including a unique
+      // violation unrelated to the key) is rethrown; the transaction rolled back, so no record remains.
+      const replay = idempotency && isUniqueConstraintError(error) ? await this.replayIfRecorded(userId, idempotency) : null;
+      if (replay) return { order: replay, replayed: true };
+      throw error;
+    }
+
+    // Notifications run only for the request that created the order, never for a replay.
+    return { order: await this.respondAndNotify(orderId, OrderStatus.PENDING), replayed: false };
+  }
+
+  /** The order a committed record points to; 409 when the key was used with a different payload; null when unused. */
+  private async replayIfRecorded(userId: string, idempotency: { key: string; requestHash: string }): Promise<OrderDetailResponse | null> {
+    const record = await this.ordersRepository.findIdempotencyRecord(userId, IdempotencyScope.ORDERS_CREATE, idempotency.key);
+    if (!record) return null;
+    if (record.requestHash !== idempotency.requestHash) throw idempotencyKeyConflict();
+    const order = await this.ordersRepository.getOrderById(record.resourceId);
+    if (!order || order.userId !== userId) throw AppError.internal('Order could not be loaded');
+    return this.toOrderDetailResponse(order);
   }
 
   /**
@@ -1266,6 +1326,18 @@ export class OrdersService {
         : null,
     };
   }
+}
+
+/** The logical request of POST /orders in normalized form (defaults applied, absent members left out). */
+function hashOrderRequest(input: CreateOrderInput): string {
+  return hashRequestPayload({
+    fulfillmentType: input.fulfillmentType ?? FulfillmentType.DELIVERY,
+    addressId: input.addressId?.toLowerCase(),
+    notes: input.notes,
+    loyaltyPoints: input.loyaltyPoints ?? 0,
+    // undefined = "no expectation", null = "expects no coupon": different requests.
+    couponCode: input.couponCode,
+  });
 }
 
 /** Per-product ratings must cover exactly the products of the order. */

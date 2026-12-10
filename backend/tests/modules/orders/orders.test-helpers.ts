@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { vi } from 'vitest';
 
 import { generateAccessToken } from '@/common/utils/jwt.js';
@@ -35,6 +37,7 @@ interface State {
   productReviews: Row[];
   coupons: Row[];
   couponRedemptions: Row[];
+  idempotencyRecords: Row[];
 }
 
 const WHERE_OPERATORS = new Set(['lt', 'lte', 'gt', 'gte', 'not', 'contains', 'in', 'equals']);
@@ -144,6 +147,7 @@ export function createInMemoryOrdersPrisma() {
     productReviews: [],
     coupons: [],
     couponRedemptions: [],
+    idempotencyRecords: [],
   };
   let clock = 0;
   const tick = () => new Date(Date.UTC(2026, 8, 28, 12, 0, 0) + clock++ * 1000);
@@ -370,6 +374,9 @@ export function createInMemoryOrdersPrisma() {
     }),
   });
 
+  const transactionContext = new AsyncLocalStorage<boolean>();
+  let transactionQueue: Promise<void> = Promise.resolve();
+
   const mockPrisma = {
     grants,
     branch: simpleStore(state.branches),
@@ -392,13 +399,22 @@ export function createInMemoryOrdersPrisma() {
       ),
     },
     $queryRaw: vi.fn().mockResolvedValue([{ 1: 1 }]),
+    // Transactions run one at a time (a nested call joins its parent), which models InnoDB: a second transaction that
+    // inserts an already-claimed unique key waits for the first to commit or roll back before it can fail or proceed.
     $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => {
+      if (transactionContext.getStore()) return callback(mockPrisma);
+      const previous = transactionQueue;
+      let release!: () => void;
+      transactionQueue = new Promise<void>((resolve) => { release = resolve; });
+      await previous;
       const saved = snapshot();
       try {
-        return await callback(mockPrisma);
+        return await transactionContext.run(true, () => callback(mockPrisma));
       } catch (error) {
         restore(saved);
         throw error;
+      } finally {
+        release();
       }
     }),
     user: {
@@ -882,6 +898,21 @@ export function createInMemoryOrdersPrisma() {
         const rows = state.coupons.filter((c) => matchesWhere(c, where));
         rows.forEach((c) => applyUpdate(c, { ...data, updatedAt: tick() }));
         return { count: rows.length };
+      }),
+    },
+    /** Unique on (userId, scope, key), like `uq_idempotency_user_scope_key`. */
+    idempotencyRecord: {
+      findUnique: vi.fn(async ({ where }) => {
+        const key = where.userId_scope_key;
+        return state.idempotencyRecords.find((r) => r.userId === key.userId && r.scope === key.scope && r.key === key.key) ?? null;
+      }),
+      create: vi.fn(async ({ data }) => {
+        if (state.idempotencyRecords.some((r) => r.userId === data.userId && r.scope === data.scope && r.key === data.key)) {
+          throw uniqueViolation('uq_idempotency_user_scope_key');
+        }
+        const row = { createdAt: tick(), ...data };
+        state.idempotencyRecords.push(row);
+        return row;
       }),
     },
     couponRedemption: {

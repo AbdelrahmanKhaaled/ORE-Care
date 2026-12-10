@@ -20,8 +20,8 @@ export function createCorsOptions(allowedOrigins: string[]): CorsOptions {
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin'],
-    exposedHeaders: ['Content-Range', 'X-Content-Range'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'Idempotency-Key'],
+    exposedHeaders: ['Content-Range', 'X-Content-Range', 'Idempotency-Replayed'],
     maxAge: 86400, // 24 hours preflight cache
   };
 }

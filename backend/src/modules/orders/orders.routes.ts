@@ -162,9 +162,19 @@ export function createOrdersRoutes(
    * /orders:
    *   post:
    *     summary: Place a cash-on-delivery order from the current cart
+   *     description: >
+   *       Send `Idempotency-Key: <UUID>` (one new UUID per logical order attempt) to make retries safe. The same key with
+   *       the same payload returns the already-created order (response header `Idempotency-Replayed: true`) and creates
+   *       nothing; the same key with a different payload is 409 `IDEMPOTENCY_KEY_CONFLICT`. Keys are scoped to the
+   *       signed-in customer. The header is optional unless ORDER_IDEMPOTENCY_REQUIRED=true (then missing = 422).
    *     tags: [Orders]
    *     security:
    *       - BearerAuth: []
+   *     parameters:
+   *       - in: header
+   *         name: Idempotency-Key
+   *         required: false
+   *         schema: { type: string, format: uuid }
    *     requestBody:
    *       required: true
    *       content:
@@ -198,9 +208,9 @@ export function createOrdersRoutes(
    *       404:
    *         description: Address not found
    *       409:
-   *         description: Cart items unavailable, insufficient stock, or loyalty points unavailable (LOYALTY_POINTS_UNAVAILABLE / INSUFFICIENT_LOYALTY_POINTS)
+   *         description: Cart items unavailable, insufficient stock, loyalty points unavailable (LOYALTY_POINTS_UNAVAILABLE / INSUFFICIENT_LOYALTY_POINTS), or Idempotency-Key reused with a different payload (IDEMPOTENCY_KEY_CONFLICT)
    *       422:
-   *         description: Validation error
+   *         description: Validation error (including a malformed or, when required, missing Idempotency-Key)
    */
   router.post('/', validate({ body: createOrderSchema }), controller.createOrder);
 
