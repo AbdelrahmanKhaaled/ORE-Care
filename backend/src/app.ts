@@ -37,6 +37,7 @@ import { createCartModule } from '@/modules/cart/cart.module.js';
 import { createCatalogModule } from '@/modules/catalog/catalog.module.js';
 import { createCouponsModule } from '@/modules/coupons/coupons.module.js';
 import { createHealthModule } from '@/modules/health/health.module.js';
+import { createLegalModule } from '@/modules/legal/legal.module.js';
 import { createInventoryModule } from '@/modules/inventory/inventory.module.js';
 import { createLoyaltyModule } from '@/modules/loyalty/loyalty.module.js';
 import { createNotificationsModule, type PushNotificationsConfig } from '@/modules/notifications/notifications.module.js';
@@ -217,6 +218,8 @@ export function createApp({
     database: prisma,
   });
 
+  const legalModule = createLegalModule();
+
   const bannersModule = createBannersModule({
     database: prisma,
     auditService: auditModule.service,
@@ -281,6 +284,7 @@ export function createApp({
   apiRouter.use('/products', reviewsModule.productRouter);
   apiRouter.use('/notifications', notificationsModule.router);
   apiRouter.use('/banners', bannersModule.router);
+  apiRouter.use('/legal', legalModule.router);
   apiRouter.use('/admin/erp', erpModule.router);
   apiRouter.use('/admin', adminModule.router);
 
@@ -306,6 +310,7 @@ export function createApp({
     app.use('/api/products', reviewsModule.productRouter);
     app.use('/api/notifications', notificationsModule.router);
     app.use('/api/banners', bannersModule.router);
+    app.use('/api/legal', legalModule.router);
     app.use('/api/admin/erp', erpModule.router);
     app.use('/api/admin', adminModule.router);
   }

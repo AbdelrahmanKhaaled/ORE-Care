@@ -25,6 +25,7 @@
     "create:super-admin": "tsx scripts/create-super-admin.ts",
     "erp:sync": "tsx scripts/erp-sync.ts",
     "cleanup:dummy-catalog": "tsx scripts/cleanup-dummy-catalog.ts",
+    "legal:extract": "tsx scripts/extract-legal-policies.ts",
     "reviews:backfill": "tsx prisma/scripts/backfill-order-reviews.ts",
     "prisma:studio": "prisma studio",
     "postinstall": "prisma generate",

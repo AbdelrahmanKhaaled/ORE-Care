@@ -4442,6 +4442,492 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "17 - Legal",
+      "description": "Public legal policies (privacy, terms, cookies, refund, cancellation, payment, shipping) served from the draft policy document. Shared by the website and the mobile app. Marked DRAFT_PENDING_LEGAL_REVIEW.",
+      "item": [
+        {
+          "name": "List legal policies",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('lists 7 policies', () => pm.expect(json.data.policies).to.have.length(7));",
+                  "pm.test('version 1.1', () => pm.expect(json.data.version).to.eql('1.1'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal"
+              ]
+            },
+            "description": "Purpose\n-------\nIndex of the legal policies: slug, title, version and draft status.\n\nAuthentication\n--------------\nPublic - no token required (request uses **No Auth**).\n\nSource\n------\nServed from the draft document `docs/legal/ORE_Care_Policies_KSA.docx` (status `DRAFT_PENDING_LEGAL_REVIEW`, `legalReviewRequired: true`). Text is verbatim; unresolved `[...]` placeholders are listed in `data.unresolvedPlaceholders` and are never filled in.\n\nLanguage\n--------\n`language=ar|en` (default `ar`). Only Arabic exists: `en` returns the Arabic text with `language: \"ar\"`, `requestedLanguage: \"en\"`, `translationAvailable: false`, `fallback: true`. Any other value -> 422 `VALIDATION_ERROR`.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/legal`\n\nSuccess Response\n----------------\n- 200 - `data`: `{ version, status, legalReviewRequired, availableLanguages, policies: [{ slug, title, language }] }`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get privacy policy",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "pm.test('slug is privacy', () => pm.expect(json.data.slug).to.eql('privacy'));",
+                  "pm.test('draft status is exposed', () => pm.expect(json.data.status).to.eql('DRAFT_PENDING_LEGAL_REVIEW'));",
+                  "pm.test('content is present', () => pm.expect(json.data.content).to.be.a('string').and.not.empty);",
+                  "pm.test('Arabic is served (the only available language)', () => pm.expect(json.data.language).to.eql('ar'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal/privacy?language=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal",
+                "privacy"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "ar"
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nPrivacy policy (section 2).\n\nAuthentication\n--------------\nPublic - no token required (request uses **No Auth**).\n\nSource\n------\nServed from the draft document `docs/legal/ORE_Care_Policies_KSA.docx` (status `DRAFT_PENDING_LEGAL_REVIEW`, `legalReviewRequired: true`). Text is verbatim; unresolved `[...]` placeholders are listed in `data.unresolvedPlaceholders` and are never filled in.\n\nLanguage\n--------\n`language=ar|en` (default `ar`). Only Arabic exists: `en` returns the Arabic text with `language: \"ar\"`, `requestedLanguage: \"en\"`, `translationAvailable: false`, `fallback: true`. Any other value -> 422 `VALIDATION_ERROR`.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/legal/privacy`\n\nQuery Parameters:\n- `language` (optional) - `ar` (default) or `en`.\n\nSuccess Response\n----------------\n- 200 - `data`: `{ slug, title, language, requestedLanguage, translationAvailable, fallback, note, version, lastUpdated, status, legalReviewRequired, derivedFrom, content, sections, unresolvedPlaceholders, source }`.\n\nErrors\n------\n- 404 - unknown slug.\n- 422 `VALIDATION_ERROR` - invalid `language`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get terms policy",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "pm.test('slug is terms', () => pm.expect(json.data.slug).to.eql('terms'));",
+                  "pm.test('draft status is exposed', () => pm.expect(json.data.status).to.eql('DRAFT_PENDING_LEGAL_REVIEW'));",
+                  "pm.test('content is present', () => pm.expect(json.data.content).to.be.a('string').and.not.empty);",
+                  "pm.test('Arabic is served (the only available language)', () => pm.expect(json.data.language).to.eql('ar'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal/terms?language=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal",
+                "terms"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "ar"
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nTerms & conditions (section 6).\n\nAuthentication\n--------------\nPublic - no token required (request uses **No Auth**).\n\nSource\n------\nServed from the draft document `docs/legal/ORE_Care_Policies_KSA.docx` (status `DRAFT_PENDING_LEGAL_REVIEW`, `legalReviewRequired: true`). Text is verbatim; unresolved `[...]` placeholders are listed in `data.unresolvedPlaceholders` and are never filled in.\n\nLanguage\n--------\n`language=ar|en` (default `ar`). Only Arabic exists: `en` returns the Arabic text with `language: \"ar\"`, `requestedLanguage: \"en\"`, `translationAvailable: false`, `fallback: true`. Any other value -> 422 `VALIDATION_ERROR`.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/legal/terms`\n\nQuery Parameters:\n- `language` (optional) - `ar` (default) or `en`.\n\nSuccess Response\n----------------\n- 200 - `data`: `{ slug, title, language, requestedLanguage, translationAvailable, fallback, note, version, lastUpdated, status, legalReviewRequired, derivedFrom, content, sections, unresolvedPlaceholders, source }`.\n\nErrors\n------\n- 404 - unknown slug.\n- 422 `VALIDATION_ERROR` - invalid `language`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get cookies policy",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "pm.test('slug is cookies', () => pm.expect(json.data.slug).to.eql('cookies'));",
+                  "pm.test('draft status is exposed', () => pm.expect(json.data.status).to.eql('DRAFT_PENDING_LEGAL_REVIEW'));",
+                  "pm.test('content is present', () => pm.expect(json.data.content).to.be.a('string').and.not.empty);",
+                  "pm.test('Arabic is served (the only available language)', () => pm.expect(json.data.language).to.eql('ar'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal/cookies?language=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal",
+                "cookies"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "ar"
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nCookie policy (section 2.8 of the privacy policy).\n\nAuthentication\n--------------\nPublic - no token required (request uses **No Auth**).\n\nSource\n------\nServed from the draft document `docs/legal/ORE_Care_Policies_KSA.docx` (status `DRAFT_PENDING_LEGAL_REVIEW`, `legalReviewRequired: true`). Text is verbatim; unresolved `[...]` placeholders are listed in `data.unresolvedPlaceholders` and are never filled in.\n\nLanguage\n--------\n`language=ar|en` (default `ar`). Only Arabic exists: `en` returns the Arabic text with `language: \"ar\"`, `requestedLanguage: \"en\"`, `translationAvailable: false`, `fallback: true`. Any other value -> 422 `VALIDATION_ERROR`.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/legal/cookies`\n\nQuery Parameters:\n- `language` (optional) - `ar` (default) or `en`.\n\nSuccess Response\n----------------\n- 200 - `data`: `{ slug, title, language, requestedLanguage, translationAvailable, fallback, note, version, lastUpdated, status, legalReviewRequired, derivedFrom, content, sections, unresolvedPlaceholders, source }`.\n\nErrors\n------\n- 404 - unknown slug.\n- 422 `VALIDATION_ERROR` - invalid `language`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get refund policy",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "pm.test('slug is refund', () => pm.expect(json.data.slug).to.eql('refund'));",
+                  "pm.test('draft status is exposed', () => pm.expect(json.data.status).to.eql('DRAFT_PENDING_LEGAL_REVIEW'));",
+                  "pm.test('content is present', () => pm.expect(json.data.content).to.be.a('string').and.not.empty);",
+                  "pm.test('Arabic is served (the only available language)', () => pm.expect(json.data.language).to.eql('ar'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal/refund?language=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal",
+                "refund"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "ar"
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nRefund / return policy (section 1).\n\nAuthentication\n--------------\nPublic - no token required (request uses **No Auth**).\n\nSource\n------\nServed from the draft document `docs/legal/ORE_Care_Policies_KSA.docx` (status `DRAFT_PENDING_LEGAL_REVIEW`, `legalReviewRequired: true`). Text is verbatim; unresolved `[...]` placeholders are listed in `data.unresolvedPlaceholders` and are never filled in.\n\nLanguage\n--------\n`language=ar|en` (default `ar`). Only Arabic exists: `en` returns the Arabic text with `language: \"ar\"`, `requestedLanguage: \"en\"`, `translationAvailable: false`, `fallback: true`. Any other value -> 422 `VALIDATION_ERROR`.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/legal/refund`\n\nQuery Parameters:\n- `language` (optional) - `ar` (default) or `en`.\n\nSuccess Response\n----------------\n- 200 - `data`: `{ slug, title, language, requestedLanguage, translationAvailable, fallback, note, version, lastUpdated, status, legalReviewRequired, derivedFrom, content, sections, unresolvedPlaceholders, source }`.\n\nErrors\n------\n- 404 - unknown slug.\n- 422 `VALIDATION_ERROR` - invalid `language`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get cancellation policy",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "pm.test('slug is cancellation', () => pm.expect(json.data.slug).to.eql('cancellation'));",
+                  "pm.test('draft status is exposed', () => pm.expect(json.data.status).to.eql('DRAFT_PENDING_LEGAL_REVIEW'));",
+                  "pm.test('content is present', () => pm.expect(json.data.content).to.be.a('string').and.not.empty);",
+                  "pm.test('Arabic is served (the only available language)', () => pm.expect(json.data.language).to.eql('ar'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal/cancellation?language=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal",
+                "cancellation"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "ar"
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nCancellation policy (section 5).\n\nAuthentication\n--------------\nPublic - no token required (request uses **No Auth**).\n\nSource\n------\nServed from the draft document `docs/legal/ORE_Care_Policies_KSA.docx` (status `DRAFT_PENDING_LEGAL_REVIEW`, `legalReviewRequired: true`). Text is verbatim; unresolved `[...]` placeholders are listed in `data.unresolvedPlaceholders` and are never filled in.\n\nLanguage\n--------\n`language=ar|en` (default `ar`). Only Arabic exists: `en` returns the Arabic text with `language: \"ar\"`, `requestedLanguage: \"en\"`, `translationAvailable: false`, `fallback: true`. Any other value -> 422 `VALIDATION_ERROR`.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/legal/cancellation`\n\nQuery Parameters:\n- `language` (optional) - `ar` (default) or `en`.\n\nSuccess Response\n----------------\n- 200 - `data`: `{ slug, title, language, requestedLanguage, translationAvailable, fallback, note, version, lastUpdated, status, legalReviewRequired, derivedFrom, content, sections, unresolvedPlaceholders, source }`.\n\nErrors\n------\n- 404 - unknown slug.\n- 422 `VALIDATION_ERROR` - invalid `language`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get payment policy",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "pm.test('slug is payment', () => pm.expect(json.data.slug).to.eql('payment'));",
+                  "pm.test('draft status is exposed', () => pm.expect(json.data.status).to.eql('DRAFT_PENDING_LEGAL_REVIEW'));",
+                  "pm.test('content is present', () => pm.expect(json.data.content).to.be.a('string').and.not.empty);",
+                  "pm.test('Arabic is served (the only available language)', () => pm.expect(json.data.language).to.eql('ar'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal/payment?language=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal",
+                "payment"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "ar"
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nPayment policy (section 3).\n\nAuthentication\n--------------\nPublic - no token required (request uses **No Auth**).\n\nSource\n------\nServed from the draft document `docs/legal/ORE_Care_Policies_KSA.docx` (status `DRAFT_PENDING_LEGAL_REVIEW`, `legalReviewRequired: true`). Text is verbatim; unresolved `[...]` placeholders are listed in `data.unresolvedPlaceholders` and are never filled in.\n\nLanguage\n--------\n`language=ar|en` (default `ar`). Only Arabic exists: `en` returns the Arabic text with `language: \"ar\"`, `requestedLanguage: \"en\"`, `translationAvailable: false`, `fallback: true`. Any other value -> 422 `VALIDATION_ERROR`.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/legal/payment`\n\nQuery Parameters:\n- `language` (optional) - `ar` (default) or `en`.\n\nSuccess Response\n----------------\n- 200 - `data`: `{ slug, title, language, requestedLanguage, translationAvailable, fallback, note, version, lastUpdated, status, legalReviewRequired, derivedFrom, content, sections, unresolvedPlaceholders, source }`.\n\nErrors\n------\n- 404 - unknown slug.\n- 422 `VALIDATION_ERROR` - invalid `language`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get shipping policy",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "pm.test('slug is shipping', () => pm.expect(json.data.slug).to.eql('shipping'));",
+                  "pm.test('draft status is exposed', () => pm.expect(json.data.status).to.eql('DRAFT_PENDING_LEGAL_REVIEW'));",
+                  "pm.test('content is present', () => pm.expect(json.data.content).to.be.a('string').and.not.empty);",
+                  "pm.test('Arabic is served (the only available language)', () => pm.expect(json.data.language).to.eql('ar'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal/shipping?language=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal",
+                "shipping"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "ar"
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nShipping & delivery policy (section 4).\n\nAuthentication\n--------------\nPublic - no token required (request uses **No Auth**).\n\nSource\n------\nServed from the draft document `docs/legal/ORE_Care_Policies_KSA.docx` (status `DRAFT_PENDING_LEGAL_REVIEW`, `legalReviewRequired: true`). Text is verbatim; unresolved `[...]` placeholders are listed in `data.unresolvedPlaceholders` and are never filled in.\n\nLanguage\n--------\n`language=ar|en` (default `ar`). Only Arabic exists: `en` returns the Arabic text with `language: \"ar\"`, `requestedLanguage: \"en\"`, `translationAvailable: false`, `fallback: true`. Any other value -> 422 `VALIDATION_ERROR`.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/legal/shipping`\n\nQuery Parameters:\n- `language` (optional) - `ar` (default) or `en`.\n\nSuccess Response\n----------------\n- 200 - `data`: `{ slug, title, language, requestedLanguage, translationAvailable, fallback, note, version, lastUpdated, status, legalReviewRequired, derivedFrom, content, sections, unresolvedPlaceholders, source }`.\n\nErrors\n------\n- 404 - unknown slug.\n- 422 `VALIDATION_ERROR` - invalid `language`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get privacy policy (English request - fallback)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                  "pm.test('slug is privacy', () => pm.expect(json.data.slug).to.eql('privacy'));",
+                  "pm.test('draft status is exposed', () => pm.expect(json.data.status).to.eql('DRAFT_PENDING_LEGAL_REVIEW'));",
+                  "pm.test('content is present', () => pm.expect(json.data.content).to.be.a('string').and.not.empty);",
+                  "pm.test('Arabic is served (the only available language)', () => pm.expect(json.data.language).to.eql('ar'));",
+                  "pm.test('English falls back, nothing translated', () => { pm.expect(json.data.requestedLanguage).to.eql('en'); pm.expect(json.data.translationAvailable).to.eql(false); pm.expect(json.data.fallback).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal/privacy?language=en",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal",
+                "privacy"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "en"
+                }
+              ]
+            },
+            "description": "Purpose\n-------\nShows the documented English behaviour: no English text exists in the source document, so the Arabic text is returned with `translationAvailable: false`.\n\nAuthentication\n--------------\nPublic - no token required (request uses **No Auth**).\n\nSource\n------\nServed from the draft document `docs/legal/ORE_Care_Policies_KSA.docx` (status `DRAFT_PENDING_LEGAL_REVIEW`, `legalReviewRequired: true`). Text is verbatim; unresolved `[...]` placeholders are listed in `data.unresolvedPlaceholders` and are never filled in.\n\nLanguage\n--------\n`language=ar|en` (default `ar`). Only Arabic exists: `en` returns the Arabic text with `language: \"ar\"`, `requestedLanguage: \"en\"`, `translationAvailable: false`, `fallback: true`. Any other value -> 422 `VALIDATION_ERROR`.\n\n",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get policy - invalid language (expect 422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 422', () => pm.response.to.have.status(422));",
+                  "let json = {};",
+                  "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "pm.test('success is false', () => pm.expect(json.success).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal/privacy?language=fr",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal",
+                "privacy"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "fr"
+                }
+              ]
+            },
+            "description": "Negative test: an unsupported `language` is rejected with 422 `VALIDATION_ERROR`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get policy - unknown slug (expect 404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/legal/unknown-policy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "legal",
+                "unknown-policy"
+              ]
+            },
+            "description": "Negative test: a slug outside privacy, terms, cookies, refund, cancellation, payment, shipping returns 404.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ]
 }
