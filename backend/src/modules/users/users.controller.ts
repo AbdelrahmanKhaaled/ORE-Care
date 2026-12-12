@@ -3,6 +3,10 @@ import type { Request, Response } from 'express';
 import { AppError } from '../../common/errors/AppError.js';
 import { getValidated } from '../../common/middlewares/validation.middleware.js';
 import { sendSuccess } from '../../common/utils/response.js';
+import type { AccountDeletionService } from './account-deletion.service.js';
+import { auditContextFromRequest } from '../audit/audit.context.js';
+import type { CancelDeletionInput } from './account-deletion.validation.js';
+import type { DeletionRequestOutcome } from './account-deletion.types.js';
 import type { UsersService } from './users.service.js';
 import type {
   AddressIdParamInput,
@@ -12,7 +16,10 @@ import type {
 } from './users.validation.js';
 
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly accountDeletion?: AccountDeletionService,
+  ) {}
 
   /**
    * Retrieves current authenticated user profile.
@@ -50,9 +57,62 @@ export class UsersController {
       throw AppError.unauthorized('Authentication required');
     }
 
-    const result = await this.usersService.deleteAccount(req.user.id);
-    sendSuccess(res, result, 'Account deleted successfully', 200);
+    if (!this.accountDeletion) {
+      const result = await this.usersService.deleteAccount(req.user.id);
+      sendSuccess(res, result, 'Account deleted successfully', 200);
+      return;
+    }
+    await this.respondToDeletionRequest(req, res);
   };
+
+  /**
+   * Requests deletion of the account: deleted at once when nothing is in flight, otherwise a request is recorded and
+   * the account is kept until the blocking orders are finished.
+   * POST /api/users/me/account-deletion
+   */
+  requestAccountDeletion = async (req: Request, res: Response): Promise<void> => {
+    await this.respondToDeletionRequest(req, res);
+  };
+
+  /** GET /api/users/me/account-deletion */
+  getAccountDeletion = async (req: Request, res: Response): Promise<void> => {
+    const result = await this.deletion().getStatus(this.requireUserId(req), auditContextFromRequest(req));
+    sendSuccess(res, result, 'Account deletion request retrieved successfully', 200);
+  };
+
+  /** POST /api/users/me/account-deletion/cancel */
+  cancelAccountDeletion = async (req: Request, res: Response): Promise<void> => {
+    const body = getValidated<CancelDeletionInput>(req, 'body');
+    const result = await this.deletion().cancel(this.requireUserId(req), body.reason ?? null, auditContextFromRequest(req));
+    sendSuccess(res, result, 'Account deletion request cancelled', 200);
+  };
+
+  private async respondToDeletionRequest(req: Request, res: Response): Promise<void> {
+    const outcome: DeletionRequestOutcome = await this.deletion().requestDeletion(
+      this.requireUserId(req),
+      auditContextFromRequest(req),
+    );
+    if (outcome.deleted) {
+      sendSuccess(res, { deleted: true, deletedAt: outcome.deletedAt }, 'Account deleted successfully', 200);
+      return;
+    }
+    sendSuccess(
+      res,
+      { deleted: false, ...outcome.request },
+      'Account deletion is pending: finish or wait for your active orders, then the request can be processed',
+      202,
+    );
+  }
+
+  private deletion(): AccountDeletionService {
+    if (!this.accountDeletion) throw AppError.internal('Account deletion is not configured');
+    return this.accountDeletion;
+  }
+
+  private requireUserId(req: Request): string {
+    if (!req.user) throw AppError.unauthorized('Authentication required');
+    return req.user.id;
+  }
 
   /**
    * Lists the cities and deliverable areas an address can be created in.

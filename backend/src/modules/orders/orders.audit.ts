@@ -7,6 +7,7 @@ export function orderStatusAuditEntry(
   order: OrderDetailResponse,
   previousStatus: OrderStatus | null,
   note?: string,
+  reasonCode?: string,
 ): AuditEntry {
   return {
     action: order.status === OrderStatus.CANCELLED ? 'ORDER_CANCELLED' : 'ORDER_STATUS_UPDATED',
@@ -18,6 +19,7 @@ export function orderStatusAuditEntry(
       status: order.status,
       orderNumber: order.orderNumber,
       ...(note && { note }),
+      ...(reasonCode && { reasonCode, actorType: 'ADMIN' }),
     },
   };
 }

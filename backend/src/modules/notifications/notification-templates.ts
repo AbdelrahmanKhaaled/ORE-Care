@@ -15,6 +15,11 @@ export const NOTIFICATION_TEMPLATE_KEYS = [
   'ORDER_READY_FOR_PICKUP',
   'ORDER_PICKED_UP',
   'ORDER_CANCELLED',
+  'RETURN_APPROVED',
+  'RETURN_REJECTED',
+  'RETURN_RECEIVED',
+  'REFUND_PAYOUT_DETAILS_NEEDED',
+  'REFUND_SUCCEEDED',
 ] as const;
 
 export type NotificationTemplateKey = (typeof NOTIFICATION_TEMPLATE_KEYS)[number];
@@ -87,6 +92,26 @@ const TEMPLATES: Record<NotificationTemplateKey, Template> = {
   ORDER_CANCELLED: {
     en: { title: 'Order cancelled', body: (x) => `Your order ${p(x, 'orderNumber')} has been cancelled.` },
     ar: { title: 'تم إلغاء طلبك', body: (x) => `تم إلغاء طلبك رقم ${p(x, 'orderNumber')}.` },
+  },
+  RETURN_APPROVED: {
+    en: { title: 'Return approved', body: (x) => `Your return request for order ${p(x, 'orderNumber')} has been approved.` },
+    ar: { title: 'تمت الموافقة على طلب الإرجاع', body: (x) => `تمت الموافقة على طلب الإرجاع الخاص بطلبك رقم ${p(x, 'orderNumber')}.` },
+  },
+  RETURN_REJECTED: {
+    en: { title: 'Return request declined', body: (x) => `Your return request for order ${p(x, 'orderNumber')} could not be accepted.` },
+    ar: { title: 'تعذّر قبول طلب الإرجاع', body: (x) => `تعذّر قبول طلب الإرجاع الخاص بطلبك رقم ${p(x, 'orderNumber')}.` },
+  },
+  RETURN_RECEIVED: {
+    en: { title: 'Return received', body: (x) => `We received the returned items of order ${p(x, 'orderNumber')}.` },
+    ar: { title: 'تم استلام المرتجع', body: (x) => `استلمنا المنتجات المرتجعة من طلبك رقم ${p(x, 'orderNumber')}.` },
+  },
+  REFUND_PAYOUT_DETAILS_NEEDED: {
+    en: { title: 'Refund details needed', body: (x) => `Please add your refund payout details for order ${p(x, 'orderNumber')} so we can send your refund.` },
+    ar: { title: 'نحتاج بيانات الاسترداد', body: (x) => `يرجى إضافة بيانات استلام المبلغ المسترد لطلبك رقم ${p(x, 'orderNumber')} حتى نتمكن من إرساله إليك.` },
+  },
+  REFUND_SUCCEEDED: {
+    en: { title: 'Refund sent', body: (x) => `Your refund for order ${p(x, 'orderNumber')} has been sent.` },
+    ar: { title: 'تم إرسال المبلغ المسترد', body: (x) => `تم إرسال المبلغ المسترد الخاص بطلبك رقم ${p(x, 'orderNumber')}.` },
   },
 };
 

@@ -44,6 +44,14 @@ export interface AccountDeletionSummary {
   notificationsRemoved: number;
 }
 
+/** Callbacks run inside the deletion transaction (account-deletion workflow). Absent: behaviour is unchanged. */
+export interface AccountDeletionHooks {
+  /** After the account row is claimed and before anything is removed; throw to abort and roll back. */
+  afterClaim?: (tx: Prisma.TransactionClient) => Promise<void>;
+  /** After all personal data is removed; used to record the request as completed atomically. */
+  beforeCommit?: (tx: Prisma.TransactionClient) => Promise<void>;
+}
+
 export class UsersRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -339,6 +347,7 @@ export class UsersRepository {
     originalPhoneE164: string,
     identity: AnonymizedIdentity,
     deletedAt: Date,
+    hooks: AccountDeletionHooks = {},
   ): Promise<AccountDeletionSummary | null> {
     return this.prisma.$transaction(async (tx) => {
       // Claims the deletion: a concurrent or repeated request finds deletedAt already set and changes nothing.
@@ -358,6 +367,9 @@ export class UsersRepository {
       });
       if (claimed.count === 0) return null;
 
+      // Runs inside the transaction, after the user row is locked: a hook that throws rolls the whole deletion back.
+      await hooks.afterClaim?.(tx);
+
       // Biometric sign-in keys first (their challenges cascade): this locks them in the same order as a biometric
       // sign-in (user row, then credential), so a sign-in racing the deletion either finishes first or finds nothing.
       await tx.biometricCredential.deleteMany({ where: { userId } });
@@ -376,6 +388,8 @@ export class UsersRepository {
       await tx.skinProfile.deleteMany({ where: { userId } });
       await tx.aiAnalysisSession.deleteMany({ where: { userId } });
       await tx.skinQuestionnaireResponse.deleteMany({ where: { userId } });
+
+      await hooks.beforeCommit?.(tx);
 
       return {
         refreshTokensRemoved: refreshTokens.count,

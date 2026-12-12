@@ -3,6 +3,7 @@ import { Router, type RequestHandler } from 'express';
 import { authenticate as defaultAuthenticate } from '../../common/middlewares/auth.middleware.js';
 import { validate } from '../../common/middlewares/validation.middleware.js';
 import type { UsersController } from './users.controller.js';
+import { cancelDeletionBodySchema } from './account-deletion.validation.js';
 import {
   addressIdParamSchema,
   createAddressSchema,
@@ -105,6 +106,56 @@ export function createUsersRoutes(
    *         description: Administrator account
    */
   router.delete('/me', controller.deleteAccount);
+
+  /**
+   * @openapi
+   * /users/me/account-deletion:
+   *   post:
+   *     summary: Request deletion of the current account
+   *     description: >
+   *       Deletes the account at once when the customer has no blocking orders (200). Otherwise a request with status
+   *       BLOCKED_BY_ACTIVE_ORDERS is recorded (202) and the account is kept. The user is always the token owner.
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: Account deleted
+   *       202:
+   *         description: Deletion request recorded, blocked by active orders
+   *       403:
+   *         description: Administrator account
+   *   get:
+   *     summary: Status of the current account deletion request
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: Latest account deletion request
+   *       404:
+   *         description: No request exists
+   */
+  router.post('/me/account-deletion', controller.requestAccountDeletion);
+  router.get('/me/account-deletion', controller.getAccountDeletion);
+
+  /**
+   * @openapi
+   * /users/me/account-deletion/cancel:
+   *   post:
+   *     summary: Cancel the open account deletion request
+   *     tags: [Users]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: Request cancelled
+   *       404:
+   *         description: No request exists
+   *       409:
+   *         description: The request is already resolved
+   */
+  router.post('/me/account-deletion/cancel', validate({ body: cancelDeletionBodySchema }), controller.cancelAccountDeletion);
 
   /**
    * @openapi

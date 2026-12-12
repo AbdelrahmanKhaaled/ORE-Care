@@ -15,6 +15,8 @@ interface State {
   webhookEvents: Row[];
   shipments: Row[];
   returns: Row[];
+  returnHistory: Row[];
+  refunds: Row[];
   loyaltyAccounts: Row[];
   loyaltyTransactions: Row[];
   users: Row[];
@@ -124,7 +126,7 @@ const uniqueViolation = (constraint: string) =>
 
 export function createInMemoryOrdersPrisma() {
   const state: State = {
-    branches: [], pickups: [], erpSubmissions: [], webhookEvents: [], shipments: [], returns: [],
+    branches: [], pickups: [], erpSubmissions: [], webhookEvents: [], shipments: [], returns: [], returnHistory: [], refunds: [],
     loyaltyAccounts: [],
     loyaltyTransactions: [],
     users: [],
@@ -259,7 +261,7 @@ export function createInMemoryOrdersPrisma() {
       .filter((p) => p.orderId === order.id)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
       .slice(0, 1)
-      .map((p) => ({ method: p.method, status: p.status, amount: p.amount, paidAt: p.paidAt })),
+      .map((p) => ({ id: p.id, method: p.method, status: p.status, amount: p.amount, paidAt: p.paidAt })),
     statusHistory: state.statusHistory
       .filter((h) => h.orderId === order.id)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
@@ -373,6 +375,25 @@ export function createInMemoryOrdersPrisma() {
       const found = rows.filter((row) => matchesWhere(row, where)); found.forEach((row) => applyUpdate(row, data)); return { count: found.length };
     }),
   });
+
+  const returnDetail = (r: Row) => {
+    const order = byId(state.orders, r.orderId) as Row;
+    return {
+      ...r,
+      order: { id: order.id, orderNumber: order.orderNumber, userId: order.userId, customerName: order.customerName ?? null, customerPhone: order.customerPhone ?? null,
+        status: order.status, currency: order.currency ?? 'SAR', totalAmount: order.totalAmount, completedAt: order.completedAt ?? null, items: [] },
+      shipment: state.shipments.find((x) => x.id === r.shipmentId) ?? null,
+      history: state.returnHistory.filter((h) => h.returnRequestId === r.id).sort((a, b) => a.createdAt - b.createdAt)
+        .map((h) => ({ fromStatus: h.fromStatus, toStatus: h.toStatus, note: h.note, changedBy: h.changedBy, createdAt: h.createdAt })),
+      refund: state.refunds.find((f) => f.returnRequestId === r.id) ?? null,
+    };
+  };
+  const refundDetail = (f: Row) => {
+    const order = byId(state.orders, f.orderId) as Row;
+    const ret = state.returns.find((r) => r.id === f.returnRequestId);
+    return { ...f, order: { id: order.id, orderNumber: order.orderNumber, userId: order.userId, customerName: order.customerName ?? null },
+      returnRequest: ret ? { id: ret.id, status: ret.status, reasonCode: ret.reasonCode, resolution: ret.resolution } : null };
+  };
 
   const transactionContext = new AsyncLocalStorage<boolean>();
   let transactionQueue: Promise<void> = Promise.resolve();
@@ -692,7 +713,7 @@ export function createInMemoryOrdersPrisma() {
         return { id: data.id };
       }),
       updateMany: vi.fn(async ({ where, data }) => {
-        const rows = state.payments.filter((p) => p.orderId === where.orderId && p.status === where.status);
+        const rows = state.payments.filter((p) => (where.orderId === undefined || p.orderId === where.orderId) && (where.id === undefined || p.id === where.id) && p.status === where.status);
         rows.forEach((p) => Object.assign(p, data));
         return { count: rows.length };
       }),
@@ -897,6 +918,58 @@ export function createInMemoryOrdersPrisma() {
       updateMany: vi.fn(async ({ where, data }) => {
         const rows = state.coupons.filter((c) => matchesWhere(c, where));
         rows.forEach((c) => applyUpdate(c, { ...data, updatedAt: tick() }));
+        return { count: rows.length };
+      }),
+    },
+    returnRequest: {
+      create: vi.fn(async ({ data }) => {
+        if (state.returns.some((r) => r.orderId === data.orderId)) throw uniqueViolation('uq_return_requests_order_id');
+        if (state.returns.some((r) => r.shipmentId === data.shipmentId)) throw uniqueViolation('uq_return_requests_shipment_id');
+        const row = { reviewNote: null, reviewedBy: null, reviewedAt: null, operationStatus: 'PENDING', lastError: null, restockRequested: false,
+          restockRecordedAt: null, returnedAt: null, createdAt: tick(), updatedAt: tick(), status: 'PENDING', ...data };
+        state.returns.push(row);
+        return { id: row.id };
+      }),
+      findUnique: vi.fn(async ({ where }) => {
+        const row = state.returns.find((r) => (where.id ? r.id === where.id : r.orderId === where.orderId));
+        return row ? returnDetail(row) : null;
+      }),
+      findMany: vi.fn(async ({ where, skip = 0, take = 100 }) =>
+        state.returns.filter((r) => matchesWhere(r, where)).sort((a, b) => b.createdAt - a.createdAt).slice(skip, skip + take).map(returnDetail)),
+      count: vi.fn(async ({ where } = {}) => state.returns.filter((r) => matchesWhere(r, where)).length),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const rows = state.returns.filter((r) => matchesWhere(r, where));
+        rows.forEach((r) => { applyUpdate(r, data); r.updatedAt = tick(); });
+        return { count: rows.length };
+      }),
+      update: vi.fn(async ({ where, data }) => {
+        const row = state.returns.find((r) => r.id === where.id);
+        if (!row) throw new Error('Not found');
+        applyUpdate(row, data); return { id: row.id };
+      }),
+    },
+    returnStatusHistory: {
+      create: vi.fn(async ({ data }) => { state.returnHistory.push({ note: null, fromStatus: null, createdAt: tick(), ...data }); return { id: data.id }; }),
+    },
+    refund: {
+      create: vi.fn(async ({ data }) => {
+        if (state.refunds.some((r) => r.orderId === data.orderId)) throw uniqueViolation('uq_refunds_order_id');
+        if (data.returnRequestId && state.refunds.some((r) => r.returnRequestId === data.returnRequestId)) throw uniqueViolation('uq_refunds_return_request_id');
+        const row = { payoutMethod: null, payoutDestination: null, payoutMask: null, provider: null, providerReference: null, payoutReference: null,
+          attempts: 0, lastError: null, processedBy: null, processedAt: null, createdAt: tick(), updatedAt: tick(), ...data };
+        state.refunds.push(row);
+        return { id: row.id };
+      }),
+      findUnique: vi.fn(async ({ where }) => {
+        const row = state.refunds.find((r) => (where.id ? r.id === where.id : r.orderId === where.orderId));
+        return row ? refundDetail(row) : null;
+      }),
+      findMany: vi.fn(async ({ where, skip = 0, take = 100 }) =>
+        state.refunds.filter((r) => matchesWhere(r, where)).sort((a, b) => b.createdAt - a.createdAt).slice(skip, skip + take).map(refundDetail)),
+      count: vi.fn(async ({ where } = {}) => state.refunds.filter((r) => matchesWhere(r, where)).length),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const rows = state.refunds.filter((r) => matchesWhere(r, where));
+        rows.forEach((r) => { applyUpdate(r, data); r.updatedAt = tick(); });
         return { count: rows.length };
       }),
     },

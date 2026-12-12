@@ -2,11 +2,10 @@ import crypto from 'node:crypto';
 
 import type { Express } from 'express';
 import request from 'supertest';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '@/app.js';
 import { generateAccessToken } from '@/common/utils/jwt.js';
-import { hashPasswordSync } from '@/common/utils/password.js';
 import { generateUuidV7 } from '@/common/utils/uuid.js';
 import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
@@ -15,129 +14,7 @@ import { hashDeviceToken } from '@/modules/notifications/device-tokens.repositor
 import { createUsersModule } from '@/modules/users/users.module.js';
 import { DELETED_USER_NAME, deletedPhonePlaceholder } from '@/modules/users/users.service.js';
 
-import { createBiometricModels } from '../../helpers/fake-biometric.js';
-import { createDeviceTokenModel, type DeviceTokenRow } from '../../helpers/fake-push.js';
-
-type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-
-const PASSWORD = 'Glow2026';
-
-/** In-memory Prisma covering auth, users, device tokens, biometric keys and the tables account deletion touches. */
-function createAccountPrisma() {
-  const users: Row[] = [];
-  const profiles: Row[] = [];
-  const refreshTokens: Row[] = [];
-  const deviceTokens: DeviceTokenRow[] = [];
-  const otps: Row[] = [];
-  const orders: Row[] = [];
-  const loyaltyAccounts: Row[] = [];
-  const personal: Record<string, Row[]> = {
-    address: [], cart: [], wishlistItem: [], notification: [], routine: [], skinProfile: [],
-    aiAnalysisSession: [], skinQuestionnaireResponse: [],
-  };
-
-  const whereMatches = (row: Row, where: Row = {}): boolean =>
-    Object.entries(where).every(([key, condition]) => {
-      if (key === 'OR') return (condition as Row[]).some((w) => whereMatches(row, w));
-      return row[key] === condition;
-    });
-  const deleteWhere = (rows: Row[], where: Row) => {
-    const removed = rows.filter((row) => whereMatches(row, where));
-    for (const row of removed) rows.splice(rows.indexOf(row), 1);
-    return { count: removed.length };
-  };
-  const withProfile = (user: Row | undefined) =>
-    user ? { ...user, profile: profiles.find((p) => p.userId === user.id) ?? null } : null;
-  const biometric = createBiometricModels((userId) => withProfile(users.find((u) => u.id === userId)));
-
-  const db: Row = {
-    $queryRaw: vi.fn().mockResolvedValue([{ 1: 1 }]),
-    user: {
-      findUnique: vi.fn(async ({ where }: Row) => {
-        const user = users.find((u) =>
-          (where.id && u.id === where.id) || (where.phoneE164 && u.phoneE164 === where.phoneE164) || (where.email && u.email === where.email));
-        return withProfile(user);
-      }),
-      update: vi.fn(async ({ where, data }: Row) => {
-        const user = users.find((u) => u.id === where.id);
-        if (!user) throw new Error('not found');
-        Object.assign(user, data, { updatedAt: new Date() });
-        return withProfile(user);
-      }),
-      updateMany: vi.fn(async ({ where, data }: Row) => {
-        const rows = users.filter((u) => u.id === where.id && (where.deletedAt !== null || u.deletedAt === null));
-        rows.forEach((u) => Object.assign(u, data, { updatedAt: new Date() }));
-        return { count: rows.length };
-      }),
-    },
-    userProfile: { deleteMany: vi.fn(async ({ where }: Row) => deleteWhere(profiles, where)) },
-    refreshToken: {
-      create: vi.fn(async ({ data }: Row) => {
-        const { user, ...rest } = data;
-        const row = { revokedAt: null, replacedById: null, createdAt: new Date(), ...rest, userId: user.connect.id };
-        refreshTokens.push(row);
-        return { ...row };
-      }),
-      findUnique: vi.fn(async ({ where }: Row) => {
-        const row = refreshTokens.find((t) => t.tokenHash === where.tokenHash);
-        return row ? { ...row, user: users.find((u) => u.id === row.userId) } : null;
-      }),
-      update: vi.fn(async ({ where, data }: Row) => {
-        const row = refreshTokens.find((t) => t.id === where.id)!;
-        Object.assign(row, data);
-        return { ...row };
-      }),
-      // A single conditional UPDATE: every `where` field must match (null = IS NULL).
-      updateMany: vi.fn(async ({ where, data }: Row) => {
-        const rows = refreshTokens.filter((t) =>
-          Object.entries(where as Row).every(([key, value]) => (value === null ? t[key] === null || t[key] === undefined : t[key] === value)));
-        rows.forEach((t) => Object.assign(t, data));
-        return { count: rows.length };
-      }),
-      deleteMany: vi.fn(async ({ where }: Row) => deleteWhere(refreshTokens, where)),
-    },
-    deviceToken: createDeviceTokenModel(users as never, deviceTokens).model,
-    biometricCredential: biometric.biometricCredential,
-    biometricChallenge: biometric.biometricChallenge,
-    otpVerification: {
-      deleteMany: vi.fn(async ({ where }: Row) => deleteWhere(otps, where)),
-      updateMany: vi.fn(async () => ({ count: 0 })),
-      create: vi.fn(async ({ data }: Row) => {
-        otps.push({ ...data });
-        return { ...data };
-      }),
-    },
-    ...Object.fromEntries(Object.entries(personal).map(([name, rows]) => [name, { deleteMany: vi.fn(async ({ where }: Row) => deleteWhere(rows, where)) }])),
-  };
-  db.$transaction = vi.fn(async (work: ((tx: Row) => Promise<unknown>) | Promise<unknown>[]) =>
-    Array.isArray(work) ? Promise.all(work) : work(db));
-
-  return { db, users, profiles, refreshTokens, deviceTokens, otps, orders, loyaltyAccounts, personal, biometric };
-}
-
-type AccountDb = ReturnType<typeof createAccountPrisma>;
-
-function seedCustomer(store: AccountDb, phoneE164: string, fullName = 'Sara Ahmed') {
-  const id = generateUuidV7();
-  const now = new Date();
-  store.users.push({
-    id, fullName, phoneCountryCode: '966', phoneNumber: phoneE164.slice(4), phoneE164, email: `${id.slice(0, 8)}@example.com`,
-    passwordHash: hashPasswordSync(PASSWORD), role: 'CUSTOMER', status: 'ACTIVE', phoneVerifiedAt: now,
-    termsAcceptedAt: now, lastLoginAt: null, createdAt: now, updatedAt: now, deletedAt: null,
-  });
-  store.profiles.push({ userId: id, avatarUrl: 'https://cdn.example.com/a.png', gender: 'FEMALE' });
-  store.personal.address!.push({ id: generateUuidV7(), userId: id, street: 'King Fahd Rd', recipientPhone: phoneE164 });
-  store.personal.cart!.push({ id: generateUuidV7(), userId: id });
-  store.personal.wishlistItem!.push({ id: generateUuidV7(), userId: id });
-  store.personal.notification!.push({ id: generateUuidV7(), userId: id, title: 'Order received' });
-  store.personal.skinQuestionnaireResponse!.push({ id: generateUuidV7(), userId: id });
-  store.personal.aiAnalysisSession!.push({ id: generateUuidV7(), userId: id });
-  store.otps.push({ id: generateUuidV7(), userId: null, phoneE164, purpose: 'REGISTRATION' });
-  // Historical records owned by the account (not touched by deletion).
-  store.orders.push({ id: generateUuidV7(), userId: id, orderNumber: `ORE-${id.slice(-6)}`, customerName: fullName, customerPhone: phoneE164 });
-  store.loyaltyAccounts.push({ userId: id, balance: 120 });
-  return id;
-}
+import { type AccountDb, createAccountPrisma, PASSWORD, seedCustomer } from '../../helpers/fake-account.js';
 
 describe('Account deletion (DELETE /users/me, DELETE /auth/me)', () => {
   let store: AccountDb;

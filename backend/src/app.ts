@@ -151,6 +151,7 @@ export function createApp({
 
   const usersModule = createUsersModule({
     database: prisma,
+    auditService: auditModule.service,
   });
 
   const catalogModule = createCatalogModule({
@@ -235,6 +236,7 @@ export function createApp({
     loyaltyService: loyaltyModule.service,
     couponsService: couponsModule.service,
     bannersService: bannersModule.service,
+    accountDeletionService: usersModule.accountDeletion,
     uploads: { directory: config.UPLOADS_DIR, publicBaseUrl: config.PUBLIC_BASE_URL },
   });
 

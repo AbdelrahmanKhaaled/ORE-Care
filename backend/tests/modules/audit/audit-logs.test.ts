@@ -506,7 +506,7 @@ describe('Admin audit logs', () => {
       const res = await request(app)
         .patch(`/api/admin/orders/${orderId}/status`)
         .set(bearer(superAdmin.token))
-        .send({ status: 'CANCELLED', note: 'Customer unreachable' });
+        .send({ status: 'CANCELLED', reasonCode: 'CUSTOMER_UNREACHABLE', note: 'Customer unreachable' });
 
       expect(res.status).toBe(200);
       expect(written).toEqual([
@@ -517,7 +517,7 @@ describe('Admin audit logs', () => {
           entityType: 'Order',
           entityId: orderId,
           oldValue: { status: 'PENDING' },
-          newValue: { status: 'CANCELLED', orderNumber: 'ORE-20260930-AAAA1111', note: 'Customer unreachable' },
+          newValue: { status: 'CANCELLED', orderNumber: 'ORE-20260930-AAAA1111', note: 'Customer unreachable', reasonCode: 'CUSTOMER_UNREACHABLE', actorType: 'ADMIN' },
         }),
       ]);
     });

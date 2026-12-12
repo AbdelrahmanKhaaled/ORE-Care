@@ -39,7 +39,7 @@ describe('outgoing order.cancelled', () => {
   const order = () => db.state.orders[0]!;
   const submission = () => db.state.erpSubmissions[0]!;
   const adminCancel = (id: string, note = 'Customer asked by phone') =>
-    request(app).patch(`/api/admin/orders/${id}/status`).set(auth(admin.token)).send({ status: 'CANCELLED', note });
+    request(app).patch(`/api/admin/orders/${id}/status`).set(auth(admin.token)).send({ status: 'CANCELLED', reasonCode: 'CUSTOMER_REQUEST', note });
 
   const confirmedOrder = async () => {
     const { body } = await request(app).post('/api/orders').set(auth(customer.token)).send({ fulfillmentType: 'PICKUP' });
@@ -149,10 +149,12 @@ describe('outgoing order.cancelled', () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
-  it('customers still cannot cancel an order INBUCO accepted', async () => {
+  it('a customer cancelling an order INBUCO accepted goes through the same INBUCO cancellation, once', async () => {
     const id = await confirmedOrder();
-    expect((await request(app).delete(`/api/orders/${id}`).set(auth(customer.token))).status).toBe(409);
-    expect(cancelCalls()).toHaveLength(0);
+    const res = await request(app).post(`/api/orders/${id}/cancel`).set(auth(customer.token)).send({});
+    expect(res.status).toBe(200);
+    expect(cancelCalls()).toHaveLength(1);
+    expect(order()).toMatchObject({ status: 'CANCELLED', cancelReasonCode: 'CUSTOMER_REQUEST' });
   });
 
   it("a later inbound order.cancelled from INBUCO is a no-op (already cancelled)", async () => {

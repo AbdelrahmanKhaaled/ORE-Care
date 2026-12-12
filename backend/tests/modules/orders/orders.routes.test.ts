@@ -362,14 +362,24 @@ describe('Orders Module Integration Tests', () => {
       expect(stockOf(productB)).toBe(5);
     });
 
-    it('cannot cancel a CONFIRMED order', async () => {
+    it('cancels a CONFIRMED order before it leaves the store (policy 5.1)', async () => {
       const order = await placeDefaultOrder();
       await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
 
       const res = await request(app).delete(`/api/orders/${order.id}`).set(auth(customer.token));
 
-      expect(res.status).toBe(409);
-      expect(db.state.orders[0]?.status).toBe('CONFIRMED');
+      expect(res.status).toBe(200);
+      expect(db.state.orders[0]?.status).toBe('CANCELLED');
+    });
+
+    it('cannot cancel an order that has left the store (READY_FOR_PICKUP / OUT_FOR_DELIVERY)', async () => {
+      const order = await placeDefaultOrder();
+      for (const status of ['READY_FOR_PICKUP', 'OUT_FOR_DELIVERY']) {
+        (db.state.orders[0] as Row).status = status;
+        const res = await request(app).delete(`/api/orders/${order.id}`).set(auth(customer.token));
+        expect(res.status).toBe(409);
+        expect(db.state.orders[0]?.status).toBe(status);
+      }
     });
 
     it('admin cancels any PENDING order with a reason and releases the reservation', async () => {
@@ -391,13 +401,13 @@ describe('Orders Module Integration Tests', () => {
       expect(stockOf(productA)).toBe(10);
     });
 
-    it('admin cannot cancel a CONFIRMED order (409)', async () => {
+    it('admin cannot cancel an order that is OUT_FOR_DELIVERY (409)', async () => {
       const order = await placeDefaultOrder();
-      await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
+      (db.state.orders[0] as Row).status = 'OUT_FOR_DELIVERY';
       const { service } = createOrdersModule({ integration: { async confirm() {}, async ensureShipment() {} }, database: db as unknown as PrismaClient });
 
       await expect(service.cancelOrderAsAdmin(admin.id, order.id)).rejects.toMatchObject({ statusCode: 409 });
-      expect(db.state.orders[0]?.status).toBe('CONFIRMED');
+      expect(db.state.orders[0]?.status).toBe('OUT_FOR_DELIVERY');
     });
   });
 
@@ -449,13 +459,15 @@ describe('Orders Module Integration Tests', () => {
       }
     });
 
-    it('reports canCancel only while the order is PENDING', async () => {
+    it('reports canCancel only until the order leaves the store', async () => {
       const order = await placeDefaultOrder();
       expect(order).toMatchObject({ canCancel: true, canReview: false, review: null });
 
-      setStatus(order.id, OrderStatus.CONFIRMED);
-      const confirmed = await request(app).get(`/api/orders/${order.id}`).set(auth(customer.token));
-      expect(confirmed.body.data.canCancel).toBe(false);
+      setStatus(order.id, OrderStatus.PREPARING);
+      expect((await request(app).get(`/api/orders/${order.id}`).set(auth(customer.token))).body.data.canCancel).toBe(true);
+      setStatus(order.id, OrderStatus.OUT_FOR_DELIVERY);
+      const away = await request(app).get(`/api/orders/${order.id}`).set(auth(customer.token));
+      expect(away.body.data.canCancel).toBe(false);
       const cancel = await request(app).delete(`/api/orders/${order.id}`).set(auth(customer.token));
       expect(cancel.status).toBe(409);
     });
@@ -985,14 +997,19 @@ describe('Orders Module Integration Tests', () => {
       });
     });
 
-    it('does not audit rejected transitions or customer cancellations', async () => {
+    it('audits a customer cancellation once and never audits rejected transitions', async () => {
       const order = await placeDefaultOrder();
       await request(app).patch(`/api/orders/${order.id}/status`).set(auth(admin.token)).send({ status: 'DELIVERED' }).expect(409);
       await request(app).patch(`/api/orders/${generateUuidV7()}/confirm`).set(auth(admin.token)).expect(404);
       await request(app).delete(`/api/orders/${order.id}`).set(auth(customer.token)).expect(200);
       await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token)).expect(409);
+      await request(app).delete(`/api/orders/${order.id}`).set(auth(customer.token)).expect(409);
 
-      expect(db.auditLogs).toHaveLength(0);
+      expect(db.auditLogs).toHaveLength(1);
+      expect(db.auditLogs[0]).toMatchObject({
+        action: 'ORDER_CANCELLED',
+        newValue: { status: 'CANCELLED', actorType: 'CUSTOMER', reasonCode: 'CUSTOMER_REQUEST', refundRequired: false },
+      });
     });
 
     it('keeps the confirmation when the audit write fails', async () => {

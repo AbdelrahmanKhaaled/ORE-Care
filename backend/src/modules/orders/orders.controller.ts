@@ -11,6 +11,7 @@ import { orderStatusAuditEntry, previousStatusOf } from './orders.audit.js';
 import type { OrderActor, OrdersService } from './orders.service.js';
 import type {
   AdminOrderListQueryInput,
+  CancelOrderBodyInput,
   CreateOrderBodyInput,
   CreateOrderReviewBodyInput,
   OrderIdParamInput,
@@ -74,14 +75,33 @@ export class OrdersController {
   };
 
   /**
-   * Cancels the current user's pending order.
-   * DELETE /api/orders/:id
+   * Cancels the current user's order before it leaves the store (policy 5.1).
+   * POST /api/orders/:id/cancel  (body: optional reasonCode / reason; optional Idempotency-Key header)
+   * DELETE /api/orders/:id        (same cancellation without a body; kept for existing clients)
    */
   cancelOrder = async (req: Request, res: Response): Promise<void> => {
     const actor = this.requireActor(req);
     const params = getValidated<OrderIdParamInput>(req, 'params');
-    const result = await this.ordersService.cancelOrder(actor.id, params.id);
-    sendSuccess(res, result, 'Order cancelled successfully', 200);
+    const body = req.method === 'POST' ? getValidated<CancelOrderBodyInput>(req, 'body') : {};
+    // Validated after the body, so a malformed request never reaches (or consumes) an idempotency key.
+    const key = parseIdempotencyKey(req.get(IDEMPOTENCY_KEY_HEADER), false);
+    const { order, replayed } = await this.ordersService.cancelOrder(actor.id, params.id, body, key);
+    if (key) res.setHeader('Idempotency-Replayed', String(replayed));
+    if (!replayed) {
+      await this.auditService.log({
+        ...auditContextFromRequest(req),
+        ...orderStatusAuditEntry(order, previousStatusOf(order), order.cancellation?.reason ?? undefined),
+        newValue: {
+          status: order.status,
+          orderNumber: order.orderNumber,
+          actorType: 'CUSTOMER',
+          reasonCode: order.cancellation?.reasonCode ?? null,
+          reason: order.cancellation?.reason ?? null,
+          refundRequired: order.cancellation?.refundRequired ?? false,
+        },
+      });
+    }
+    sendSuccess(res, order, 'Order cancelled successfully', 200);
   };
 
   confirmReceipt = async (req: Request, res: Response): Promise<void> => {

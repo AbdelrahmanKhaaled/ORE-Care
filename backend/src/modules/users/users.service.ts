@@ -12,6 +12,7 @@ import type {
   UserProfileResponse,
 } from './users.types.js';
 import type {
+  AccountDeletionHooks,
   AddressWithArea,
   UsersRepository,
   UserWithProfileAndArea,
@@ -110,7 +111,7 @@ export class UsersService {
    * Personal data is removed, the account row is anonymized, all sessions and push device tokens are removed;
    * orders and their financial/loyalty/coupon records are kept for business and legal retention.
    */
-  async deleteAccount(userId: string): Promise<AccountDeletionResponse> {
+  async deleteAccount(userId: string, hooks?: AccountDeletionHooks): Promise<AccountDeletionResponse> {
     const user = await this.usersRepository.getUserById(userId);
     if (!user) {
       throw AppError.notFound('User not found');
@@ -133,6 +134,7 @@ export class UsersService {
         passwordHash: `deleted:${crypto.randomBytes(16).toString('hex')}`,
       },
       deletedAt,
+      hooks,
     );
 
     if (!summary) {

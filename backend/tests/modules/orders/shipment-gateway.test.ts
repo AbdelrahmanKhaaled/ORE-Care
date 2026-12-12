@@ -73,7 +73,7 @@ describe('Logestechs shipment gateway', () => {
   };
   const act = (id: string, path = '', body?: object, token = admin.token) =>
     request(app).post(`/api/orders/${id}/shipment${path}`).set(auth(token)).send(body);
-  const adminCancel = (id: string) => request(app).patch(`/api/admin/orders/${id}/status`).set(auth(admin.token)).send({ status: 'CANCELLED', note: 'Customer asked' });
+  const adminCancel = (id: string) => request(app).patch(`/api/admin/orders/${id}/status`).set(auth(admin.token)).send({ status: 'CANCELLED', reasonCode: 'CUSTOMER_REQUEST', note: 'Customer asked' });
   const setStatus = (id: string, next: string) => request(app).patch(`/api/orders/${id}/status`).set(auth(admin.token)).send({ status: next });
 
   /** Delivery order -> quote -> confirm (INBUCO PROCESSED), still waiting for INBUCO's order.confirmed. */

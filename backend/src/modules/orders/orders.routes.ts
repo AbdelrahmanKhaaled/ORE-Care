@@ -11,6 +11,7 @@ import {
   orderIdParamSchema,
   orderListQuerySchema,
   pickupConfigurationSchema,
+  cancelOrderSchema,
   updateOrderStatusSchema,
 } from './orders.validation.js';
 
@@ -321,27 +322,53 @@ export function createOrdersRoutes(
 
   /**
    * @openapi
-   * /orders/{id}:
-   *   delete:
-   *     summary: Cancel the current user's PENDING order
+   * /orders/{id}/cancel:
+   *   post:
+   *     summary: Cancel the current user's order before it leaves the store (PENDING, CONFIRMED, PREPARING)
+   *     description: >
+   *       Policy 5.1: free cancellation before the order is handed over. Stock, loyalty points and coupon use are given
+   *       back; nothing is refunded by this call (cash on delivery: nothing was collected). Optional `Idempotency-Key`
+   *       header (UUID): a retry returns the cancelled order with `Idempotency-Replayed: true` and changes nothing.
    *     tags: [Orders]
    *     security:
    *       - BearerAuth: []
    *     parameters:
-   *       - in: path
-   *         name: id
-   *         required: true
-   *         schema: { type: string, format: uuid }
+   *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+   *       - { in: header, name: Idempotency-Key, required: false, schema: { type: string, format: uuid } }
+   *     requestBody:
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             properties:
+   *               reasonCode: { type: string, enum: [CUSTOMER_REQUEST] }
+   *               reason: { type: string, maxLength: 255 }
    *     responses:
    *       200:
    *         description: Order cancelled
-   *       401:
-   *         description: Unauthorized
+   *       404:
+   *         description: Order not found (or not yours)
+   *       409:
+   *         description: Already cancelled, left the store, completed, changed concurrently, or Idempotency-Key reused with another payload
+   *       422:
+   *         description: Invalid body (unknown fields such as userId/status are rejected) or Idempotency-Key
+   * /orders/{id}:
+   *   delete:
+   *     summary: Same cancellation as POST /orders/{id}/cancel, without a body (kept for existing clients)
+   *     tags: [Orders]
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+   *     responses:
+   *       200:
+   *         description: Order cancelled
    *       404:
    *         description: Order not found
    *       409:
-   *         description: Order is not PENDING
+   *         description: Order cannot be cancelled
    */
+  router.post('/:id/cancel', validate({ params: orderIdParamSchema, body: cancelOrderSchema }), controller.cancelOrder);
   router.delete('/:id', validate({ params: orderIdParamSchema }), controller.cancelOrder);
 
   /**

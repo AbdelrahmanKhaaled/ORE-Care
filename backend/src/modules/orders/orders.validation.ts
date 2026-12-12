@@ -1,12 +1,27 @@
 import { z } from 'zod';
 
 import { FulfillmentType, OrderStatus } from '../../generated/prisma/enums.js';
+import { CUSTOMER_CANCEL_REASON_CODES } from './orders.cancellation.js';
 
 const uuidField = (label: string) =>
   z
     .string({ message: `${label} is required` })
     .trim()
     .pipe(z.uuid({ message: `${label} must be a valid UUID` }));
+
+export const cancelOrderSchema = z
+  .object({
+    reasonCode: z.enum(CUSTOMER_CANCEL_REASON_CODES, { message: `Reason code must be one of: ${CUSTOMER_CANCEL_REASON_CODES.join(', ')}` }).optional(),
+    reason: z
+      .string({ message: 'Reason must be a string' })
+      .trim()
+      .min(1, 'Reason cannot be empty')
+      .max(255, 'Reason cannot exceed 255 characters')
+      .optional(),
+  })
+  // Unknown members (userId, status, ...) are rejected, not ignored: nothing but the reason can be submitted.
+  .strict();
+export type CancelOrderBodyInput = z.infer<typeof cancelOrderSchema>;
 
 const orderStatusValues = Object.values(OrderStatus) as [OrderStatus, ...OrderStatus[]];
 

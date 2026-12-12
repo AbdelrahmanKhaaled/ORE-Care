@@ -8,6 +8,8 @@ export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
 /** Server-defined scopes. A client can never choose or influence the scope. */
 export const IdempotencyScope = {
   ORDERS_CREATE: 'orders.create',
+  ORDERS_CANCEL: 'orders.cancel',
+  RETURNS_CREATE: 'returns.create',
 } as const;
 export type IdempotencyScope = (typeof IdempotencyScope)[keyof typeof IdempotencyScope];
 
@@ -48,8 +50,8 @@ export function hashRequestPayload(payload: unknown): string {
 }
 
 /** 409 for a key that was already used with a different payload. Carries no data of the first request. */
-export function idempotencyKeyConflict(): AppError {
-  return AppError.conflict('This Idempotency-Key was already used with a different request. Use a new key for a new order.', {
+export function idempotencyKeyConflict(subject = 'order'): AppError {
+  return AppError.conflict(`This Idempotency-Key was already used with a different request. Use a new key for a new ${subject}.`, {
     reason: 'IDEMPOTENCY_KEY_CONFLICT',
   });
 }

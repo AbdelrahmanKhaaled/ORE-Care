@@ -99,6 +99,7 @@ export const orderDetailSelect = {
   completedAt: true,
   cancelledAt: true,
   cancelReason: true,
+  cancelReasonCode: true,
   items: {
     orderBy: { id: 'asc' },
     select: {

@@ -2,6 +2,11 @@ import type { RequestHandler, Router } from 'express';
 
 import { createAuthMiddleware } from '../../common/middlewares/auth.middleware.js';
 import type { PrismaClient } from '../../database/prisma.js';
+import { AdminAccountDeletionController } from '../users/account-deletion.admin.js';
+import { AccountDeletionRepository } from '../users/account-deletion.repository.js';
+import { AccountDeletionService } from '../users/account-deletion.service.js';
+import { UsersRepository } from '../users/users.repository.js';
+import { UsersService } from '../users/users.service.js';
 import { AuditController } from '../audit/audit.controller.js';
 import { AuditRepository } from '../audit/audit.repository.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -67,6 +72,7 @@ export interface AdminModuleDependencies {
   loyaltyService?: LoyaltyService;
   couponsService?: CouponsService;
   bannersService?: BannersService;
+  accountDeletionService?: AccountDeletionService;
   uploads?: UploadsOptions;
 }
 
@@ -103,8 +109,18 @@ export function createAdminModule({
   loyaltyService = new LoyaltyService(new LoyaltyRepository(database)),
   couponsService = new CouponsService(new CouponsRepository(database), auditService),
   bannersService = new BannersService(new BannersRepository(database), auditService),
+  accountDeletionService,
   uploads = { directory: 'uploads' },
 }: AdminModuleDependencies): AdminModule {
+  const usersRepository = new UsersRepository(database);
+  const deletionService =
+    accountDeletionService ??
+    new AccountDeletionService(
+      new AccountDeletionRepository(database),
+      new UsersService(usersRepository),
+      usersRepository,
+      auditService,
+    );
   const permissions = createPermissionsModule({ database, auditService });
 
   const services: AdminServices = {
@@ -139,6 +155,7 @@ export function createAdminModule({
     coupons: new AdminCouponsController(couponsService),
     banners: new AdminBannersController(bannersService),
     uploads: new UploadsController(new UploadsService(uploads)),
+    accountDeletion: new AdminAccountDeletionController(deletionService),
   };
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });

@@ -30,7 +30,7 @@ Prisma models used (no schema changes): `Order`, `OrderItem`, `OrderDelivery` (a
 Customer cart
     │  POST /api/orders
     ▼
-PENDING ──────────────► CANCELLED        (customer: DELETE /api/orders/:id)
+PENDING ──────────────► CANCELLED        (customer: POST /api/orders/:id/cancel; also from CONFIRMED / PREPARING)
     │  PATCH /:id/confirm  (admin; ERP submission, no further stock change)
     ▼
 CONFIRMED
@@ -58,7 +58,7 @@ The existing Prisma enum `OrderStatus` is used as-is:
 | `PREPARING` | ✅ | Being packed (the "processing" step) |
 | `OUT_FOR_DELIVERY` | ✅ | Handed to courier (the "shipped" step) |
 | `DELIVERED` | ✅ | Delivered and cash collected |
-| `CANCELLED` | ✅ | Cancelled by customer while PENDING |
+| `CANCELLED` | ✅ | Cancelled before leaving the store (customer or admin); see [order-cancellation.md](order-cancellation.md) |
 | `READY_FOR_PICKUP`, `PICKED_UP` | ❌ | Reserved for branch pickup (not implemented) |
 
 There are no `PROCESSING` / `SHIPPED` values in the schema; `PREPARING` and `OUT_FOR_DELIVERY` fill those roles.
@@ -82,7 +82,7 @@ Any other transition returns `409 CONFLICT`. `PENDING → CONFIRMED` must use `P
 | Event | Payment record |
 |---|---|
 | Order placed | `Payment` created: `method = CASH_ON_DELIVERY`, `status = PENDING`, `amount = totalAmount` |
-| Customer cancels (PENDING) | `status → CANCELLED`; reserved stock is released |
+| Order cancelled (PENDING / CONFIRMED / PREPARING) | a still-`PENDING` payment → `CANCELLED`; a `PAID` payment is left untouched and flagged `cancellation.refundRequired` (no refund is executed here) |
 | Order reaches `DELIVERED` | `status → PAID`, `paidAt = now`, `collectedBy = admin ID` |
 
 ---
@@ -91,7 +91,7 @@ Any other transition returns `409 CONFLICT`. `PENDING → CONFIRMED` must use `P
 
 1. **Order creation:** inside the order transaction, every line is reserved through the Inventory module (`InventoryService.applyStockMovement`, `type = SALE`, `performedBy = customer ID`, `note = "Order <orderNumber> placed"`). The cart check (`quantity ≤ erpAvailable − reservedQuantity`) runs first; a concurrent oversell fails the whole order with `409` and leaves the cart untouched. Nothing is persisted if any write fails.
 2. **Confirmation:** moves `PENDING → CONFIRMED` and submits the order to INBUCO. Stock is **not** changed again. For pickup orders with an assigned branch, the branch must still hold enough ERP branch stock (`409` otherwise; products without branch stock rows are not checked).
-3. **Cancellation (PENDING, customer or admin):** each line's reservation is released (`ORDER_CANCELLED` movement, floored at zero).
+3. **Cancellation (PENDING, CONFIRMED or PREPARING; customer or admin):** each line's reservation is released (`ORDER_CANCELLED` movement, floored at zero).
 4. **ERP stock never restores a reservation.** The synchronisation only SETs `Inventory.erpAvailable`; reservations are released only by cancellation until INBUCO confirmation handling arrives in phase 2.
 5. **Pickup branch (`PUT /api/orders/:id/pickup`, admin):** the branch must be an active INBUCO branch. When the products have `ProductBranchStock` rows, the branch must have at least the ordered quantity of every such product (`409` with `The selected branch does not have enough stock of <product>`).
 
@@ -104,7 +104,8 @@ Any other transition returns `409 CONFLICT`. `PENDING → CONFIRMED` must use `P
 | `POST` | `/api/orders` | Authenticated | Create order from cart |
 | `GET` | `/api/orders` | Authenticated | List own orders |
 | `GET` | `/api/orders/:id` | Owner or admin | Order details |
-| `DELETE` | `/api/orders/:id` | Owner | Cancel own PENDING order |
+| `POST` | `/api/orders/:id/cancel` | Owner | Cancel own order before it leaves the store (optional `Idempotency-Key`) |
+| `DELETE` | `/api/orders/:id` | Owner | Same cancellation without a body (kept for existing clients) |
 | `GET` | `/api/orders/admin/all` | Admin | List all orders |
 | `PATCH` | `/api/orders/:id/confirm` | Admin | Confirm order (submit to INBUCO) |
 | `PATCH` | `/api/orders/:id/status` | Admin | Advance fulfillment status |
@@ -274,15 +275,23 @@ Newest first. `limit` is 1–100 (default 20).
 
 Returns the full order shape from 7.1. Customers get `404` for orders they don't own. Admins can view any order.
 
-### 7.4 Cancel Order (`DELETE /api/orders/:id`)
+### 7.4 Cancel Order (`POST /api/orders/:id/cancel`, alias `DELETE /api/orders/:id`)
 
-Only the owner, only while `PENDING`. Sets `status = CANCELLED`, `cancelledAt`, `cancelReason = "Cancelled by customer"`, and moves the payment to `CANCELLED`. No inventory movement.
+Owner only (another customer's order is `404`). Allowed while the order is `PENDING`, `CONFIRMED` or `PREPARING`
+(policy 5.1: before it leaves the store). Body (all optional, unknown fields such as `userId` or `status` → `422`):
+`{ "reasonCode": "CUSTOMER_REQUEST", "reason": "<=255 chars" }`. Optional `Idempotency-Key: <UUID>` header: a retry returns the
+cancelled order with `Idempotency-Replayed: true` and changes nothing. The order gets `status = CANCELLED`, `cancelledAt`,
+`cancelReason`, `cancelReasonCode`, a `cancellation` object (`reasonCode`, `reason`, `cancelledAt`, `refundRequired`) and a
+status-history entry; stock, loyalty points and coupon use are given back.
 
 | Status | When |
 |---|---|
 | `200` | Cancelled; returns the updated order |
 | `404` | Order missing or owned by another user |
-| `409` | Order is not `PENDING` |
+| `409` | Already cancelled (`ORDER_ALREADY_CANCELLED`), left the store (`ORDER_LEFT_THE_STORE`), completed (`ORDER_COMPLETED`), changed by a concurrent operation, or `Idempotency-Key` reused with another payload |
+| `422` | Invalid body / header |
+
+Full rules, reason codes, matrix, admin endpoint and the payment/refund boundary: [order-cancellation.md](order-cancellation.md).
 
 ### 7.5 List All Orders — Admin (`GET /api/orders/admin/all`)
 
@@ -356,9 +365,10 @@ Invalid transition example (`409`):
 - Delivery fee calculation / shipping (Shipping module)
 - Coupons and discounts (`discountAmount` is always `0`)
 - Branch pickup flow (`READY_FOR_PICKUP`, `PICKED_UP`)
-- Admin cancellation of confirmed orders with `ORDER_CANCELLED` restock
 
 
 ## Fulfillment and provider integration update
+
+Returns and refunds: [returns.md](returns.md), [refunds.md](refunds.md). Order detail `returnRequest` now carries `reasonCode`, `resolution`, `shippingBearer`.
 
 See [Fulfillment, ERP and returns](fulfillment-integrations-returns.md) for pickup checkout, staff branch assignment, fulfillment filtering, receipt confirmation, return requests and explicit provider-contract blockers. Confirmation now requires ERP acceptance and delivery also requires a verified shipping quote.

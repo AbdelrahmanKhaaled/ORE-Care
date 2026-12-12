@@ -26,11 +26,16 @@ The **Users Module** provides secure management of customer and staff profiles a
 |---|---|---|---|
 | `GET` | `/api/users/me` | Retrieve profile of the current authenticated user | Authenticated |
 | `PATCH` | `/api/users/me` | Update profile fields (name, email, avatar, gender, birth date, preferred area) | Authenticated |
+| `DELETE` | `/api/users/me` (alias `/api/auth/me`) | Delete the account, or record a deletion request (202) while orders are active | Authenticated |
+| `POST` / `GET` | `/api/users/me/account-deletion` | Request deletion / view its status | Authenticated |
+| `POST` | `/api/users/me/account-deletion/cancel` | Withdraw the open deletion request | Authenticated |
 | `GET` | `/api/users/addresses` | List all saved shipping addresses for current user (default first) | Authenticated |
 | `POST` | `/api/users/addresses` | Create a new shipping address | Authenticated |
 | `PATCH` | `/api/users/addresses/:id` | Update an existing shipping address (ownership enforced) | Authenticated |
 | `DELETE` | `/api/users/addresses/:id` | Delete a shipping address (ownership enforced) | Authenticated |
 | `PATCH` | `/api/users/addresses/:id/default` | Set an address as the default shipping address | Authenticated |
+
+Account deletion workflow, admin endpoints and state machine: [account-deletion.md](account-deletion.md).
 
 ---
 

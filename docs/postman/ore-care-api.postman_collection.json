@@ -913,7 +913,7 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "pm.test('Status is 200 (deleted) or 202 (blocked by active orders)', () => pm.expect([200, 202]).to.include(pm.response.code));",
                       "let json = {};",
                       "try { json = pm.response.json(); } catch (e) { json = {}; }",
                       "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
@@ -938,7 +938,7 @@
                     "me"
                   ]
                 },
-                "description": "Purpose\n-------\nPermanently deletes the signed-in customer's account. `DELETE /users/me` is the same endpoint.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**).\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/auth/me (alias: /users/me)`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Deletes personal data: profile, addresses, cart, wishlist, in-app notifications, skin profile / questionnaire / AI analyses, pending verification codes.\n- Revokes every session (all refresh tokens), removes every push device token and every biometric sign-in key of the account. Any access token of the account is rejected from then on (401).\n- Keeps orders, payments, loyalty and coupon records for business/legal retention; the account row is anonymized (name \"Deleted user\", phone/email removed) and marked deleted.\n- The same phone number can sign up again as a new account.\n- Only the caller's own account can be deleted (no user id is accepted). Administrator accounts are refused (403).\n- Calling it again with the same token returns 401: the account no longer exists. On the device, clear stored tokens (including any biometric-protected credential).\n\nSuccess Response\n----------------\n- 200 — `data`: `{ deleted: true, deletedAt }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the account is already deleted.\n- 403 `FORBIDDEN` — administrator account."
+                "description": "Purpose\n-------\nDeletes the signed-in customer's account when nothing blocks (200); with active orders it records a deletion request instead (202, account untouched). `DELETE /users/me` is the same endpoint.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**).\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/auth/me (alias: /users/me)`\n\nPath Parameters:\nNone\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Deletes personal data: profile, addresses, cart, wishlist, in-app notifications, skin profile / questionnaire / AI analyses, pending verification codes.\n- Revokes every session (all refresh tokens), removes every push device token and every biometric sign-in key of the account. Any access token of the account is rejected from then on (401).\n- Keeps orders, payments, loyalty and coupon records for business/legal retention; the account row is anonymized (name \"Deleted user\", phone/email removed) and marked deleted.\n- The same phone number can sign up again as a new account.\n- Only the caller's own account can be deleted (no user id is accepted). Administrator accounts are refused (403).\n- Calling it again with the same token returns 401: the account no longer exists. On the device, clear stored tokens (including any biometric-protected credential).\n\nSuccess Response\n----------------\n- 200 — `data`: `{ deleted: true, deletedAt }`.\n- 202 — `data`: `{ deleted: false, status: BLOCKED_BY_ACTIVE_ORDERS, blockingOrderCount, blockingOrders, … }`. Follow it with **Account Deletion Status**; see `docs/api/account-deletion.md`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the account is already deleted.\n- 403 `FORBIDDEN` — administrator account."
               },
               "response": [
                 {
@@ -996,6 +996,135 @@
                   "body": "{\n  \"success\": false,\n  \"message\": \"User not found\",\n  \"code\": \"UNAUTHORIZED\",\n  \"error\": {\n    \"code\": \"UNAUTHORIZED\",\n    \"message\": \"User not found\"\n  }\n}"
                 }
               ]
+            },
+            {
+              "name": "Request Account Deletion",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.expect([200, 202]).to.include(pm.response.code));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "if (json.data && json.data.id) pm.environment.set('accountDeletionRequestId', String(json.data.id));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/account-deletion",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "users",
+                    "me",
+                    "account-deletion"
+                  ]
+                },
+                "description": "Purpose\n-------\nAsks to delete the signed-in customer's account. Deleted at once when nothing blocks; otherwise a request is recorded and the account is kept.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/users/me/account-deletion`\n\nBody:\nNone (any body is ignored; the user is always the token owner).\n\nBusiness Rules\n--------------\n- Blocking orders (server-side): `PENDING`, `CONFIRMED`, `PREPARING`, `READY_FOR_PICKUP`, `OUT_FOR_DELIVERY`, and `DELIVERED` orders with an open return. Final orders (`DELIVERED`, `PICKED_UP`, `CANCELLED`) never block.\n- At most one open request per customer: repeating the call returns the same request.\n- Administrator accounts are refused (403).\n- `DELETE /users/me` and `DELETE /auth/me` behave the same.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ deleted: true, deletedAt }` (no blockers).\n- 202 — `data`: `{ deleted: false, id, status: BLOCKED_BY_ACTIVE_ORDERS, blockingOrderCount, blockingOrders: [{ id, orderNumber, status }], lastEvaluatedAt, requestedAt, resolvedAt, resolutionReason, cancellable }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing or invalid token.\n- 403 `FORBIDDEN` — administrator account.\n\nFull contract: `docs/api/account-deletion.md`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Account Deletion Status",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/account-deletion",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "users",
+                    "me",
+                    "account-deletion"
+                  ]
+                },
+                "description": "Purpose\n-------\nShows the latest account-deletion request of the signed-in customer.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**).\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/users/me/account-deletion`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Open requests are re-evaluated: when the blocking orders finish, `BLOCKED_BY_ACTIVE_ORDERS` becomes `PENDING` (waiting for an administrator).\n- Statuses: `PENDING`, `BLOCKED_BY_ACTIVE_ORDERS`, `APPROVED`, `CANCELLED`, `COMPLETED`, `REJECTED`.\n- No administrator ids or IP are returned.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ id, status, blockingOrderCount, blockingOrders, lastEvaluatedAt, requestedAt, resolvedAt, resolutionReason, cancellable }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED`.\n- 404 `NOT_FOUND` — no request was ever made.\n\nFull contract: `docs/api/account-deletion.md`."
+              }
+            },
+            {
+              "name": "Cancel Account Deletion",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/users/me/account-deletion/cancel",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "users",
+                    "me",
+                    "account-deletion",
+                    "cancel"
+                  ]
+                },
+                "description": "Purpose\n-------\nWithdraws the open account-deletion request of the signed-in customer.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/users/me/account-deletion/cancel`\n\nBody:\n- `reason` (string, optional, ≤ 500).\n\nBusiness Rules\n--------------\n- Only your own open request can be cancelled; no request id is accepted.\n- A resolved request (`CANCELLED`, `REJECTED`, `COMPLETED`) cannot be cancelled.\n\nSuccess Response\n----------------\n- 200 — `data`: the request with `status: CANCELLED`.\n\nErrors\n------\n- 401 `UNAUTHORIZED`.\n- 404 `NOT_FOUND` — no request.\n- 409 `CONFLICT` — `error.details.reason`: `ACCOUNT_DELETION_NOT_CANCELLABLE`.\n- 422 `VALIDATION_ERROR` — reason too long.\n\nFull contract: `docs/api/account-deletion.md`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reason\": \"I changed my mind\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
             }
           ]
         },
@@ -2659,6 +2788,59 @@
               "response": []
             },
             {
+              "name": "Cancel Order",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is [200]', () => pm.expect([200]).to.include(pm.response.code));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true when 200', () => { if (pm.response.code === 200) pm.expect(json.success).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}",
+                    "description": "Optional. Reuse the same value to retry safely.",
+                    "disabled": true
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reasonCode\": \"CUSTOMER_REQUEST\",\n  \"reason\": \"Ordered by mistake\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/cancel",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "cancel"
+                  ]
+                },
+                "description": "Purpose\n-------\nCancels the signed-in customer's own order before it leaves the store (policy 5.1).\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**).\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/orders/:id/cancel`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n- `Idempotency-Key: <UUID>` (optional; a retry returns the cancelled order with `Idempotency-Replayed: true`).\n\nBody:\n- `reasonCode` (string, optional) — `CUSTOMER_REQUEST`.\n- `reason` (string, optional, ≤ 255).\n- Unknown fields (e.g. `userId`, `status`) are rejected with 422.\n\nBusiness Rules\n--------------\n- Allowed only while the order is `PENDING`, `CONFIRMED` or `PREPARING`. `READY_FOR_PICKUP`, `OUT_FOR_DELIVERY`, `DELIVERED`, `PICKED_UP` and `CANCELLED` give 409.\n- Stock, loyalty points and coupon use are given back; a pending cash-on-delivery payment is cancelled. Nothing is refunded by this call.\n- Only your own order (another customer's order is 404).\n- Full contract: `docs/api/order-cancellation.md`.\n\nSuccess Response\n----------------\n- 200 — the order with `status: CANCELLED` and `cancellation: { reasonCode, reason, cancelledAt, refundRequired }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED`.\n- 404 `NOT_FOUND`.\n- 409 `CONFLICT` — `error.details.reason`: `ORDER_ALREADY_CANCELLED` | `ORDER_LEFT_THE_STORE` | `ORDER_COMPLETED` | `IDEMPOTENCY_KEY_CONFLICT`.\n- 422 `VALIDATION_ERROR`."
+              }
+            },
+            {
               "name": "Cancel",
               "event": [
                 {
@@ -2687,7 +2869,7 @@
                     "{{orderId}}"
                   ]
                 },
-                "description": "Purpose\n-------\nCancels the customer's own order.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/orders/:id`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Only PENDING orders (`canCancel: true`). Redeemed points and the coupon use are returned.\n\nSuccess Response\n----------------\n- 200 — `data`: the cancelled order.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — not PENDING.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
+                "description": "Purpose\n-------\nCancels the customer's own order.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `DELETE`\nEndpoint: `/orders/:id`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Only PENDING orders (`canCancel: true`). Redeemed points and the coupon use are returned.\n\nSuccess Response\n----------------\n- 200 — `data`: the cancelled order.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — not PENDING.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).\n\nNote: same cancellation as **Cancel Order** (`POST /orders/:id/cancel`), without a body; now also allowed for CONFIRMED and PREPARING orders. See `docs/api/order-cancellation.md`."
               },
               "response": []
             },
@@ -2772,6 +2954,125 @@
                 "description": "Purpose\n-------\nPuts an order's products back in the cart at today's prices.\n\nAuthentication\n--------------\nAuthenticated — `Authorization: Bearer {{accessToken}}` (customer access token from **Login** / **Verify OTP**). The route checks authentication only; it is built for CUSTOMER accounts.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/orders/:id/reorder`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{accessToken}}`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Unavailable products are skipped and quantities are capped by stock.\n- Restarts the abandoned-cart timer when something is added.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ cart, items: [{ orderItemId, productName, sizeLabel, status: ADDED|PARTIAL|OUT_OF_STOCK|UNAVAILABLE, requestedQuantity, addedQuantity, previousUnitPrice, currentUnitPrice }], priceChangedCount }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — nothing could be added.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`)."
               },
               "response": []
+            },
+            {
+              "name": "Request Return",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200, 201]', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/returns",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "returns"
+                  ]
+                },
+                "description": "Customer return request. Strict body; optional Idempotency-Key (UUID). See docs/api/returns.md.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reasonCode\": \"DEFECTIVE\",\n  \"resolution\": \"REFUND\",\n  \"reason\": \"Pump does not work\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Get Order Return",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/returns",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "returns"
+                  ]
+                },
+                "description": "Own return with history and masked refund summary. docs/api/returns.md."
+              }
+            },
+            {
+              "name": "Submit Refund Payout Details",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/refund/payout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "refund",
+                    "payout"
+                  ]
+                },
+                "description": "COD refund payout details (IBAN/EWALLET). Response shows a mask only. docs/api/refunds.md.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"payoutMethod\": \"IBAN\",\n  \"destination\": \"SA0380000000608010167519\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
             }
           ]
         },
@@ -5941,6 +6242,423 @@
                 }
               },
               "response": []
+            },
+            {
+              "name": "Cancel Order",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is [200]', () => pm.expect([200]).to.include(pm.response.code));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true when 200', () => { if (pm.response.code === 200) pm.expect(json.success).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"CANCELLED\",\n  \"reasonCode\": \"PRODUCT_UNAVAILABLE\",\n  \"note\": \"Out of stock\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/admin/orders/{{orderId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "orders",
+                    "{{orderId}}",
+                    "status"
+                  ]
+                },
+                "description": "Purpose\n-------\nCancels an order as an administrator (policy 5.1 on the customer's behalf, 5.3, 5.4).\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `ORDERS_UPDATE_STATUS`.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/admin/orders/:id/status`\n\nBody:\n- `status` — `CANCELLED`.\n- `reasonCode` (required) — `CUSTOMER_REQUEST` | `LATE_DELIVERY` | `PRODUCT_UNAVAILABLE` | `PRICE_OR_DATA_ERROR` | `SUSPECTED_FRAUD` | `CUSTOMER_UNREACHABLE`.\n- `note` (optional, ≤ 255) — becomes the cancel reason text.\n\nBusiness Rules\n--------------\n- Allowed from `PENDING`, `CONFIRMED`, `PREPARING`; otherwise 409. INBUCO-accepted orders are cancelled at INBUCO first (existing flow).\n- Audit entry `ORDER_CANCELLED` records actor, old/new status and reason code.\n- Full contract: `docs/api/order-cancellation.md`.\n\nSuccess Response\n----------------\n- 200 — the cancelled order.\n\nErrors\n------\n- 403 `FORBIDDEN`.\n- 404 `NOT_FOUND`.\n- 409 `CONFLICT`.\n- 422 `VALIDATION_ERROR` — `reasonCode` missing/invalid."
+              }
+            },
+            {
+              "name": "List Return Requests",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/return-requests?status=PENDING&page=1&limit=20",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "return-requests?status=PENDING&page=1&limit=20"
+                  ]
+                },
+                "description": "ORDERS_VIEW. docs/api/returns.md."
+              }
+            },
+            {
+              "name": "Get Return Request",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/return-requests/{{returnRequestId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "return-requests",
+                    "{{returnRequestId}}"
+                  ]
+                },
+                "description": "ORDERS_VIEW."
+              }
+            },
+            {
+              "name": "Review Return Request",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/return-requests/{{returnRequestId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "return-requests",
+                    "{{returnRequestId}}"
+                  ]
+                },
+                "description": "ORDERS_UPDATE_STATUS. APPROVED|REJECTED (note required for REJECTED; policyConfirmed required to approve CHANGE_OF_MIND).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"APPROVED\",\n  \"policyConfirmed\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Advance Return Request",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/return-requests/{{returnRequestId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "return-requests",
+                    "{{returnRequestId}}",
+                    "status"
+                  ]
+                },
+                "description": "RETURN_IN_PROGRESS | RETURNED (restock recorded only) | COMPLETED.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"RETURNED\",\n  \"restock\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Create Return Refund",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200, 201]', () => pm.expect([200, 201]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/return-requests/{{returnRequestId}}/refund",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "return-requests",
+                    "{{returnRequestId}}",
+                    "refund"
+                  ]
+                },
+                "description": "Amount is admin-entered (REFUND AMOUNT RULE — BUSINESS DECISION REQUIRED). docs/api/refunds.md.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"amount\": 250.0\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "List Refunds",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/refunds?status=PENDING",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "refunds?status=PENDING"
+                  ]
+                },
+                "description": "ORDERS_VIEW."
+              }
+            },
+            {
+              "name": "Get Refund",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/refunds/{{refundId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "refunds",
+                    "{{refundId}}"
+                  ]
+                },
+                "description": "ORDERS_VIEW. Payout destination is never returned."
+              }
+            },
+            {
+              "name": "Process Refund",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/refunds/{{refundId}}/process",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "refunds",
+                    "{{refundId}}",
+                    "process"
+                  ]
+                },
+                "description": "PENDING -> PROCESSING (one attempt)."
+              }
+            },
+            {
+              "name": "Record Refund Result",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/refunds/{{refundId}}/result",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "refunds",
+                    "{{refundId}}",
+                    "result"
+                  ]
+                },
+                "description": "SUCCEEDED (payoutReference required) | FAILED | UNKNOWN (error required).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"outcome\": \"SUCCEEDED\",\n  \"payoutReference\": \"BANK-123\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Retry Failed Refund",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/refunds/{{refundId}}/retry",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "refunds",
+                    "{{refundId}}",
+                    "retry"
+                  ]
+                },
+                "description": "FAILED -> PENDING. UNKNOWN cannot be retried."
+              }
             }
           ]
         },
@@ -6296,6 +7014,186 @@
                 }
               },
               "response": []
+            },
+            {
+              "name": "Account Deletion Requests",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "if (pm.response.code === 200 && json.data.items && json.data.items.length) pm.environment.set('accountDeletionRequestId', String(json.data.items[0].id));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/admin/account-deletion-requests?page=1&limit=20&status=BLOCKED_BY_ACTIVE_ORDERS",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "account-deletion-requests"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "description": "Page number, ≥ 1 (default 1)."
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "description": "Items per page, 1–100 (default 20)."
+                    },
+                    {
+                      "key": "status",
+                      "value": "BLOCKED_BY_ACTIVE_ORDERS",
+                      "description": "Optional status filter.",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Purpose\n-------\nLists customer account-deletion requests (newest first).\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {adminAccessToken}`; role ADMIN or SUPER_ADMIN; permission: `USERS_VIEW`.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/account-deletion-requests`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- Open rows are re-evaluated, so the blocking count is current.\n- Filter by `status`: `PENDING` | `BLOCKED_BY_ACTIVE_ORDERS` | `APPROVED` | `CANCELLED` | `COMPLETED` | `REJECTED`.\n\nSuccess Response\n----------------\n- 200 — `data`: `{ items: [{ id, userId, status, customer, blockingOrderCount, blockingOrders, requestedAt, requestedIp, approvedAt, approvedBy, resolvedAt, resolvedBy, resolutionReason, … }], pagination: { page, limit, total, totalPages } }`.\n\nErrors\n------\n- 401 `UNAUTHORIZED`.\n- 403 `FORBIDDEN` — not staff, or `USERS_VIEW` missing.\n- 422 `VALIDATION_ERROR` — bad status/page/limit.\n\nFull contract: `docs/api/account-deletion.md`."
+              }
+            },
+            {
+              "name": "Account Deletion Request Details",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/admin/account-deletion-requests/{{accountDeletionRequestId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "account-deletion-requests",
+                    "{{accountDeletionRequestId}}"
+                  ]
+                },
+                "description": "Purpose\n-------\nShows one request: customer, blocking orders, timestamps, resolution.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {adminAccessToken}`; role ADMIN or SUPER_ADMIN; permission: `USERS_VIEW`.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/account-deletion-requests/:id`\n\nBody:\nNone\n\nBusiness Rules\n--------------\n- `id` uses `{{accountDeletionRequestId}}`.\n- Open requests are re-evaluated first.\n\nSuccess Response\n----------------\n- 200 — `data`: the request.\n\nErrors\n------\n- 401 `UNAUTHORIZED`.\n- 403 `FORBIDDEN`.\n- 404 `NOT_FOUND`.\n- 422 `VALIDATION_ERROR` — id is not a UUID.\n\nFull contract: `docs/api/account-deletion.md`."
+              }
+            },
+            {
+              "name": "Approve Account Deletion",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/admin/account-deletion-requests/{{accountDeletionRequestId}}/approve",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "account-deletion-requests",
+                    "{{accountDeletionRequestId}}",
+                    "approve"
+                  ]
+                },
+                "description": "Purpose\n-------\nApproves a `PENDING` request: re-checks the orders, then deletes (anonymizes) the account and completes the request in one transaction.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {adminAccessToken}`; role ADMIN or SUPER_ADMIN; permission: `USERS_DELETE`.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/admin/account-deletion-requests/:id/approve`\n\nBody:\n- `note` (string, optional, ≤ 500).\n\nBusiness Rules\n--------------\n- Only `PENDING` requests can be approved; `BLOCKED_BY_ACTIVE_ORDERS` requests have to wait for their orders.\n- Irreversible: sessions, device tokens, biometric keys and personal data are removed; order/payment/loyalty/coupon records are kept.\n\nSuccess Response\n----------------\n- 200 — `data`: the request with `status: COMPLETED`, `approvedBy`, `resolvedBy`.\n\nErrors\n------\n- 403 `FORBIDDEN`.\n- 404 `NOT_FOUND`.\n- 409 `CONFLICT` — `error.details.reason`: `ACCOUNT_DELETION_BLOCKED_BY_ACTIVE_ORDERS` or `ACCOUNT_DELETION_INVALID_TRANSITION`.\n\nFull contract: `docs/api/account-deletion.md`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"note\": \"Identity verified\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Reject Account Deletion",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/admin/account-deletion-requests/{{accountDeletionRequestId}}/reject",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "account-deletion-requests",
+                    "{{accountDeletionRequestId}}",
+                    "reject"
+                  ]
+                },
+                "description": "Purpose\n-------\nRejects a `PENDING` or `BLOCKED_BY_ACTIVE_ORDERS` request; the account is kept.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {adminAccessToken}`; role ADMIN or SUPER_ADMIN; permission: `USERS_DELETE`.\n\nRequest\n-------\nMethod: `POST`\nEndpoint: `/admin/account-deletion-requests/:id/reject`\n\nBody:\n- `reason` (string, required, 1–500) — shown to the customer.\n\nBusiness Rules\n--------------\n- Final: a rejected request cannot be reopened (the customer may submit a new one).\n\nSuccess Response\n----------------\n- 200 — `data`: the request with `status: REJECTED`, `resolutionReason`.\n\nErrors\n------\n- 403 `FORBIDDEN`.\n- 404 `NOT_FOUND`.\n- 409 `CONFLICT` — `ACCOUNT_DELETION_INVALID_TRANSITION` (already resolved).\n- 422 `VALIDATION_ERROR` — reason missing.\n\nFull contract: `docs/api/account-deletion.md`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reason\": \"Open dispute on a recent order\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
             }
           ]
         },

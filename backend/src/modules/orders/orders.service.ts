@@ -24,6 +24,13 @@ import type { CheckoutCouponQuote } from '../coupons/coupons.types.js';
 import type { InventoryService } from '../inventory/inventory.service.js';
 import type { LoyaltyService } from '../loyalty/loyalty.service.js';
 import type { NotificationPublisher } from '../notifications/notification-events.js';
+import {
+  CANCELLABLE_ORDER_STATUSES,
+  type CancelReasonCode,
+  CancelReasonCode as CancelReasons,
+  isCancellableStatus,
+  notCancellableReason,
+} from './orders.cancellation.js';
 import { buildOrderStatusNotification } from './orders.notifications.js';
 import { isQuoteUsable, quoteExpiresAt, shippingBranchIdOf } from '../integrations/shipping-quote.service.js';
 import type {
@@ -61,7 +68,7 @@ const ADMIN_STATUS_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus>> = {
 };
 
 /** States an INBUCO order.cancelled may move to CANCELLED (the goods have not left the store). */
-const ERP_CANCELLABLE_STATUSES: OrderStatus[] = [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING];
+const ERP_CANCELLABLE_STATUSES: OrderStatus[] = CANCELLABLE_ORDER_STATUSES;
 
 /** Identifies an order in an INBUCO notification: `orderId` = order.created `order.id`, `orderNumber` = `order.number`. */
 export interface ErpOrderNotification {
@@ -96,6 +103,14 @@ export const PAST_ORDER_STATUSES: OrderStatus[] = [OrderStatus.DELIVERED, OrderS
 
 /** Orders the customer received and may therefore rate. */
 const REVIEWABLE_ORDER_STATUSES: OrderStatus[] = [OrderStatus.DELIVERED, OrderStatus.PICKED_UP];
+
+interface CancelArgs {
+  orderId: string;
+  ownerId?: string;
+  reasonCode: CancelReasonCode | null;
+  reason: string;
+  idempotency?: { key: string; requestHash: string };
+}
 
 export interface OrderActor {
   id: string;
@@ -420,10 +435,25 @@ export class OrdersService {
   }
 
   /**
-   * Cancels the user's own PENDING order and releases its stock reservation.
+   * Customer cancellation (policy 5.1): the customer's own PENDING, CONFIRMED or PREPARING order, i.e. before it has left
+   * the store. Everything the order reserved or consumed is given back in the same transaction (see `cancelWithSideEffects`).
+   * With an Idempotency-Key (validated and normalized by the caller) a retry of a cancellation that committed returns the
+   * cancelled order (`replayed: true`) and runs no side effect again; the same key with another payload is a 409.
    */
-  async cancelOrder(userId: string, orderId: string): Promise<OrderDetailResponse> {
-    return this.cancelPendingOrder(orderId, userId, 'Cancelled by customer', userId);
+  async cancelOrder(
+    userId: string,
+    orderId: string,
+    input: { reasonCode?: CancelReasonCode; reason?: string } = {},
+    idempotencyKey?: string,
+  ): Promise<{ order: OrderDetailResponse; replayed: boolean }> {
+    const reasonCode = input.reasonCode ?? CancelReasons.CUSTOMER_REQUEST;
+    const idempotency = idempotencyKey
+      ? { key: idempotencyKey, requestHash: hashRequestPayload({ orderId, reasonCode, reason: input.reason ?? null }) }
+      : undefined;
+    return this.cancelFlow({
+      orderId, actorId: userId, ownerId: userId, reasonCode,
+      reason: input.reason ?? 'Cancelled by customer', idempotency,
+    });
   }
 
   async confirmReceipt(userId: string, orderId: string): Promise<OrderDetailResponse> {
@@ -669,15 +699,70 @@ export class OrdersService {
   }
 
   /**
-   * Cancels any customer's PENDING order on their behalf and releases its stock reservation.
-   * Confirmed orders are already with the ERP, so they cannot be cancelled here.
+   * Administrator cancellation of any customer's PENDING, CONFIRMED or PREPARING order (policy 5.1 on the customer's behalf,
+   * 5.3, 5.4). `reasonCode` is required by the HTTP contract; `note` becomes the cancel reason text.
    */
-  async cancelOrderAsAdmin(adminId: string, orderId: string, note?: string): Promise<OrderDetailResponse> {
+  async cancelOrderAsAdmin(adminId: string, orderId: string, note?: string, reasonCode?: CancelReasonCode): Promise<OrderDetailResponse> {
+    const { order } = await this.cancelFlow({
+      orderId, actorId: adminId, reasonCode: reasonCode ?? null, reason: note ?? 'Cancelled by admin',
+    });
+    return order;
+  }
+
+  /**
+   * One cancellation for both actors: replay check, ownership (a foreign order is "not found"), status matrix, then the
+   * INBUCO-accepted path (INBUCO is told first) or the local path. The status change itself is a conditional UPDATE, so of
+   * any number of simultaneous cancellations / status changes exactly one wins and the others get a 409.
+   */
+  private async cancelFlow(args: {
+    orderId: string;
+    actorId: string;
+    ownerId?: string;
+    reasonCode: CancelReasonCode | null;
+    reason: string;
+    idempotency?: { key: string; requestHash: string };
+  }): Promise<{ order: OrderDetailResponse; replayed: boolean }> {
+    const { orderId, actorId, ownerId, idempotency } = args;
+    if (idempotency && ownerId) {
+      const replay = await this.replayCancellation(ownerId, orderId, idempotency);
+      if (replay) return { order: replay, replayed: true };
+    }
+
     const order = await this.ordersRepository.getOrderById(orderId);
-    if (!order) throw AppError.notFound('Order not found');
-    // INBUCO already has the order: it must cancel it first (documented outgoing order.cancelled).
-    if (order.erpSubmission?.status === 'SUCCEEDED') return this.cancelAcceptedOrder(adminId, order, note ?? 'Cancelled by admin');
-    return this.cancelPendingOrder(orderId, adminId, note ?? 'Cancelled by admin');
+    if (!order || (ownerId !== undefined && order.userId !== ownerId)) throw AppError.notFound('Order not found');
+    this.assertCancellable(order.status);
+
+    try {
+      // INBUCO already has the order: it must cancel it first (documented outgoing order.cancelled).
+      if (order.erpSubmission?.status === 'SUCCEEDED') await this.cancelAcceptedOrder(actorId, order, args);
+      else await this.cancelLocalOrder(actorId, order, args);
+    } catch (error) {
+      // Lost the race on the unique key: the winner's cancellation is the answer.
+      const replay = idempotency && ownerId && isUniqueConstraintError(error) ? await this.replayCancellation(ownerId, orderId, idempotency) : null;
+      if (replay) return { order: replay, replayed: true };
+      throw error;
+    }
+    return { order: await this.respondAndNotify(orderId, OrderStatus.CANCELLED), replayed: false };
+  }
+
+  private assertCancellable(status: OrderStatus): void {
+    if (isCancellableStatus(status)) return;
+    throw AppError.conflict(
+      status === OrderStatus.CANCELLED
+        ? 'This order is already cancelled'
+        : `Orders that are ${status} cannot be cancelled`,
+      { reason: notCancellableReason(status), currentStatus: status },
+    );
+  }
+
+  /** The cancelled order a committed record points to; 409 when the key was used for a different request; null when unused. */
+  private async replayCancellation(userId: string, orderId: string, idempotency: { key: string; requestHash: string }): Promise<OrderDetailResponse | null> {
+    const record = await this.ordersRepository.findIdempotencyRecord(userId, IdempotencyScope.ORDERS_CANCEL, idempotency.key);
+    if (!record) return null;
+    if (record.requestHash !== idempotency.requestHash) throw idempotencyKeyConflict('cancellation');
+    const order = await this.ordersRepository.getOrderById(record.resourceId);
+    if (!order || order.userId !== userId) throw AppError.internal('Order could not be loaded');
+    return this.toOrderDetailResponse(order);
   }
 
   /** Logestechs reported DELIVERED_TO_RECIPIENT for an order the admin dispatched: the existing OUT_FOR_DELIVERY -> DELIVERED step. */
@@ -691,33 +776,64 @@ export class OrdersService {
    * store (READY_FOR_PICKUP, OUT_FOR_DELIVERY) and finished orders cannot be cancelled. If the local step fails after
    * INBUCO cancelled, retrying does not resend (the accepted cancellation is remembered) and only finishes locally.
    */
-  private async cancelAcceptedOrder(adminId: string, order: OrderDetail, reason: string): Promise<OrderDetailResponse> {
-    if (!ERP_CANCELLABLE_STATUSES.includes(order.status)) {
-      throw AppError.conflict(`Orders that are ${order.status} cannot be cancelled`, { currentStatus: order.status });
-    }
+  private async cancelAcceptedOrder(adminId: string, order: OrderDetail, cancel: CancelArgs): Promise<void> {
     if (!this.integration?.cancel) throw AppError.serviceUnavailable('ERP cancellation is not configured');
     // A live Logestechs package is cancelled first; a provider rejection stops here and leaves the order untouched.
     await this.shipments?.cancelForOrder(order.id);
     await this.integration.cancel(order.id);
     await this.ordersRepository.runInTransaction(async (tx) => {
+      await this.claimCancelKey(cancel, tx);
       const current = await this.ordersRepository.getOrderById(order.id, tx);
       if (!current) throw AppError.notFound('Order not found');
       if (current.status === OrderStatus.CANCELLED) return; // INBUCO's own order.cancelled arrived first
-      if (!ERP_CANCELLABLE_STATUSES.includes(current.status)) {
-        throw AppError.conflict(`Orders that are ${current.status} cannot be cancelled`, { currentStatus: current.status });
-      }
-      await this.cancelWithSideEffects(current, adminId, reason, `Order ${current.orderNumber} cancelled`, tx);
+      this.assertCancellable(current.status);
+      await this.cancelWithSideEffects(current, adminId, cancel.reason, `Order ${current.orderNumber} cancelled`, tx, cancel.reasonCode);
     });
-    return this.respondAndNotify(order.id, OrderStatus.CANCELLED);
+  }
+
+  /** Cancels an order INBUCO has not accepted (nothing to tell the ERP). Locks the row first, like integration/configuration. */
+  private async cancelLocalOrder(actorId: string, order: OrderDetail, cancel: CancelArgs): Promise<void> {
+    await this.ordersRepository.runInTransaction(async (tx) => {
+      // First statement: claims (user, scope, key); a duplicate fails here and the record rolls back with the cancellation.
+      await this.claimCancelKey(cancel, tx);
+      // Takes the row lock before reading submission state; zero rows means another operation changed the status.
+      const locked = await this.ordersRepository.updateOrderStatus(order.id, order.status, { status: order.status }, tx);
+      if (locked === 0) {
+        // Another cancellation or status change won the race: report what the order is now.
+        const now = await this.ordersRepository.getOrderById(order.id, tx);
+        if (now) this.assertCancellable(now.status);
+        throw AppError.conflict('Order status was changed by another operation, please retry');
+      }
+      const current = await this.ordersRepository.getOrderById(order.id, tx);
+      if (!current) throw AppError.notFound('Order not found');
+      this.assertCancellable(current.status);
+      if (current.erpSubmission && ['PROCESSING', 'SUCCEEDED', 'UNKNOWN'].includes(current.erpSubmission.status)) {
+        throw AppError.conflict('ERP submission must be reconciled before cancellation');
+      }
+      await this.cancelWithSideEffects(current, actorId, cancel.reason, `Order ${current.orderNumber} cancelled`, tx, cancel.reasonCode);
+    });
+  }
+
+  private async claimCancelKey(cancel: CancelArgs, tx: Prisma.TransactionClient): Promise<void> {
+    if (!cancel.idempotency || !cancel.ownerId) return;
+    await this.ordersRepository.createIdempotencyRecord(
+      { id: generateUuidV7(), userId: cancel.ownerId, scope: IdempotencyScope.ORDERS_CANCEL, key: cancel.idempotency.key,
+        requestHash: cancel.idempotency.requestHash, resourceId: cancel.orderId },
+      tx,
+    );
   }
 
   /**
    * Shared cancellation effects: status CANCELLED (+ history), pending payment cancelled, loyalty points returned, coupon
    * use released, and whatever reservation the order still holds released. Returns the released units.
+   * Payment: a still-PENDING (cash on delivery, nothing collected) payment is CANCELLED; a payment that was already PAID is
+   * left untouched (see `cancellation.refundRequired`): paying money back belongs to the refund flow, not to cancellation.
    */
   private async cancelWithSideEffects(order: OrderDetail, actorId: string | null, note: string, movementNote: string,
-    tx: Prisma.TransactionClient): Promise<number> {
-    await this.transitionOrThrow(order.id, order.status, { status: OrderStatus.CANCELLED, cancelledAt: new Date(), cancelReason: note.slice(0, 255) }, tx);
+    tx: Prisma.TransactionClient, reasonCode: CancelReasonCode | null = null): Promise<number> {
+    await this.transitionOrThrow(order.id, order.status, {
+      status: OrderStatus.CANCELLED, cancelledAt: new Date(), cancelReason: note.slice(0, 255), cancelReasonCode: reasonCode,
+    }, tx);
     await this.ordersRepository.updateOrderPayments(order.id, PaymentStatus.PENDING, { status: PaymentStatus.CANCELLED }, tx);
     await this.loyaltyService.reverseOrder(order, actorId, tx);
     await this.couponsService.releaseForOrder(order.id, tx);
@@ -908,67 +1024,6 @@ export class OrdersService {
   // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------
-
-  /**
-   * PENDING -> CANCELLED. The stock reservation (ORDER_CANCELLED movements) is released. Loyalty points spent on the order are returned and the coupon use
-   * is given back. `ownerId` restricts the order to one customer.
-   */
-  private async cancelPendingOrder(
-    orderId: string,
-    actorId: string,
-    reason: string,
-    ownerId?: string,
-  ): Promise<OrderDetailResponse> {
-    await this.ordersRepository.runInTransaction(async (tx) => {
-      // Same lock order as integration/configuration, before reading submission state.
-      await this.ordersRepository.updateOrderStatus(orderId, OrderStatus.PENDING, { status: OrderStatus.PENDING }, tx);
-      const order = await this.ordersRepository.getOrderById(orderId, tx);
-
-      if (!order || (ownerId !== undefined && order.userId !== ownerId)) {
-        throw AppError.notFound('Order not found');
-      }
-
-      if (order.status !== OrderStatus.PENDING) {
-        throw AppError.conflict(`Only PENDING orders can be cancelled (current status: ${order.status})`);
-      }
-
-      if (order.erpSubmission && ['PROCESSING', 'SUCCEEDED', 'UNKNOWN'].includes(order.erpSubmission.status)) {
-        throw AppError.conflict('ERP submission must be reconciled before cancellation');
-      }
-      await this.transitionOrThrow(
-        orderId,
-        OrderStatus.PENDING,
-        { status: OrderStatus.CANCELLED, cancelledAt: new Date(), cancelReason: reason },
-        tx,
-      );
-
-      await this.ordersRepository.updateOrderPayments(
-        orderId,
-        PaymentStatus.PENDING,
-        { status: PaymentStatus.CANCELLED },
-        tx,
-      );
-
-      await this.loyaltyService.reverseOrder(order, actorId, tx);
-      await this.couponsService.releaseForOrder(orderId, tx);
-      await this.inventoryService.releaseOrderReservation(order, InventoryMovementType.ORDER_CANCELLED, actorId,
-        `Order ${order.orderNumber} cancelled`, tx);
-
-      await this.ordersRepository.createStatusHistory(
-        {
-          id: generateUuidV7(),
-          orderId,
-          fromStatus: OrderStatus.PENDING,
-          toStatus: OrderStatus.CANCELLED,
-          note: reason,
-          changedBy: actorId,
-        },
-        tx,
-      );
-    });
-
-    return this.respondAndNotify(orderId, OrderStatus.CANCELLED);
-  }
 
   /**
    * Cart, address and pricing shared by order preview and creation, in integer cents:
@@ -1248,6 +1303,7 @@ export class OrdersService {
           quotedAt: order.shipment.quotedAt, expiresAt: quoteExpiresAt(order.shipment.quotedAt), currency: order.shipment.quoteCurrency,
           lastError: order.shipment.lastError, configuration: order.shipment.configuration } : null } : null,
       returnRequest: order.returnRequest ? { id: order.returnRequest.id, status: order.returnRequest.status,
+        reasonCode: order.returnRequest.reasonCode, resolution: order.returnRequest.resolution, shippingBearer: order.returnRequest.shippingBearer,
         reason: order.returnRequest.reason, reviewNote: order.returnRequest.reviewNote, createdAt: order.returnRequest.createdAt } : null,
       canRequestReturn: order.status === OrderStatus.DELIVERED && !order.returnRequest && order.shipment?.operationStatus === 'SUCCEEDED' &&
         !!(order.shipment.externalId || order.shipment.barcode || order.shipment.invoice),
@@ -1319,7 +1375,17 @@ export class OrdersService {
       completedAt: order.completedAt,
       cancelledAt: order.cancelledAt,
       cancelReason: order.cancelReason,
-      canCancel: order.status === OrderStatus.PENDING,
+      canCancel: isCancellableStatus(order.status),
+      cancellation:
+        order.status === OrderStatus.CANCELLED
+          ? {
+              reasonCode: order.cancelReasonCode,
+              reason: order.cancelReason,
+              cancelledAt: order.cancelledAt,
+              // true only when money had actually been collected (a PAID payment); COD orders cancelled before delivery: false.
+              refundRequired: order.payments[0]?.status === PaymentStatus.PAID,
+            }
+          : null,
       canReview: REVIEWABLE_ORDER_STATUSES.includes(order.status) && !order.orderReview,
       review: order.orderReview
         ? { rating: order.orderReview.rating, comment: order.orderReview.comment, createdAt: order.orderReview.createdAt }

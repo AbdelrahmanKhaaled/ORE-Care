@@ -102,7 +102,7 @@ export interface OrderDetailResponse {
     /** Admin-entered shipment reference (4 letters + 4 digits). */
     reference: string | null;
     quote: ShipmentQuoteSummary | null } | null;
-  returnRequest: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: Date | string } | null;
+  returnRequest: { id: string; status: string; reasonCode: string | null; resolution: string; shippingBearer: string | null; reason: string; reviewNote: string | null; createdAt: Date | string } | null;
   canRequestReturn: boolean;
   id: string;
   orderNumber: string;
@@ -137,8 +137,16 @@ export interface OrderDetailResponse {
   completedAt: Date | string | null;
   cancelledAt: Date | string | null;
   cancelReason: string | null;
-  /** Whether the customer may cancel it now (`DELETE /orders/:id`). */
+  /** Whether the customer may cancel it now (`POST /orders/:id/cancel`). */
   canCancel: boolean;
+  /** Set once the order is cancelled. */
+  cancellation: {
+    reasonCode: string | null;
+    reason: string | null;
+    cancelledAt: Date | string | null;
+    /** A collected payment exists that must be paid back by the refund flow (not done by cancellation). */
+    refundRequired: boolean;
+  } | null;
   /** Whether the customer may rate it now (`POST /orders/:id/review`). */
   canReview: boolean;
   review: OrderReviewSummary | null;

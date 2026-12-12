@@ -101,7 +101,7 @@ export function createOrdersModule({
   const returns = new ReturnsService(new ReturnsRepository(database), {
     validateContract() { throw AppError.serviceUnavailable('Logestechs has not documented returns after delivery or the return acceptance response; provider confirmation is required'); },
     async initiate() { throw AppError.serviceUnavailable('Logestechs delivered-return contract is not configured'); },
-  });
+  }, notifications);
   // These routes have their own auth and permission guards.
   router.use(createReturnsRoutes(returns, auth, permit, audit));
   router.use(createShippingRoutes(shipping, new ShippingQuoteService(database, shipping), shipments, service, audit, auth, permit));

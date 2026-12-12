@@ -122,6 +122,7 @@ describe('Admin Module – operations', () => {
 
       const res = await as(admin.token).patch(`/orders/${orderId}/status`, {
         status: 'CANCELLED',
+        reasonCode: 'CUSTOMER_UNREACHABLE',
         note: 'Customer unreachable',
       });
 
@@ -131,6 +132,7 @@ describe('Admin Module – operations', () => {
         admin.user.id,
         orderId,
         'Customer unreachable',
+        'CUSTOMER_UNREACHABLE',
       );
       expect(services.ordersService.updateOrderStatus).not.toHaveBeenCalled();
     });

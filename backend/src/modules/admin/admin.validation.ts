@@ -7,6 +7,7 @@ import {
   UserRole,
   UserStatus,
 } from '../../generated/prisma/enums.js';
+import { ADMIN_CANCEL_REASON_CODES } from '../orders/orders.cancellation.js';
 
 export { adminOrderListQuerySchema, type AdminOrderListQueryInput } from '../orders/orders.validation.js';
 export {
@@ -142,12 +143,25 @@ export const ADMIN_ORDER_TARGET_STATUSES = [
   OrderStatus.CANCELLED,
 ] as const;
 
-export const adminOrderStatusSchema = z.object({
-  status: z.enum(ADMIN_ORDER_TARGET_STATUSES, {
-    message: `Status must be one of: ${ADMIN_ORDER_TARGET_STATUSES.join(', ')}`,
-  }),
-  note: text('Note', 255).optional(),
-});
+export const adminOrderStatusSchema = z
+  .object({
+    status: z.enum(ADMIN_ORDER_TARGET_STATUSES, {
+      message: `Status must be one of: ${ADMIN_ORDER_TARGET_STATUSES.join(', ')}`,
+    }),
+    note: text('Note', 255).optional(),
+    /** Policy ground of a cancellation (required when status is CANCELLED, ignored otherwise is refused). */
+    reasonCode: z
+      .enum(ADMIN_CANCEL_REASON_CODES, { message: `Reason code must be one of: ${ADMIN_CANCEL_REASON_CODES.join(', ')}` })
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.status === OrderStatus.CANCELLED && !data.reasonCode) {
+      ctx.addIssue({ code: 'custom', path: ['reasonCode'], message: 'Reason code is required to cancel an order' });
+    }
+    if (data.status !== OrderStatus.CANCELLED && data.reasonCode) {
+      ctx.addIssue({ code: 'custom', path: ['reasonCode'], message: 'Reason code applies to cancellation only' });
+    }
+  });
 
 export type AdminOrderStatusBodyInput = z.infer<typeof adminOrderStatusSchema>;
 

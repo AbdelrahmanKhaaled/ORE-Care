@@ -397,7 +397,7 @@ describe('Loyalty points', () => {
       await request(app)
         .patch(`/api/admin/orders/${order.id}/status`)
         .set(auth(admin.token))
-        .send({ status: 'CANCELLED', note: 'Out of stock' })
+        .send({ status: 'CANCELLED', reasonCode: 'PRODUCT_UNAVAILABLE', note: 'Out of stock' })
         .expect(200);
 
       expect(balanceOf(customer.id)).toBe(500);
