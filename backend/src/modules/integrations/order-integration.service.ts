@@ -88,11 +88,17 @@ export class OrderIntegrationService implements OrderIntegration {
       const submitted = latest.fulfillmentType === 'DELIVERY' ? await this.applyCharges(tx, latest) : latest;
       const payload = buildOrderCreatedPayload(submitted, branch.erpExternalId, this.values);
       const snapshot = payload as unknown as Prisma.InputJsonValue;
-      await tx.erpOrderSubmission.upsert({
-        where: { orderId: order.id },
-        create: { orderId: order.id, status: 'PROCESSING', attempts: 1, lastPayload: snapshot },
-        update: { status: 'PROCESSING', attempts: { increment: 1 }, lastError: null, providerStatus: null, lastPayload: snapshot },
-      });
+      if (current) {
+        // Compare-and-swap on the state just read: an administrator's reconciliation (or any other writer) that changed it
+        // since must not be overwritten and resent.
+        const claim = await tx.erpOrderSubmission.updateMany({
+          where: { orderId: order.id, status: current.status },
+          data: { status: 'PROCESSING', attempts: { increment: 1 }, lastError: null, providerStatus: null, lastPayload: snapshot },
+        });
+        if (!claim.count) throw AppError.conflict('The ERP submission changed while it was being claimed; review its state and retry');
+      } else {
+        await tx.erpOrderSubmission.create({ data: { orderId: order.id, status: 'PROCESSING', attempts: 1, lastPayload: snapshot } });
+      }
       return payload;
     });
     if (!claimed) return;
@@ -102,14 +108,16 @@ export class OrderIntegrationService implements OrderIntegration {
       result = await this.erp.submitOrder(claimed);
     } catch (error) {
       const details = error instanceof AppError
-        ? (error.details as { outcome?: string; providerStatus?: string | null } | undefined)
+        ? (error.details as { outcome?: string; providerStatus?: string | number | null } | undefined)
         : undefined;
-      await this.db.erpOrderSubmission.update({
-        where: { orderId: order.id },
+      // Conditional on PROCESSING: a late failure must not overwrite an administrator's reconciliation.
+      await this.db.erpOrderSubmission.updateMany({
+        where: { orderId: order.id, status: 'PROCESSING' },
         data: {
           // Only an explicit rejection is FAILED; timeouts, 5xx and unreadable answers are UNKNOWN (INBUCO may have it).
           status: details?.outcome === 'FAILED' ? 'FAILED' : 'UNKNOWN',
-          providerStatus: details?.providerStatus ?? null,
+          // An HTTP failure carries the numeric status code; the column is text.
+          providerStatus: details?.providerStatus === undefined || details.providerStatus === null ? null : String(details.providerStatus).slice(0, 40),
           lastError: error instanceof AppError ? error.message.slice(0, 500) : 'Unexpected ERP submission failure',
         },
       });
@@ -162,7 +170,13 @@ export class OrderIntegrationService implements OrderIntegration {
       if (submission.cancelStatus === 'PROCESSING') {
         throw AppError.conflict('An INBUCO cancellation is already in progress for this order');
       }
-      await tx.erpOrderSubmission.update({ where: { orderId }, data: { cancelStatus: 'PROCESSING', cancelLastError: null } });
+      // Compare-and-swap on the state just read: that read takes no lock, so without the condition every concurrent caller
+      // would win the claim and send order.cancelled again. The loser's UPDATE is evaluated against the committed row
+      // (InnoDB current read) and matches nothing.
+      const claim = await tx.erpOrderSubmission.updateMany({
+        where: { orderId, cancelStatus: submission.cancelStatus }, data: { cancelStatus: 'PROCESSING', cancelLastError: null },
+      });
+      if (!claim.count) throw AppError.conflict('An INBUCO cancellation is already in progress for this order');
       return true;
     });
     if (!claimed) return;
@@ -170,8 +184,8 @@ export class OrderIntegrationService implements OrderIntegration {
       await this.erp.submitCancellation(orderId);
     } catch (error) {
       const details = error instanceof AppError ? (error.details as { outcome?: string } | undefined) : undefined;
-      await this.db.erpOrderSubmission.update({
-        where: { orderId },
+      await this.db.erpOrderSubmission.updateMany({
+        where: { orderId, cancelStatus: 'PROCESSING' },
         data: {
           cancelStatus: details?.outcome === 'FAILED' ? 'FAILED' : 'UNKNOWN',
           cancelLastError: error instanceof AppError ? error.message.slice(0, 500) : 'Unexpected ERP cancellation failure',

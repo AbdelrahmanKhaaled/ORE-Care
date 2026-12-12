@@ -208,9 +208,13 @@ export class ReturnsService {
 
   async getAdmin(id: string) { return toAdminReturn(await this.get(id)); }
 
-  async review(actorId: string, id: string, input: ReturnReviewInput) {
+  /**
+   * `changed` is true only for the call whose conditional update performed the transition; a repeated identical decision
+   * (sequential or lost race) is a safe no-op with `changed: false`, so the caller audits exactly one effective decision.
+   */
+  async review(actorId: string, id: string, input: ReturnReviewInput): Promise<{ result: ReturnType<typeof toAdminReturn>; changed: boolean }> {
     const current = await this.get(id);
-    if (current.status === input.status) return toAdminReturn(current); // repeating the same decision is safe and writes nothing
+    if (current.status === input.status) return { result: toAdminReturn(current), changed: false }; // repeating the same decision is safe and writes nothing
     if (input.status === 'APPROVED' && current.reasonCode === ReturnReason.CHANGE_OF_MIND && input.policyConfirmed !== true) {
       throw AppError.conflict(
         'Confirm that the product is not a personal-hygiene / skin-care product (policy 1.2) with policyConfirmed: true before approving a change-of-mind return',
@@ -226,11 +230,11 @@ export class ReturnsService {
     });
     if (!changed) {
       const latest = await this.get(id);
-      if (latest.status === input.status) return toAdminReturn(latest); // a concurrent identical decision won
+      if (latest.status === input.status) return { result: toAdminReturn(latest), changed: false }; // a concurrent identical decision won
       throw this.invalidTransition(latest.status, input.status);
     }
     await this.notify(current, input.status === 'APPROVED' ? 'RETURN_APPROVED' : 'RETURN_REJECTED');
-    return this.getAdmin(id);
+    return { result: await this.getAdmin(id), changed: true };
   }
 
   async initiate(actorId: string, id: string) {

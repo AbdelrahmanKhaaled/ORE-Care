@@ -8,7 +8,7 @@ const MAX_STRING_LENGTH = 1000;
 
 /** Keys whose values must never be stored in or returned from the audit trail. */
 const SENSITIVE_KEY =
-  /pass(word|wd|code)?|secret|token|otp|pin$|hash|salt|authorization|cookie|session|api[-_]?key|private[-_]?key|credential|cvv|card[-_]?number/i;
+  /pass(word|wd|code)?|secret|token|otp|pin$|hash|salt|authorization|cookie|session|api[-_]?key|private[-_]?key|credential|cvv|card[-_]?number|^(payout)?destination$|iban/i;
 
 export function isSensitiveAuditKey(key: string): boolean {
   return SENSITIVE_KEY.test(key);

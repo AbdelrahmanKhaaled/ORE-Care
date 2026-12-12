@@ -344,7 +344,8 @@ export class AccountDeletionService {
           recorded = true;
         },
       });
-      if (ctx.adminId === userId) {
+      // Only the call that actually deleted the account is audited; a concurrent or repeated request is a no-op.
+      if (ctx.adminId === userId && recorded) {
         await this.audit(ctx, 'ACCOUNT_DELETION_COMPLETED', null, null, { customerId: userId });
       }
       // recorded=false: the account was already deleted by a concurrent request, so nothing ran in this call.

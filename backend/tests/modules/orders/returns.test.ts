@@ -199,6 +199,79 @@ describe('Return and refund workflow', () => {
       expect(db.state.returnHistory.filter((h) => h.toStatus === 'APPROVED')).toHaveLength(1);
       expect(db.state.notifications.filter((n) => n.data?.event === 'RETURN_APPROVED')).toHaveLength(1);
     });
+    describe('review audit: exactly one audit row per effective decision', () => {
+      const audits = (action: string) => db.auditLogs.filter((l) => l.action === action);
+      const REJECT = { status: 'REJECTED', note: 'Opened product' };
+      const events = (event: string) => db.state.notifications.filter((n) => n.data?.event === event);
+
+      it.each([
+        ['APPROVED', { status: 'APPROVED' }, 'RETURN_APPROVED'],
+        ['REJECTED', REJECT, 'RETURN_REJECTED'],
+      ])('first %s: one transition, one history row, one notification, one audit row', async (status, payload, event) => {
+        const id = await retId();
+        expect((await review(id, payload)).status).toBe(200);
+        expect(db.state.returnHistory.filter((h) => h.toStatus === status)).toHaveLength(1);
+        expect(events(event)).toHaveLength(1);
+        expect(audits(`RETURN_${status}`)).toHaveLength(1);
+        expect(audits(`RETURN_${status}`)[0]).toMatchObject({ entityId: id, admin: { connect: { id: admin.id } } });
+      });
+
+      it.each([
+        ['APPROVED', { status: 'APPROVED' }, 'RETURN_APPROVED'],
+        ['REJECTED', REJECT, 'RETURN_REJECTED'],
+      ])('sequential repeated %s: 200 no-op, no new history, notification or audit', async (status, payload, event) => {
+        const id = await retId();
+        const first = await review(id, payload);
+        const second = await review(id, payload);
+        expect([first.status, second.status]).toEqual([200, 200]);
+        expect(second.body.data.status).toBe(status);
+        expect(second.body).not.toHaveProperty('changed');
+        expect(second.body.data).not.toHaveProperty('changed');
+        expect(db.state.returns[0]!.status).toBe(status);
+        expect(db.state.returnHistory.filter((h) => h.toStatus === status)).toHaveLength(1);
+        expect(events(event)).toHaveLength(1);
+        expect(audits(`RETURN_${status}`)).toHaveLength(1);
+      });
+
+      it.each([
+        ['APPROVED', { status: 'APPROVED' }, 'RETURN_APPROVED'],
+        ['REJECTED', REJECT, 'RETURN_REJECTED'],
+      ])('5 concurrent identical %s: one transition, one notification, one audit row', async (status, payload, event) => {
+        const id = await retId();
+        const results = await Promise.all(Array.from({ length: 5 }, () => review(id, payload)));
+        expect(results.every((r) => r.status === 200)).toBe(true);
+        expect(db.state.returnHistory.filter((h) => h.toStatus === status)).toHaveLength(1);
+        expect(events(event)).toHaveLength(1);
+        expect(audits(`RETURN_${status}`)).toHaveLength(1);
+      });
+
+      it('opposite decision after the first is 409 and writes no audit, history or notification', async () => {
+        const id = await retId();
+        await review(id);
+        const res = await review(id, REJECT);
+        expect(res.status).toBe(409);
+        expect(res.body.error.details.reason).toBe('RETURN_INVALID_TRANSITION');
+        expect(audits('RETURN_REJECTED')).toHaveLength(0);
+        expect(audits('RETURN_APPROVED')).toHaveLength(1);
+        expect(db.state.returnHistory).toHaveLength(2);
+        expect(events('RETURN_REJECTED')).toHaveLength(0);
+      });
+
+      it('mixed concurrent APPROVE/REJECT: one winner, loser audits nothing, invariant holds', async () => {
+        const id = await retId();
+        const results = await Promise.all(Array.from({ length: 6 }, (_, i) => (i % 2 ? review(id, REJECT) : review(id))));
+        const winner = db.state.returns[0]!.status as 'APPROVED' | 'REJECTED';
+        const loser = winner === 'APPROVED' ? 'REJECTED' : 'APPROVED';
+        expect(results.every((r) => [200, 409].includes(r.status))).toBe(true);
+        expect(results.filter((r) => r.status === 409).every((r) => r.body.error.details.reason === 'RETURN_INVALID_TRANSITION')).toBe(true);
+        expect(db.state.returnHistory.filter((h) => h.fromStatus === 'PENDING')).toHaveLength(1);
+        expect(audits(`RETURN_${winner}`)).toHaveLength(1);
+        expect(audits(`RETURN_${loser}`)).toHaveLength(0);
+        expect(db.state.notifications).toHaveLength(1);
+        // invariant: at most one RETURN_APPROVED / RETURN_REJECTED audit row per return
+        for (const action of ['RETURN_APPROVED', 'RETURN_REJECTED']) expect(audits(action).filter((l) => l.entityId === id).length).toBeLessThanOrEqual(1);
+      });
+    });
     it('invalid jumps are 409 and change nothing', async () => {
       const id = await retId();
       for (const status of ['RETURN_IN_PROGRESS', 'RETURNED', 'COMPLETED']) {

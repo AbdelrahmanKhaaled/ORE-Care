@@ -407,6 +407,17 @@ describe('order.created submission through the confirmation flow', () => {
       expect(db.state.statusHistory.some((h) => h.toStatus === 'CONFIRMED')).toBe(false);
     });
 
+    // The HTTP status code of a failed call is a number, but erp_order_submissions.provider_status is text: a real
+    // database refuses the number, which used to leave the submission stuck in PROCESSING (found on real MySQL).
+    it.each<[number, string]>([[401, 'FAILED'], [502, 'UNKNOWN']])('stores the HTTP %i status of a failed submission as text', async (httpStatus, outcome) => {
+      const id = await quoted();
+      answers.push({ status: httpStatus, body: {} });
+      expect((await confirm(id)).status).toBe(503);
+      expect(submission().providerStatus).toBe(String(httpStatus));
+      expect(typeof submission().providerStatus).toBe('string');
+      expect(submission().status).toBe(outcome);
+    });
+
     it('shows the INBUCO rejection reason to the admin', async () => {
       const id = await quoted();
       answers.push({ status: 200, body: { received: true, status: 'FAILED', reason: 'the branch is not one of this store\'s branches' } });
@@ -454,6 +465,30 @@ describe('order.created submission through the confirmation flow', () => {
       expect(submission().status).toBe('SUCCEEDED');
       expect((await confirm(id)).status).toBe(200);
       expect(webhookCalls()).toHaveLength(1);
+    });
+
+    // Phase 9 regression: the retry claim used to be an unconditional upsert, so a retry that read UNKNOWN could overwrite an
+    // administrator's attested SUCCEEDED with PROCESSING and send the order again.
+    it('a retry that loses the claim to an administrator reconciliation never resends', async () => {
+      const id = await quoted();
+      db.state.erpSubmissions.push({ orderId: id, status: 'UNKNOWN', attempts: 1 });
+      db.erpOrderSubmission.updateMany.mockImplementationOnce(async () => { db.state.erpSubmissions[0]!.status = 'SUCCEEDED'; return { count: 0 }; });
+      const res = await confirm(id);
+      expect(res.status).toBe(409);
+      expect(webhookCalls()).toHaveLength(0);
+      expect(submission().status).not.toBe('PROCESSING'); // the loser did not claim the attempt
+    });
+
+    it('after an attested SUCCEEDED the confirmation completes locally without contacting INBUCO', async () => {
+      const id = await quoted();
+      db.state.erpSubmissions.push({ orderId: id, status: 'UNKNOWN', attempts: 1 });
+      const resolved = await request(app).post(`/api/orders/${id}/integration/resolve`).set(auth(admin.token))
+        .send({ operation: 'INBUCO_ORDER_CREATE', outcome: 'SUCCEEDED', note: 'Order visible in the INBUCO dashboard' });
+      expect(resolved.status).toBe(200);
+      expect((await confirm(id)).status).toBe(200);
+      expect(webhookCalls()).toHaveLength(0);
+      expect(db.state.orders[0]!.status).toBe('CONFIRMED');
+      expect(submission().status).toBe('SUCCEEDED');
     });
 
     it('rejects a concurrent attempt while one is in flight', async () => {

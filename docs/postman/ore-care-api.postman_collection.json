@@ -6659,6 +6659,100 @@
                 },
                 "description": "FAILED -> PENDING. UNKNOWN cannot be retried."
               }
+            },
+            {
+              "name": "Integration Operations - Stuck (INBUCO / Logestechs)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is expected', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Read-only list of INBUCO and Logestechs operations stuck in PROCESSING or UNKNOWN. Needs ORDERS_VIEW. olderThanMinutes is a caller-chosen filter; the platform defines no timeout.",
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/integration-operations?status=UNKNOWN&page=1&limit=20",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "integration-operations"
+                  ],
+                  "query": [
+                    {
+                      "key": "operation",
+                      "value": "INBUCO_ORDER_CREATE",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "UNKNOWN"
+                    },
+                    {
+                      "key": "olderThanMinutes",
+                      "value": "30",
+                      "disabled": true
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Integration Operation - Resolve (admin-verified outcome)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is expected', () => pm.expect(pm.response.code).to.be.oneOf([200,404,409,422]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "description": "Records the outcome an administrator verified at the provider. Local only: calls no provider and never retries. Needs ORDERS_UPDATE_STATUS. PROCESSING additionally needs confirmNoInFlightRequest=true. An identical repeat returns 200 changed=false and is not audited again.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"operation\": \"INBUCO_ORDER_CREATE\",\n  \"outcome\": \"FAILED\",\n  \"note\": \"Checked the INBUCO dashboard: no such order\",\n  \"confirmNoInFlightRequest\": false\n}"
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/integration/resolve",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "integration",
+                    "resolve"
+                  ]
+                }
+              }
             }
           ]
         },

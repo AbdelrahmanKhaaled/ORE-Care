@@ -3,6 +3,7 @@ import type { RequestHandler, Router } from 'express';
 import { createAuthMiddleware } from '../../common/middlewares/auth.middleware.js';
 import { createPermissionGuard } from '../../common/middlewares/permission.middleware.js';
 import type { PrismaClient } from '../../database/prisma.js';
+import { AuditRepository } from '../audit/audit.repository.js';
 import { createAuditModule } from '../audit/audit.module.js';
 import type { AuditService } from '../audit/audit.service.js';
 import { CartRepository } from '../cart/cart.repository.js';
@@ -26,6 +27,8 @@ import { AppError } from '../../common/errors/AppError.js';
 import { describeLogestechsError, LogestechsClient } from '../integrations/logestechs.client.js';
 import { ShipmentService } from '../integrations/shipment.service.js';
 import { ShippingQuoteService } from '../integrations/shipping-quote.service.js';
+import { IntegrationReconciliationService } from '../integrations/integration-reconciliation.service.js';
+import { createIntegrationOpsRoutes } from '../integrations/integration-ops.routes.js';
 import { createShippingRoutes } from '../integrations/shipping.routes.js';
 import { OrdersRepository } from './orders.repository.js';
 import { createOrdersRoutes } from './orders.routes.js';
@@ -105,6 +108,7 @@ export function createOrdersModule({
   // These routes have their own auth and permission guards.
   router.use(createReturnsRoutes(returns, auth, permit, audit));
   router.use(createShippingRoutes(shipping, new ShippingQuoteService(database, shipping), shipments, service, audit, auth, permit));
+  router.use(createIntegrationOpsRoutes(new IntegrationReconciliationService(database, new AuditRepository(database)), auth, permit));
 
   return {
     router,

@@ -149,14 +149,15 @@ export class ShipmentService {
     } catch (error) {
       // Only an explicit 4xx rejection is FAILED (retryable). Timeouts, network errors, 5xx and unreadable answers may
       // have created a package, so they are UNKNOWN and block automatic retries.
-      await this.db.shipment.update({ where: { orderId }, data: {
+      // Conditional on PROCESSING: a late failure must not overwrite an administrator's reconciliation.
+      await this.db.shipment.updateMany({ where: { orderId, operationStatus: 'PROCESSING' }, data: {
         operationStatus: outcomeOf(error) === 'FAILED' ? 'FAILED' : 'UNKNOWN', lastError: errorMessage(error, 'Unexpected Logestechs creation failure') } });
       logger.warn(`Logestechs shipment creation failed for order ${orderId} (actor ${actorId ?? 'system'})`);
       throw error;
     }
     const ids = extractPackageIdentifiers(raw);
     if (!ids) {
-      await this.db.shipment.update({ where: { orderId }, data: {
+      await this.db.shipment.updateMany({ where: { orderId, operationStatus: 'PROCESSING' }, data: {
         operationStatus: 'UNKNOWN', createResponse: asJson(raw),
         lastError: 'Logestechs answered without a package id, barcode or invoice; the package must be linked manually' } });
       throw AppError.serviceUnavailable('Logestechs answered without a package identifier; the shipment was not recorded as created', { outcome: 'UNKNOWN' });
@@ -260,7 +261,7 @@ export class ShipmentService {
     try {
       raw = await this.client.cancelPackage(pickIdentifier(idsOf(shipment))!);
     } catch (error) {
-      await this.db.shipment.update({ where: { orderId }, data: {
+      await this.db.shipment.updateMany({ where: { orderId, cancelStatus: 'PROCESSING' }, data: {
         cancelStatus: outcomeOf(error) === 'FAILED' ? 'FAILED' : 'UNKNOWN', cancelLastError: errorMessage(error, 'Unexpected Logestechs cancellation failure') } });
       throw error;
     }

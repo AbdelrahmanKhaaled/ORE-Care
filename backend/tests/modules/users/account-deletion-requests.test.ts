@@ -1,6 +1,6 @@
 import type { Express } from 'express';
 import request from 'supertest';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '@/app.js';
 import { generateAccessToken } from '@/common/utils/jwt.js';
@@ -198,6 +198,22 @@ describe('Account deletion requests (customer + admin)', () => {
       const res = await request(app).delete('/api/v1/auth/me').set(auth(saraToken));
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ message: 'Account deleted successfully', data: { deleted: true } });
+    });
+
+    // Found on real MySQL: six concurrent deletions wrote six ACCOUNT_DELETION_COMPLETED rows for one deletion. Sequential
+    // repeats are 401 (sessions are gone); the loser of a race is simulated here: its deleteAccount finds the account already
+    // deleted, so the hooks never run.
+    it.each([[true, 1], [false, 0]])('ACCOUNT_DELETION_COMPLETED is audited only by the call that deleted the account (performed=%s -> %i row)', async (performed, rows) => {
+      const { AccountDeletionService } = await import('@/modules/users/account-deletion.service.js');
+      const log = vi.fn(async (_entry: { action: string }) => undefined);
+      const service = new AccountDeletionService(
+        { findOpenByUser: async () => null, evaluate: async () => ({ count: 0, orders: [] }), createCompleted: async () => undefined } as never,
+        { deleteAccount: async (_id: string, hooks: { beforeCommit: (tx: unknown) => Promise<void> }) => { if (performed) await hooks.beforeCommit({}); return { deleted: true, deletedAt: new Date() }; } } as never,
+        { getUserById: async () => ({ id: sara, role: 'CUSTOMER', deletedAt: null }) } as never,
+        { log } as never,
+      );
+      expect(await service.requestDeletion(sara, { adminId: sara, ipAddress: null, userAgent: null })).toMatchObject({ deleted: true });
+      expect(log.mock.calls.filter(([entry]) => entry.action === 'ACCOUNT_DELETION_COMPLETED')).toHaveLength(rows);
     });
 
     it('writes audit entries for the request and the cancellation', async () => {

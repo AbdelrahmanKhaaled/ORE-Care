@@ -55,8 +55,9 @@ export function createReturnsRoutes(service: ReturnsService, auth: RequestHandle
   });
   router.patch('/admin/return-requests/:id', admin, mutate, validate({ params: orderIdParamSchema, body: returnReviewSchema }), async (req, res) => {
     const body = getValidated<ReturnReviewInput>(req, 'body');
-    const result = await service.review(user(req), id(req), body);
-    await record(req, `RETURN_${body.status}`, 'ReturnRequest', id(req), { status: body.status, note: body.note ?? null });
+    const { result, changed } = await service.review(user(req), id(req), body);
+    // Audit only the call that performed the transition; a repeated identical decision is a 200 no-op with no audit row.
+    if (changed) await record(req, `RETURN_${body.status}`, 'ReturnRequest', id(req), { status: body.status, note: body.note ?? null });
     sendSuccess(res, result, 'Return request reviewed');
   });
   router.post('/admin/return-requests/:id/shipment', admin, mutate, validate({ params: orderIdParamSchema }), async (req, res) => {
