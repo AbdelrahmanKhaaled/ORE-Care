@@ -22,6 +22,9 @@ import { LoyaltyRepository } from '../loyalty/loyalty.repository.js';
 import { LoyaltyService } from '../loyalty/loyalty.service.js';
 import type { OrdersService } from '../orders/orders.service.js';
 import { createPermissionsModule } from '../permissions/permissions.module.js';
+import { AdminSettingsController } from '../settings/settings.controller.js';
+import { createSettingsModule } from '../settings/settings.module.js';
+import type { ShippingSettingsService } from '../settings/shipping-settings.service.js';
 import type { ReviewsService } from '../reviews/reviews.service.js';
 import { UploadsController } from '../uploads/uploads.controller.js';
 import { UploadsService } from '../uploads/uploads.service.js';
@@ -73,6 +76,8 @@ export interface AdminModuleDependencies {
   couponsService?: CouponsService;
   bannersService?: BannersService;
   accountDeletionService?: AccountDeletionService;
+  /** The checkout's shipping settings, so admin edits and checkout share one service. */
+  shippingSettingsService?: ShippingSettingsService;
   uploads?: UploadsOptions;
 }
 
@@ -110,6 +115,7 @@ export function createAdminModule({
   couponsService = new CouponsService(new CouponsRepository(database), auditService),
   bannersService = new BannersService(new BannersRepository(database), auditService),
   accountDeletionService,
+  shippingSettingsService,
   uploads = { directory: 'uploads' },
 }: AdminModuleDependencies): AdminModule {
   const usersRepository = new UsersRepository(database);
@@ -122,6 +128,7 @@ export function createAdminModule({
       auditService,
     );
   const permissions = createPermissionsModule({ database, auditService });
+  const shippingSettings = shippingSettingsService ?? createSettingsModule({ database, auditService }).shippingSettings;
 
   const services: AdminServices = {
     dashboard: new DashboardService(new DashboardRepository(database), ordersService),
@@ -156,6 +163,7 @@ export function createAdminModule({
     banners: new AdminBannersController(bannersService),
     uploads: new UploadsController(new UploadsService(uploads)),
     accountDeletion: new AdminAccountDeletionController(deletionService),
+    settings: new AdminSettingsController(shippingSettings),
   };
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });

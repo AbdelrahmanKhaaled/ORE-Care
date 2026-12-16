@@ -17,7 +17,7 @@ Business decisions:
 - **Payment:** Cash On Delivery only. No online payments, gateways or Stripe.
 - **Fulfillment:** Home delivery (`fulfillmentType = DELIVERY`). Branch pickup is not part of this module.
 - **Inventory:** INBUCO owns stock. When the order is placed the quantities are **reserved** locally (`SALE` movements raise `Inventory.reservedQuantity`; `409` if a line exceeds the sellable stock). Cancelling the order releases them (`ORDER_CANCELLED`). Confirming an order does not move stock again.
-- **Delivery fee:** Always `0` for now. Delivery pricing belongs to the future Shipping module; the `deliveryFee` field is already on the order.
+- **Delivery fee:** Priced on the server from the admin-editable shipping settings (all regions): if the products subtotal is below `freeShippingThreshold` (default 150.00 SAR) the order pays `shippingFee` (default 20.00 SAR); otherwise shipping is free. Pickup orders never pay shipping. The fee is persisted on the order and never changes afterwards. See [shipping-settings.md](shipping-settings.md).
 - **Currency:** `EGP`.
 
 Prisma models used (no schema changes): `Order`, `OrderItem`, `OrderDelivery` (address snapshot), `OrderStatusHistory`, `Payment`, `Cart`, `CartItem`, `Product`, `ProductImage`, `Brand`, `Branch`, `ProductBranchStock`, `Address`, `Area`, `City`, `Inventory`, `InventoryMovement`.
@@ -362,7 +362,7 @@ Invalid transition example (`409`):
 ## 9. Not Implemented (future modules)
 
 - Online payment gateways
-- Delivery fee calculation / shipping (Shipping module)
+- Zone-, city- or weight-based shipping prices (a single all-regions rule is implemented; see [shipping-settings.md](shipping-settings.md))
 - Coupons and discounts (`discountAmount` is always `0`)
 - Branch pickup flow (`READY_FOR_PICKUP`, `PICKED_UP`)
 

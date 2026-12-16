@@ -24,6 +24,7 @@ import type { CheckoutCouponQuote } from '../coupons/coupons.types.js';
 import type { InventoryService } from '../inventory/inventory.service.js';
 import type { LoyaltyService } from '../loyalty/loyalty.service.js';
 import type { NotificationPublisher } from '../notifications/notification-events.js';
+import type { ShippingPricer, ShippingQuote } from '../settings/shipping-pricing.js';
 import {
   CANCELLABLE_ORDER_STATUSES,
   type CancelReasonCode,
@@ -155,6 +156,8 @@ export class OrdersService {
     private readonly cart?: ReorderCart,
     private readonly integration?: OrderIntegration,
     private readonly shipments?: ShipmentCancelHook,
+    /** Prices shipping from the admin-editable shipping settings (required to preview or place an order). */
+    private readonly shipping?: ShippingPricer,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -360,7 +363,7 @@ export class OrdersService {
    * applying the same cart and address checks, without creating anything.
    */
   async previewOrder(userId: string, input: CreateOrderInput): Promise<OrderPreviewResponse> {
-    const { fulfillmentType, cart, address, lines, subtotalCents, deliveryFeeCents, discountCents, coupon, loyalty, totalCents } =
+    const { fulfillmentType, cart, address, lines, subtotalCents, deliveryFeeCents, discountCents, coupon, loyalty, totalCents, shipping } =
       await this.prepareCheckout(userId, input, generateUuidV7());
     const { discountCents: loyaltyDiscountCents, ...loyaltyQuote } = loyalty;
 
@@ -372,6 +375,15 @@ export class OrdersService {
       subtotalAmount: subtotalCents / 100,
       discountAmount: discountCents / 100,
       deliveryFee: deliveryFeeCents / 100,
+      shipping: {
+        fee: shipping.feeCents / 100,
+        chargedFee: deliveryFeeCents / 100,
+        freeShippingThreshold: shipping.freeShippingThresholdCents / 100,
+        qualifyingAmount: subtotalCents / 100,
+        remainingForFreeShipping: shipping.remainingForFreeShippingCents / 100,
+        freeShippingApplied: shipping.rule === 'FREE_SHIPPING_THRESHOLD_REACHED',
+        rule: shipping.rule,
+      },
       coupon: coupon
         ? {
             code: coupon.code,
@@ -1029,6 +1041,8 @@ export class OrdersService {
    * Cart, address and pricing shared by order preview and creation, in integer cents:
    * subtotal (products after product discounts) − coupon discount + delivery fee (after a
    * free-delivery coupon) − loyalty discount = total.
+   * The delivery fee is always priced here from the CURRENT shipping settings; nothing the client sends (no shipping,
+   * fee or total field exists in the request) can influence it. Order creation persists it in `orders.delivery_fee`.
    */
   private async prepareCheckout(userId: string, input: CreateOrderInput, orderId: string) {
     const cart = await this.ordersRepository.getCartForCheckout(userId);
@@ -1052,8 +1066,10 @@ export class OrdersService {
 
     const lines = cart.items.map((item) => this.toOrderItemData(orderId, item));
     const subtotalCents = lines.reduce((sum, line) => sum + line.lineTotalCents, 0);
-    // Delivery is currently free for every address; a free-delivery coupon has nothing to waive.
-    const baseDeliveryFeeCents = 0;
+    // The free-shipping threshold is compared with the products subtotal (before coupon, loyalty and fees).
+    const shipping = await this.quoteShipping(fulfillmentType, subtotalCents);
+    // A FREE_DELIVERY coupon waives this fee below.
+    const baseDeliveryFeeCents = shipping.feeCents;
 
     const coupon: CheckoutCouponQuote | null = cart.couponId
       ? await this.couponsService.quoteForCheckout({
@@ -1086,7 +1102,13 @@ export class OrdersService {
       coupon,
       loyalty,
       totalCents,
+      shipping,
     };
+  }
+
+  private async quoteShipping(fulfillmentType: FulfillmentType, subtotalCents: number): Promise<ShippingQuote> {
+    if (!this.shipping) throw AppError.serviceUnavailable('Shipping pricing is not configured');
+    return this.shipping.quote({ fulfillmentType, qualifyingAmountCents: subtotalCents });
   }
 
   /** A checkout page that showed a different coupon (or none) must be refreshed before ordering. */

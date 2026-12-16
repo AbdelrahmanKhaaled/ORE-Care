@@ -263,16 +263,18 @@ describe('order.created submission through the confirmation flow', () => {
     expect(sent()).toEqual({
       event: 'order.created',
       order: {
-        id, number: order.orderNumber, status: 'unpaid-test', currency: 'SAR', total: 130.5,
+        id, number: order.orderNumber, status: 'unpaid-test', currency: 'SAR', total: 125,
         customer: { name: 'Sara Ahmed', email: 'sara@example.com', phone: order.customerPhone },
         items: [{ product_id: `erp-${productId}`, sku: 'P1', name: 'Moisturising Cream', quantity: 2, price: 50 }],
-        shipping: 25.5, discount: 0, order_type: 'delivery', branch_id: 'b7a2-erp',
+        shipping: 20, discount: 0, order_type: 'delivery', branch_id: 'b7a2-erp',
         payment_method: 'cod-test', payment_status: 'unpaid', created_at: (order.placedAt as Date).toISOString(),
       },
     });
-    // The exact quoted shipping, the separate COD fee and the total that INBUCO received are what the order stores.
-    expect(result.body.data).toMatchObject({ deliveryFee: 25.5, codFee: 5, totalAmount: 130.5 });
-    expect(Number(db.state.payments[0]!.amount)).toBe(130.5);
+    // The shipping fee charged at placement (settings: 100.00 < 150.00 -> 20.00), the separate COD fee and the total
+    // INBUCO received are what the order stores. The Logestechs quote (25.50) is the carrier's cost, not charged.
+    expect(result.body.data).toMatchObject({ deliveryFee: 20, codFee: 5, totalAmount: 125 });
+    expect(Number(db.state.shipments[0]!.cost)).toBe(25.5);
+    expect(Number(db.state.payments[0]!.amount)).toBe(125);
     expect(submission()).toMatchObject({ status: 'SUCCEEDED', providerStatus: 'PROCESSED', attempts: 1, lastError: null });
     expect(submission().lastPayload).toEqual(sent());
     expect(JSON.stringify(submission())).not.toContain(WEBHOOK_SECRET);
@@ -355,7 +357,8 @@ describe('order.created submission through the confirmation flow', () => {
       expect(result.body.error.details).toMatchObject({ reason: 'INBUCO_CONTRACT_GAP', setting: 'INBUCO_COD_PAYMENT_METHOD' });
       expect(webhookCalls()).toHaveLength(0);
       expect(db.state.erpSubmissions).toHaveLength(0);
-      expect(Number(db.state.orders[0]!.totalAmount)).toBe(100);
+      expect(Number(db.state.orders[0]!.totalAmount)).toBe(120); // as placed: 100.00 + 20.00 shipping, no COD fee
+      expect(Number(db.state.orders[0]!.deliveryFee)).toBe(20);
     });
 
     it('refuses a COD payment that is already marked paid', async () => {

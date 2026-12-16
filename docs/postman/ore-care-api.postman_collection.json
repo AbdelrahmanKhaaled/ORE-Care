@@ -8254,6 +8254,95 @@
               "response": []
             }
           ]
+        },
+        {
+          "name": "Settings",
+          "item": [
+            {
+              "name": "Get Shipping Settings",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "pm.test('has shipping settings', () => { pm.expect(json.data.shippingFee).to.be.a('number'); pm.expect(json.data.freeShippingThreshold).to.be.a('number'); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/admin/settings/shipping",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "settings",
+                    "shipping"
+                  ]
+                },
+                "description": "Purpose\n-------\nCurrent shipping fee and free-shipping threshold.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `SETTINGS_VIEW` or `SETTINGS_UPDATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `GET`\nEndpoint: `/admin/settings/shipping`\n\nBody:\nNone\n\nResponse `data`\n---------------\n```json\n{\n  \"shippingFee\": 20,\n  \"freeShippingThreshold\": 150,\n  \"currency\": \"SAR\",\n  \"scope\": \"ALL_REGIONS\",\n  \"isConfigured\": true,\n  \"updatedAt\": \"2026-12-16T10:00:00.000Z\",\n  \"updatedBy\": { \"id\": \"0190a000-0000-7000-8000-000000000001\", \"fullName\": \"Store Owner\" }\n}\n```\n`isConfigured` is false while the initial defaults (20 / 150) are served because no value was stored.\n\nBusiness Rules\n--------------\n- One rule for ALL regions: a DELIVERY order whose products subtotal (`subtotalAmount`: lines at the server price after product discounts, before coupon, loyalty points and fees) is below `freeShippingThreshold` pays `shippingFee`; at or above it shipping is free. Pickup never pays shipping.\n- Checkout always prices shipping on the server from the current values; no client field can change it.\n- A change applies immediately to new previews and orders on every server instance (no cache, no restart).\n- Existing orders keep the `deliveryFee` they were charged.\n\nErrors\n------\n- 401 missing/invalid token\n- 403 customer, or ADMIN without the permission\n"
+              },
+              "response": []
+            },
+            {
+              "name": "Update Shipping Settings",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "let json = {};",
+                      "try { json = pm.response.json(); } catch (e) { json = {}; }",
+                      "pm.test('success is true', () => pm.expect(json.success).to.eql(true));",
+                      "pm.test('has shipping settings', () => { pm.expect(json.data.shippingFee).to.be.a('number'); pm.expect(json.data.freeShippingThreshold).to.be.a('number'); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"shippingFee\": 20,\n  \"freeShippingThreshold\": 150\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/admin/settings/shipping",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "settings",
+                    "shipping"
+                  ]
+                },
+                "description": "Purpose\n-------\nChange the shipping fee and/or the free-shipping threshold.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `SETTINGS_UPDATE`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/admin/settings/shipping`\n\nBody (JSON, at least one field, no other fields):\n- `shippingFee` (number, >= 0, max 2 decimals)\n- `freeShippingThreshold` (number, >= 0, max 2 decimals)\nAn omitted field keeps its current value.\n\nResponse\n--------\nThe saved settings (same shape as GET).\n\nBusiness Rules\n--------------\n- One rule for ALL regions: a DELIVERY order whose products subtotal (`subtotalAmount`: lines at the server price after product discounts, before coupon, loyalty points and fees) is below `freeShippingThreshold` pays `shippingFee`; at or above it shipping is free. Pickup never pays shipping.\n- Checkout always prices shipping on the server from the current values; no client field can change it.\n- A change applies immediately to new previews and orders on every server instance (no cache, no restart).\n- Existing orders keep the `deliveryFee` they were charged.\n- Audited: module `SETTINGS`, action `SHIPPING_SETTINGS_UPDATED`, entity `AppSetting` / `shipping_settings`, with old and new values and the acting admin.\n\nErrors\n------\n- 422 `VALIDATION_ERROR`: negative value, more than 2 decimals, non-number (strings like \"20\" are rejected), unknown field, empty body\n- 401 / 403 as for GET (`SETTINGS_UPDATE` required)\n"
+              },
+              "response": []
+            }
+          ]
         }
       ]
     }

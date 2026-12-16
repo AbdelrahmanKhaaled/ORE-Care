@@ -28,6 +28,7 @@ const ROUTE_RULES: ReadonlyArray<{ pattern: RegExp; permission: Permission }> = 
   { pattern: /^\/coupons(\/|$)/, permission: "coupons.view" },
 
   { pattern: /^\/audit-logs(\/|$)/, permission: "audit.view" },
+  { pattern: /^\/settings\/shipping\/?$/, permission: "settings.view" },
 ];
 
 /** Permission needed to open a dashboard path; `null` for paths without a rule. */

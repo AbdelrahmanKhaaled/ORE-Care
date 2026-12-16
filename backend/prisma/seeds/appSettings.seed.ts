@@ -1,5 +1,6 @@
 import type { Prisma } from '../../src/generated/prisma/client.js';
 import type { PrismaClient } from '../../src/database/prisma.js';
+import { DEFAULT_SHIPPING_SETTINGS, SHIPPING_SETTINGS_KEY } from '../../src/modules/settings/shipping-settings.types.js';
 
 export interface SeedResult {
   entity: string;
@@ -85,6 +86,14 @@ const APP_SETTINGS: SettingDefinition[] = [
   },
 ];
 
+/**
+ * Settings an administrator edits from the dashboard: created with their initial value when missing, never
+ * overwritten by a later seed run (migration 20261216120000_shipping_settings inserts the same row).
+ */
+const ADMIN_EDITABLE_SETTINGS: SettingDefinition[] = [
+  { key: SHIPPING_SETTINGS_KEY, value: { ...DEFAULT_SHIPPING_SETTINGS } },
+];
+
 export async function seedAppSettings(prisma: PrismaClient, adminUserId?: string): Promise<SeedResult> {
   let created = 0;
   let updated = 0;
@@ -115,5 +124,12 @@ export async function seedAppSettings(prisma: PrismaClient, adminUserId?: string
     }
   }
 
-  return { entity: 'app_settings', total: APP_SETTINGS.length, created, updated };
+  for (const item of ADMIN_EDITABLE_SETTINGS) {
+    const existing = await prisma.appSetting.findUnique({ where: { key: item.key } });
+    if (existing) continue;
+    await prisma.appSetting.create({ data: { key: item.key, value: item.value, updatedBy: adminUserId ?? null } });
+    created++;
+  }
+
+  return { entity: 'app_settings', total: APP_SETTINGS.length + ADMIN_EDITABLE_SETTINGS.length, created, updated };
 }

@@ -182,6 +182,20 @@ export const PERMISSION_CATALOG: readonly CatalogModule[] = [
     sortOrder: 110,
     permissions: [{ code: 'AUDIT_VIEW', name: 'View Audit Logs', description: 'Read sensitive admin action history' }],
   },
+  {
+    code: 'SETTINGS',
+    name: 'Settings',
+    description: 'Store settings such as shipping fees',
+    sortOrder: 120,
+    permissions: [
+      { code: 'SETTINGS_VIEW', name: 'View Settings', description: 'Read store settings such as the shipping fee' },
+      {
+        code: 'SETTINGS_UPDATE',
+        name: 'Update Settings',
+        description: 'Change store settings such as the shipping fee and free-shipping threshold',
+      },
+    ],
+  },
 ] as const;
 
 export const PermissionCode = {
@@ -222,6 +236,8 @@ export const PermissionCode = {
   AUDIT_VIEW: 'AUDIT_VIEW',
   ERP_VIEW: 'ERP_VIEW',
   ERP_SYNC: 'ERP_SYNC',
+  SETTINGS_VIEW: 'SETTINGS_VIEW',
+  SETTINGS_UPDATE: 'SETTINGS_UPDATE',
 } as const;
 
 export type PermissionCode = (typeof PermissionCode)[keyof typeof PermissionCode];

@@ -31,6 +31,11 @@ describe("hasPermission", () => {
     expect(hasPermission("ADMIN", { fullAccess: true, codes: new Set<string>(Object.values(PERMISSION_CODES).flat().filter((code) => code !== null)) }, "users.manage_admins")).toBe(false);
   });
 
+  it("lets SETTINGS_UPDATE open the shipping settings it edits", () => {
+    expect(hasPermission("ADMIN", admin("SETTINGS_UPDATE"), "settings.view")).toBe(true);
+    expect(hasPermission("ADMIN", admin("SETTINGS_VIEW"), "settings.update")).toBe(false);
+  });
+
   it("grants branches.view with either INVENTORY_VIEW or ORDERS_VIEW", () => {
     expect(hasPermission("ADMIN", admin("INVENTORY_VIEW"), "branches.view")).toBe(true);
     expect(hasPermission("ADMIN", admin("ORDERS_VIEW"), "branches.view")).toBe(true);
@@ -63,6 +68,7 @@ describe("requiredPermission", () => {
     ["/coupons/create", "coupons.create"],
     ["/coupons/0190a000-0000-7000-8000-000000000001", "coupons.view"],
     ["/coupons/0190a000-0000-7000-8000-000000000001/edit", "coupons.update"],
+    ["/settings/shipping", "settings.view"],
   ])("%s requires %s", (path, permission) => {
     expect(requiredPermission(path)).toBe(permission);
   });

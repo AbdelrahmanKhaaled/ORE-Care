@@ -6,6 +6,7 @@ import type {
 } from '../../generated/prisma/enums.js';
 import type { CheckoutCouponResponse } from '../coupons/coupons.types.js';
 import type { CheckoutLoyaltyQuote } from '../loyalty/loyalty.types.js';
+import type { ShippingRule } from '../settings/shipping-pricing.js';
 
 export interface OrderPaymentSummary {
   method: PaymentMethod;
@@ -210,12 +211,28 @@ export interface OrderPreviewResponse {
   discountAmount: number;
   /** Delivery fee charged (after a free-delivery coupon). */
   deliveryFee: number;
+  /** How `deliveryFee` was priced from the current shipping settings (additive, informational). */
+  shipping: CheckoutShippingQuote;
   coupon: CheckoutCouponResponse | null;
   loyaltyDiscountAmount: number;
   totalAmount: number;
   loyalty: CheckoutLoyaltyQuote;
   deliveryAddress: OrderAddressSnapshot | null;
   items: OrderPreviewItem[];
+}
+
+export interface CheckoutShippingQuote {
+  /** Shipping fee from the settings for this order (0 at/above the threshold and for pickup), before any coupon. */
+  fee: number;
+  /** What is actually charged: `fee` minus a free-delivery coupon; always equals `deliveryFee`. */
+  chargedFee: number;
+  freeShippingThreshold: number;
+  /** The amount compared with the threshold: the products subtotal (`subtotalAmount`). */
+  qualifyingAmount: number;
+  /** How much more qualifying amount gives free shipping; 0 once reached and for pickup. */
+  remainingForFreeShipping: number;
+  freeShippingApplied: boolean;
+  rule: ShippingRule;
 }
 
 export interface PaginatedOrdersResponse {

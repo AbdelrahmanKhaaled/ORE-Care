@@ -261,18 +261,22 @@ describe('Logestechs shipping quotes', () => {
       expect(erp.submitOrder).not.toHaveBeenCalled();
     });
 
-    it('confirms with a valid quote and applies the cost to the financial breakdown before ERP', async () => {
+    it('confirms with a valid quote, keeps the customer shipping fee charged at placement and adds the COD fee before ERP', async () => {
       const id = await placeDelivery();
+      // 100.00 < 150.00 free-shipping threshold: 20.00 shipping charged and persisted when the order was placed.
+      expect(Number(db.state.orders[0]!.deliveryFee)).toBe(20);
       await quote(id);
       const result = await confirm(id);
       expect(result.status).toBe(200);
       expect(result.body.data.status).toBe('CONFIRMED');
-      expect(Number(db.state.orders[0]!.deliveryFee)).toBe(25.5);
+      // The Logestechs quote (25.50) is the carrier's cost to the store; it never replaces the customer's shipping fee.
+      expect(Number(db.state.shipments[0]!.cost)).toBe(25.5);
+      expect(Number(db.state.orders[0]!.deliveryFee)).toBe(20);
       expect(Number(db.state.orders[0]!.codFee)).toBe(5);
-      expect(Number(db.state.orders[0]!.totalAmount)).toBe(130.5);
-      expect(Number(db.state.payments[0]!.amount)).toBe(130.5);
-      expect(erp.submitOrder.mock.calls[0]![0].order).toMatchObject({ shipping: 25.5, total: 130.5, branch_id: 'inbuco-branch-1' });
-      expect(result.body.data).toMatchObject({ deliveryFee: 25.5, codFee: 5, totalAmount: 130.5 });
+      expect(Number(db.state.orders[0]!.totalAmount)).toBe(125);
+      expect(Number(db.state.payments[0]!.amount)).toBe(125);
+      expect(erp.submitOrder.mock.calls[0]![0].order).toMatchObject({ shipping: 20, total: 125, branch_id: 'inbuco-branch-1' });
+      expect(result.body.data).toMatchObject({ deliveryFee: 20, codFee: 5, totalAmount: 125 });
       expect(db.state.inventories[0]!.reservedQuantity).toBe(2);
       // Confirmation does not create a Logestechs shipment.
       expect(costCalls()).toHaveLength(1);

@@ -15,6 +15,8 @@ import { createAdminLoyaltyRoutes } from '../loyalty/loyalty.routes.js';
 import { PermissionCode } from '../permissions/permissions.catalog.js';
 import type { PermissionsController } from '../permissions/permissions.controller.js';
 import { createPermissionsRoutes } from '../permissions/permissions.routes.js';
+import type { AdminSettingsController } from '../settings/settings.controller.js';
+import { createAdminSettingsRoutes } from '../settings/settings.routes.js';
 import {
   type AdminAccountDeletionController,
   createAdminAccountDeletionRoutes,
@@ -91,6 +93,7 @@ export interface AdminControllers {
   banners: AdminBannersController;
   uploads: UploadsController;
   accountDeletion: AdminAccountDeletionController;
+  settings: AdminSettingsController;
 }
 
 /**
@@ -127,6 +130,7 @@ export function createAdminRoutes(
     banners,
     uploads,
     accountDeletion,
+    settings,
   } = controllers;
 
   // Every admin endpoint requires an authenticated ADMIN or SUPER_ADMIN.
@@ -138,6 +142,7 @@ export function createAdminRoutes(
   router.use(createAdminCouponsRoutes(coupons, permit));
   router.use(createAdminBannersRoutes(banners, permit));
   router.use(createUploadsRoutes(uploads, permit));
+  router.use(createAdminSettingsRoutes(settings, permit));
   router.use('/account-deletion-requests', createAdminAccountDeletionRoutes(accountDeletion, permit));
 
   // ---------------------------------------------------------------------------

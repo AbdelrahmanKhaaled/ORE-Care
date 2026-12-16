@@ -28,7 +28,8 @@ export type NavPermission =
   | "reviews.view"
   | "loyalty.view"
   | "coupons.view"
-  | "audit.view";
+  | "audit.view"
+  | "settings.view";
 
 export interface NavItem {
   title: string;
@@ -58,6 +59,7 @@ export const MAIN_NAV: NavItem[] = [
   { title: "Loyalty Points", href: "/loyalty", group: "Operations", enabled: true, permission: "loyalty.view" },
   { title: "Coupons", href: "/coupons", group: "Operations", enabled: true, permission: "coupons.view" },
   { title: "Audit Logs", href: "/audit-logs", group: "Operations", enabled: true, permission: "audit.view" },
+  { title: "Shipping Settings", href: "/settings/shipping", group: "Operations", enabled: true, permission: "settings.view" },
 ];
 
 /** Nav items the admin may open, in sidebar order. */

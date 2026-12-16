@@ -50,6 +50,7 @@ import { SocketNotificationChannel } from '@/modules/realtime/notification-realt
 import type { RealtimeGateway } from '@/modules/realtime/realtime.gateway.js';
 import { createRecommendationsModule } from '@/modules/recommendations/recommendations.module.js';
 import { createReviewsModule } from '@/modules/reviews/reviews.module.js';
+import { createSettingsModule } from '@/modules/settings/settings.module.js';
 import { createSkinAnalysisModule } from '@/modules/skin-analysis/skin-analysis.module.js';
 import { createSkinProfileModule } from '@/modules/skin-profile/skin-profile.module.js';
 import { UPLOADS_ROUTE } from '@/modules/uploads/uploads.service.js';
@@ -194,6 +195,12 @@ export function createApp({
     notifications: notificationsModule.service,
   });
 
+  // Shipping fee / free-shipping threshold: one service for checkout pricing and the admin settings API.
+  const settingsModule = createSettingsModule({
+    database: prisma,
+    auditService: auditModule.service,
+  });
+
   const ordersModule = createOrdersModule({
     integration: orderIntegration,
     shippingClient,
@@ -206,6 +213,7 @@ export function createApp({
     reviews: reviewsModule.service,
     cartService: cartModule.service,
     auditService: auditModule.service,
+    shippingPricer: settingsModule.shippingSettings,
   });
 
   const skinProfileModule = createSkinProfileModule({
@@ -237,6 +245,7 @@ export function createApp({
     couponsService: couponsModule.service,
     bannersService: bannersModule.service,
     accountDeletionService: usersModule.accountDeletion,
+    shippingSettingsService: settingsModule.shippingSettings,
     uploads: { directory: config.UPLOADS_DIR, publicBaseUrl: config.PUBLIC_BASE_URL },
   });
 

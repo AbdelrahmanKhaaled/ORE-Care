@@ -94,6 +94,11 @@ export const adminKeys = {
     runs: (limit: number) => ["admin", "erp", "runs", limit] as const,
   },
 
+  settings: {
+    all: ["admin", "settings"] as const,
+    shipping: () => ["admin", "settings", "shipping"] as const,
+  },
+
   banners: {
     all: ["admin", "banners"] as const,
     list: () => ["admin", "banners", "list"] as const,

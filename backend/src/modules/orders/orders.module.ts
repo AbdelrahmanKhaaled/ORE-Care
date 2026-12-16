@@ -30,6 +30,8 @@ import { ShippingQuoteService } from '../integrations/shipping-quote.service.js'
 import { IntegrationReconciliationService } from '../integrations/integration-reconciliation.service.js';
 import { createIntegrationOpsRoutes } from '../integrations/integration-ops.routes.js';
 import { createShippingRoutes } from '../integrations/shipping.routes.js';
+import { createSettingsModule } from '../settings/settings.module.js';
+import type { ShippingPricer } from '../settings/shipping-pricing.js';
 import { OrdersRepository } from './orders.repository.js';
 import { createOrdersRoutes } from './orders.routes.js';
 import { type OrderReviewWriter, OrdersService, type ReorderCart } from './orders.service.js';
@@ -52,6 +54,8 @@ export interface OrdersModuleDependencies {
   shippingClient?: LogestechsClient;
   /** POST /orders requires an Idempotency-Key header (ORDER_IDEMPOTENCY_REQUIRED). */
   idempotencyRequired?: boolean;
+  /** Shipping pricing; defaults to the admin-editable shipping settings stored in `app_settings`. */
+  shippingPricer?: ShippingPricer;
 }
 
 export interface OrdersModule {
@@ -78,6 +82,7 @@ export function createOrdersModule({
   integration,
   shippingClient,
   idempotencyRequired = false,
+  shippingPricer,
 }: OrdersModuleDependencies): OrdersModule {
   const repository = new OrdersRepository(database);
   const inventory = inventoryService ?? new InventoryService(new InventoryRepository(database));
@@ -93,7 +98,9 @@ export function createOrdersModule({
   const shipping = shippingClient ?? new LogestechsClient(new ProviderHttp('Logestechs', process.env.LOGESTECHS_BASE_URL,
     { 'X-API-Key': process.env.LOGESTECHS_API_KEY }, fetch, { describeError: describeLogestechsError }));
   const shipments = new ShipmentService(database, shipping);
-  const service = new OrdersService(repository, inventory, loyalty, coupons, notifications, reviews, cart, provider, shipments);
+  const shippingPricing = shippingPricer ?? createSettingsModule({ database, auditService }).shippingSettings;
+  const service = new OrdersService(repository, inventory, loyalty, coupons, notifications, reviews, cart, provider, shipments,
+    shippingPricing);
   shipments.attachOrders(service);
   const audit = auditService ?? createAuditModule(database).service;
   const controller = new OrdersController(service, audit, idempotencyRequired);

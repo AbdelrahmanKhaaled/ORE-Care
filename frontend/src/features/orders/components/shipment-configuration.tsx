@@ -103,7 +103,7 @@ export function ShipmentConfiguration({ order, onDirtyChange }: { order: OrderDe
               {order.shipment!.cost === 0 ? <p className="text-xs text-amber-700 dark:text-amber-400">
                 Logestechs returned 0.00. Check that shipping rates are configured for this account before confirming.</p> : null}
               <p className="text-xs text-muted-foreground">
-                {quote?.usable ? "Applied as the order delivery fee on confirmation (waived by a free-delivery coupon) and sent to INBUCO as the shipping amount. Cash-on-delivery orders also get a separate 5.00 SAR COD fee." : "This quote has expired. Recalculate before confirming."}
+                {quote?.usable ? "The carrier's cost to the store. The customer's delivery fee was set from the shipping settings when the order was placed and does not change; that fee is what INBUCO receives as the shipping amount. Cash-on-delivery orders also get a separate 5.00 SAR COD fee on confirmation." : "This quote has expired. Recalculate before confirming."}
                 {quote?.quotedAt ? ` Calculated ${new Date(quote.quotedAt).toLocaleString()}.` : ""}
               </p>
             </div>

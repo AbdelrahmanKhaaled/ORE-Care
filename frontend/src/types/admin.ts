@@ -856,3 +856,15 @@ export interface ShipmentQuote {
   lastError: string | null;
   configuration: ShipmentQuoteConfiguration | null;
 }
+
+/** `GET/PATCH /admin/settings/shipping`: one rule for every delivery address. */
+export interface ShippingSettings {
+  shippingFee: number;
+  freeShippingThreshold: number;
+  currency: string;
+  scope: "ALL_REGIONS";
+  /** False while the backend serves its initial defaults because nothing was saved yet. */
+  isConfigured: boolean;
+  updatedAt: string | null;
+  updatedBy: { id: string; fullName: string } | null;
+}

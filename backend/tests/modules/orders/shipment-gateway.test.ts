@@ -133,13 +133,14 @@ describe('Logestechs shipment gateway', () => {
       expect(init?.headers).toMatchObject({ 'X-API-Key': API_KEY });
       expect(JSON.parse(init!.body as string)).toEqual({
         receiverName: 'Sarah Nour', receiverPhone: '01011112222', shipmentType: 'COD',
-        // 2 x 50.00 + quoted shipping 25.50 + fixed COD fee 5.00: the stored order total the courier collects.
-        cod: 130.5,
+        // 2 x 50.00 + shipping fee 20.00 (settings: 100.00 < 150.00) + fixed COD fee 5.00: the stored order total the
+        // courier collects. The quoted carrier cost (25.50) is not charged to the customer.
+        cod: 125,
         destinationAddress: { addressLine1: '90th Street, 12, Floor 3, Apartment 302, Near the mall', cityId: 8455, villageId: 418454 },
         pkg: { parcelTypeId: 416 },
       });
       expect(shipment()).toMatchObject({ operationStatus: 'SUCCEEDED', externalId: '7001', barcode: 'LGT7001', invoice: 'INV-7001',
-        createAttempts: 1, cod: 130.5, createResponse: { id: 7001 }, lastError: null, cost: 25.5 });
+        createAttempts: 1, cod: 125, createResponse: { id: 7001 }, lastError: null, cost: 25.5 });
       expect(shipment().createRequest).toMatchObject({ shipmentType: 'COD' });
       expect(JSON.stringify(shipment())).not.toContain(API_KEY);
       // The order stays PREPARING (the admin dispatches it) and stock is untouched by the shipment.

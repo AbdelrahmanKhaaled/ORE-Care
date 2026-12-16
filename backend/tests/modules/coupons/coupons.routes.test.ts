@@ -615,9 +615,10 @@ describe('Coupons', () => {
       cartOf(customer.id, '100.00');
       await apply('SAVE10').expect(200);
 
-      const res = await placeOrder({ discountAmount: 99, totalAmount: 1, couponDiscount: 100 });
+      const res = await placeOrder({ discountAmount: 99, totalAmount: 1, couponDiscount: 100, deliveryFee: 0, shippingFee: 0 });
       expect(res.status).toBe(201);
-      expect(res.body.data).toMatchObject({ discountAmount: 10, totalAmount: 90 });
+      // 100.00 is below the 150.00 free-shipping threshold: the configured 20.00 shipping fee applies.
+      expect(res.body.data).toMatchObject({ discountAmount: 10, deliveryFee: 20, totalAmount: 110 });
     });
 
     it('orders without a discount once the coupon was removed', async () => {
@@ -627,7 +628,7 @@ describe('Coupons', () => {
       await removeCoupon().expect(200);
 
       const res = await placeOrder();
-      expect(res.body.data).toMatchObject({ discountAmount: 0, totalAmount: 100, coupon: null });
+      expect(res.body.data).toMatchObject({ discountAmount: 0, deliveryFee: 20, totalAmount: 120, coupon: null });
       expect(db.state.couponRedemptions).toHaveLength(0);
     });
 
@@ -739,10 +740,19 @@ describe('Coupons', () => {
       expect(couponRow(coupon.id).timesUsed).toBe(3);
     });
 
-    it('records a free-delivery coupon on the order with no monetary effect while delivery is free', async () => {
+    it('waives the configured shipping fee with a free-delivery coupon', async () => {
       seedCoupon(db, { code: 'SHIPFREE', discountType: 'FREE_DELIVERY', discountValue: '0.00' });
       const order = await orderWith('SHIPFREE', customer, '80.00');
+      // 80.00 < 150.00 would pay 20.00 shipping; the coupon waives it and products are not discounted.
       expect(order).toMatchObject({ deliveryFee: 0, discountAmount: 0, totalAmount: 80 });
+      expect(order.coupon).toEqual({ code: 'SHIPFREE', discountAmount: 20 });
+      expect(db.state.couponRedemptions[0]).toMatchObject({ discountAmount: '20.00' });
+    });
+
+    it('records a free-delivery coupon with no monetary effect when shipping is already free', async () => {
+      seedCoupon(db, { code: 'SHIPFREE', discountType: 'FREE_DELIVERY', discountValue: '0.00' });
+      const order = await orderWith('SHIPFREE', customer, '150.00');
+      expect(order).toMatchObject({ deliveryFee: 0, discountAmount: 0, totalAmount: 150 });
       expect(order.coupon).toEqual({ code: 'SHIPFREE', discountAmount: 0 });
       expect(db.state.couponRedemptions[0]).toMatchObject({ discountAmount: '0.00' });
     });
@@ -779,9 +789,12 @@ describe('Coupons', () => {
         await apply('ALL').expect(200);
 
         const quote = await preview();
-        expect(quote.body.data).toMatchObject({ discountAmount: 60, totalAmount: 0 });
-        expect(quote.body.data.loyalty.maxRedeemablePoints).toBe(0);
-        expect((await preview({ loyaltyPoints: 10 })).status).toBe(409);
+        // The coupon discounts products only; the 20.00 shipping fee (60.00 < 150.00) is still due.
+        expect(quote.body.data).toMatchObject({ discountAmount: 60, deliveryFee: 20, totalAmount: 20 });
+        // Points may pay what is left (the shipping fee) and never more.
+        expect(quote.body.data.loyalty.maxRedeemablePoints).toBe(200);
+        expect((await preview({ loyaltyPoints: 200 })).body.data).toMatchObject({ loyaltyDiscountAmount: 20, totalAmount: 0 });
+        expect((await preview({ loyaltyPoints: 201 })).status).toBe(409);
       });
 
       it('rolls back the coupon when the loyalty debit fails inside the order', async () => {

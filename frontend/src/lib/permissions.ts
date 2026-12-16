@@ -37,6 +37,9 @@ export const PERMISSION_CODES = {
   "audit.view": "AUDIT_VIEW",
   "erp.view": "ERP_VIEW",
   "erp.sync": "ERP_SYNC",
+  // Whoever may change the shipping settings may also read them.
+  "settings.view": ["SETTINGS_VIEW", "SETTINGS_UPDATE"],
+  "settings.update": "SETTINGS_UPDATE",
 } as const satisfies Record<string, string | readonly string[] | null>;
 
 export type Permission = keyof typeof PERMISSION_CODES;

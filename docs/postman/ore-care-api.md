@@ -228,7 +228,7 @@ PENDING → CANCELLED (customer or admin; points and coupon use returned)
 ```
 
 - Payment is **cash on delivery** only.
-- Delivery is currently free (`deliveryFee` 0).
+- Delivery fee comes from the admin shipping settings (default 20.00 SAR below a 150.00 SAR products subtotal, free at or above it; pickup is free). See `Dashboard → Settings` and `docs/api/shipping-settings.md`.
 - Stock is checked when the order is placed and deducted when the store confirms it.
 
 ---

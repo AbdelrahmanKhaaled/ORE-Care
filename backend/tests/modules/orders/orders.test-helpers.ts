@@ -40,6 +40,7 @@ interface State {
   coupons: Row[];
   couponRedemptions: Row[];
   idempotencyRecords: Row[];
+  appSettings: Row[];
 }
 
 const WHERE_OPERATORS = new Set(['lt', 'lte', 'gt', 'gte', 'not', 'contains', 'in', 'equals']);
@@ -150,6 +151,7 @@ export function createInMemoryOrdersPrisma() {
     coupons: [],
     couponRedemptions: [],
     idempotencyRecords: [],
+    appSettings: [],
   };
   let clock = 0;
   const tick = () => new Date(Date.UTC(2026, 8, 28, 12, 0, 0) + clock++ * 1000);
@@ -395,6 +397,17 @@ export function createInMemoryOrdersPrisma() {
       returnRequest: ret ? { id: ret.id, status: ret.status, reasonCode: ret.reasonCode, resolution: ret.resolution } : null };
   };
 
+  /** `app_settings` rows as the settings repository selects them (JSON value cloned like a database round trip). */
+  const settingView = (row: Row) => {
+    const user = row.updatedBy ? byId(state.users, row.updatedBy) : undefined;
+    return {
+      key: row.key,
+      value: JSON.parse(JSON.stringify(row.value)),
+      updatedAt: row.updatedAt,
+      updatedByUser: user ? { id: user.id, fullName: user.fullName } : null,
+    };
+  };
+
   const transactionContext = new AsyncLocalStorage<boolean>();
   let transactionQueue: Promise<void> = Promise.resolve();
 
@@ -412,6 +425,27 @@ export function createInMemoryOrdersPrisma() {
         if (auditControl.fail) throw new Error('audit store unavailable');
         auditLogs.push(data);
         return data;
+      }),
+    },
+    appSetting: {
+      findUnique: vi.fn(async ({ where }: { where: Row }) => {
+        const row = state.appSettings.find((entry) => entry.key === where.key);
+        return row ? settingView(row) : null;
+      }),
+      updateMany: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
+        const rows = state.appSettings.filter((entry) => entry.key === where.key);
+        rows.forEach((row) => Object.assign(row, data, { updatedAt: tick() }));
+        return { count: rows.length };
+      }),
+      upsert: vi.fn(async ({ where, create, update }: { where: Row; create: Row; update: Row }) => {
+        const existing = state.appSettings.find((entry) => entry.key === where.key);
+        if (existing) {
+          Object.assign(existing, JSON.parse(JSON.stringify(update)), { updatedAt: tick() });
+          return settingView(existing);
+        }
+        const row: Row = { ...JSON.parse(JSON.stringify(create)), updatedAt: tick() };
+        state.appSettings.push(row);
+        return settingView(row);
       }),
     },
     adminPermission: {

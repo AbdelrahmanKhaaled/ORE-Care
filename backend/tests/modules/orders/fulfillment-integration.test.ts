@@ -81,8 +81,9 @@ describe('Fulfillment and ERP boundary', () => {
       for (const body of [{ fulfillmentType: 'DELIVERY', addressId }, { addressId }]) {
         const res = await preview(body);
         expect(res.status).toBe(200);
+        // 100.00 < 150.00 free-shipping threshold: the configured 20.00 shipping fee.
         expect(res.body.data).toMatchObject({
-          fulfillmentType: 'DELIVERY', deliveryFee: 0, subtotalAmount: 100, totalAmount: 100,
+          fulfillmentType: 'DELIVERY', deliveryFee: 20, subtotalAmount: 100, totalAmount: 120,
           deliveryAddress: { recipientName: 'Sarah Nour', shortAddress: 'ABCD1234' },
         });
       }
@@ -116,7 +117,7 @@ describe('Fulfillment and ERP boundary', () => {
     it('E. still blocks a delivery order without a verified shipping quote at confirmation', async () => {
       const { body } = await place({ fulfillmentType: 'DELIVERY', addressId });
 
-      expect(body.data).toMatchObject({ fulfillmentType: 'DELIVERY', deliveryFee: 0 });
+      expect(body.data).toMatchObject({ fulfillmentType: 'DELIVERY', deliveryFee: 20 });
       expect((await confirm(body.data.id)).status).toBe(400);
       expect(erp.submitOrder).not.toHaveBeenCalled();
     });

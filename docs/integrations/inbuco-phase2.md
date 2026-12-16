@@ -42,7 +42,7 @@ components/shipment-configuration.tsx`, `utils/shipment-quote.ts`, `order-items-
 | `order.customer.email` | the ordering user's email, `null` when the account has none |
 | `order.items[].product_id` | `order_items.product_id` → `products.erp_external_id` (INBUCO id; pre-INBUCO/`LEGACY-` products are refused) |
 | `order.items[].sku / name / quantity / price` | order item snapshot: `sku`, `product_name`, `quantity`, `unit_price` |
-| `order.shipping` | `orders.delivery_fee` = the persisted Logestechs quote cost (0 only with a FREE_DELIVERY coupon) |
+| `order.shipping` | `orders.delivery_fee` = the customer shipping fee priced from the shipping settings when the order was placed (0 at/above the free-shipping threshold, for pickup, or with a FREE_DELIVERY coupon); the Logestechs quote is the carrier cost and is not sent here |
 | `order.discount` | `orders.discount_amount + loyalty_discount_amount` |
 | `order.order_type` | DELIVERY → `"delivery"` (documented); PICKUP → `INBUCO_PICKUP_ORDER_TYPE` (undocumented → must be configured) |
 | `order.branch_id` | delivery: shipping branch chosen for the quote; pickup: assigned pickup branch → `branches.erp_external_id` |

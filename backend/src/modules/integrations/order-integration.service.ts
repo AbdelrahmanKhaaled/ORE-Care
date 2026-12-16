@@ -131,20 +131,22 @@ export class OrderIntegrationService implements OrderIntegration {
   }
 
   /**
-   * The quoted Logestechs cost becomes the order delivery fee (waived by a FREE_DELIVERY coupon), and a cash-on-delivery
-   * order gets the fixed COD fee, stored separately in `codFee`. Both are written before the ERP payload is built from
-   * the stored order, so INBUCO, the admin breakdown and the cash to collect agree. Recomputed identically on every attempt.
+   * A cash-on-delivery order gets the fixed COD fee, stored separately in `codFee`, written before the ERP payload is
+   * built from the stored order so INBUCO, the admin breakdown and the cash to collect agree. Recomputed identically on
+   * every attempt.
+   *
+   * The customer's shipping fee is NOT changed here: it was priced from the shipping settings when the order was placed
+   * (after any FREE_DELIVERY coupon) and persisted in `deliveryFee`, and it stays what the customer was shown. The
+   * Logestechs quote is the carrier's cost to the store (kept in `shipments.cost`), not a customer charge.
    */
   private async applyCharges(tx: Tx, order: OrderDetail): Promise<OrderDetail> {
-    const { couponId } = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { couponId: true } });
-    const coupon = couponId ? await tx.coupon.findUnique({ where: { id: couponId }, select: { discountType: true } }) : null;
-    const feeCents = coupon?.discountType === 'FREE_DELIVERY' ? 0 : cents(order.shipment!.cost);
+    const feeCents = cents(order.deliveryFee);
     const codFeeCents = order.payments[0]?.method === 'CASH_ON_DELIVERY' ? COD_FEE_SAR * 100 : 0;
     const totalCents = cents(order.subtotalAmount) - cents(order.discountAmount) - cents(order.loyaltyDiscountAmount) + feeCents + codFeeCents;
-    if (totalCents < 0) throw AppError.conflict('Order total cannot be negative after applying the shipping cost');
+    if (totalCents < 0) throw AppError.conflict('Order total cannot be negative after applying the order fees');
     const updated = await tx.order.updateMany({
       where: { id: order.id, status: 'PENDING' },
-      data: { deliveryFee: feeCents / 100, codFee: codFeeCents / 100, totalAmount: totalCents / 100 },
+      data: { codFee: codFeeCents / 100, totalAmount: totalCents / 100 },
     });
     if (!updated.count) throw AppError.conflict('Only PENDING orders can be confirmed');
     await tx.payment.updateMany({ where: { orderId: order.id, status: 'PENDING' }, data: { amount: totalCents / 100 } });
