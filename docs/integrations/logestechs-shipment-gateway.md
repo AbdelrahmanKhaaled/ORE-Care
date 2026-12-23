@@ -2,6 +2,13 @@
 
 Source of truth: [`Logestechs API copy.postman.json`](./Logestechs%20API%20copy.postman.json). It documents **request shapes only**: no response schemas, no status values, an empty *Webhooks* folder, and `shipmentType` appears only as `"COD"`. Everything below marks what is documented, what was observed with a read-only call, and what is unverified.
 
+> **Status (2026-12-16): optional, disconnected from pricing and confirmation.** The customer shipping fee comes only from the admin
+> Shipping Settings (`docs/api/shipping-settings.md`) and is stored on the order at checkout. The gateway is kept (backend endpoints,
+> package creation, status sync/poll, cancel, link, admin shipment panel) but it no longer prices orders, is not required to
+> confirm an order, never overwrites `delivery_fee`, and does not block dispatch when no package exists. The dashboard's former
+> "Shipment configuration / Calculate shipping cost" step was removed from order confirmation, so a new quote can only be created
+> through `POST /orders/{id}/shipment-cost`. Automatic package creation still needs a VALID quote, so without one it is skipped.
+
 ## Architecture
 
 | Piece | File |
@@ -22,7 +29,7 @@ The browser only talks to ORE CARE. `LOGESTECHS_API_KEY` is sent as `X-API-Key` 
 | --- | --- |
 | `LOGESTECHS_BASE_URL` | e.g. `https://apisv5.logestechs.com/api` |
 | `LOGESTECHS_API_KEY` | secret, server only |
-| `LOGESTECHS_QUOTE_TTL_MINUTES` | quote freshness for confirmation (default 1440; ORE CARE rule, not a provider rule) |
+| `LOGESTECHS_QUOTE_TTL_MINUTES` | quote freshness shown for an optional quote (default 1440); confirmation no longer uses quotes |
 | `LOGESTECHS_SHIPMENT_CREATION_ENABLED` | `true` to create real packages (default **false**) |
 | `LOGESTECHS_STATUS_POLL_MINUTES` | poll active shipments every N minutes (default off) |
 
@@ -32,7 +39,7 @@ The browser only talks to ORE CARE. `LOGESTECHS_API_KEY` is sent as `X-API-Key` 
 | --- | --- | --- | --- |
 | `GET /secure/integration/address/regions`, `/regions/{id}/cities`, `/cities/{id}/villages`, `/cities`, `/villages` | search/paging | not stored (10 min in-process cache) | Admin region → city → village selects; every ID is re-validated server side (city ∈ region, village ∈ city) |
 | `GET /packages/service-type`, `/vehicle-types`, `/parcel-types` | – | selected IDs kept in `shipments.configuration` | optional selects; sent as `pkg.{parcelTypeId,vehicleTypeId,serviceTypeId}` only if the admin chose them |
-| `POST /packages/cost` | origin/destination region, village, optional package fields | `shipments.cost`, `quote_*`, `configuration` | confirmation: cost becomes `delivery_fee`; INBUCO `order.created` shipping |
+| `POST /packages/cost` | origin/destination region, village, optional package fields | `shipments.cost`, `quote_*`, `configuration` | carrier cost to the store only. Never the customer `delivery_fee`, never INBUCO `order.shipping`, not required for confirmation |
 | `POST /packages` | see mapping below | `external_id`, `barcode`, `invoice`, `create_request`, `create_response`, `provider_created_at`, `create_attempts` | dispatch guard (`ensureShipment`), admin panel, later status/cancel |
 | `GET /packages/status` | one of `id`/`barcode`/`invoice` | `provider_status`, `status_response`, `status_synced_at` | admin panel, `DELIVERED_TO_RECIPIENT` mapping |
 | `PUT /packages/cancel` | one identifier | `cancel_status`, `cancelled_at`, `cancel_response`, `cancel_last_error` | admin order cancellation, admin panel |
@@ -42,10 +49,11 @@ Failures of any call (4xx, 5xx, timeout, network, malformed JSON, invalid shape)
 ## Lifecycle
 
 ```
-PENDING  admin quotes (cost persisted, destination IDs persisted) → confirm → INBUCO order.created (PROCESSED)
+PENDING  admin confirms (no quote needed) → INBUCO order.created (PROCESSED)
 CONFIRMED → INBUCO order.confirmed → PREPARING → internal order.preparing
-   → [DELIVERY only, creation enabled] POST /packages → identifiers persisted
-admin dispatches (PREPARING → OUT_FOR_DELIVERY; blocked unless a package exists and is not cancelled)
+   → [DELIVERY only, creation enabled, a VALID quote exists] POST /packages → identifiers persisted (without a quote: skipped, info log)
+admin dispatches (PREPARING → OUT_FOR_DELIVERY; a package is optional. Blocked only while a creation outcome is PROCESSING/UNKNOWN
+   (409 SHIPMENT_OUTCOME_UNKNOWN: sync or link it first) or when the package was cancelled at Logestechs)
 status refresh/poll → DELIVERED_TO_RECIPIENT on an OUT_FOR_DELIVERY order → DELIVERED (existing transition, payment marked paid)
 ```
 

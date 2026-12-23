@@ -16,7 +16,7 @@ Replay status codes: orders replay returns **201** with `Idempotency-Replayed: t
 
 ## 2. Orders and cancellation
 - `POST /orders` body: `{ fulfillmentType?, addressId, notes?, loyaltyPoints?, couponCode? }`. Unknown / forged fields (`userId`, `status`, `totalAmount`, `branchId` ...) are rejected (422). Prices, fees and totals are always computed by the server.
-- Order statuses: `PENDING, CONFIRMED, PREPARING, READY_FOR_PICKUP, OUT_FOR_DELIVERY, DELIVERED, PICKED_UP, CANCELLED`. A delivery order stays `PENDING` until an administrator confirms it with a shipping quote and INBUCO accepts it.
+- Order statuses: `PENDING, CONFIRMED, PREPARING, READY_FOR_PICKUP, OUT_FOR_DELIVERY, DELIVERED, PICKED_UP, CANCELLED`. A delivery order stays `PENDING` until an administrator confirms it and INBUCO accepts it. Its shipping fee was fixed at checkout and does not change on confirmation.
 - Customer cancel: `POST /orders/:id/cancel` body `{ reasonCode?: "CUSTOMER_REQUEST", reason?: <=255 }` (`DELETE /orders/:id` is the same). Repeating a cancel is safe. Responses: 200 cancelled / already cancelled; 409 when the order can no longer be cancelled (it left the store). A cancellation that needs INBUCO fails with an error (a provider outage is a **503**) and the order is **not** cancelled; retry later (same key).
 - `refundRequired` in a cancellation response means the customer is owed money; no refund is created automatically.
 - Orders of other users answer **404**.

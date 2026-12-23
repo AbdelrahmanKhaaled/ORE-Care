@@ -10,6 +10,13 @@ import type { OrderDetail } from '../orders/orders.repository.js';
  *     payment_method, payment_status, created_at } }
  *
  * Values documented by the collection: status "paid", order_type "delivery", payment_method "online", payment_status "paid".
+ *
+ * ORE-Care extension (NOT in the INBUCO collection; isolated and documented in docs/integrations/inbuco-phase2.md):
+ *   order.shipping_address — the stored delivery snapshot of a DELIVERY order, including `short_address` (the Saudi
+ *   National Address short code / SPL, e.g. "ABCD1234"); null for pickup. It is additive: INBUCO may ignore it.
+ *
+ * `order.shipping` is the customer's stored shipping fee (orders.delivery_fee), fixed from the shipping settings when the
+ * order was placed. It is never recalculated here and is never a carrier (Logestechs) cost.
  * Values the collection does NOT document are never guessed: they must be configured (see InbucoOrderValues) or the
  * submission is refused before anything is sent. `payment_status: "unpaid"` for cash on delivery is the agreed business rule.
  */
@@ -24,6 +31,8 @@ export interface InbucoOrderCreatedPayload {
     customer: { name: string; email: string | null; phone: string };
     items: { product_id: string; sku: string; name: string; quantity: number; price: number }[];
     shipping: number;
+    /** ORE-Care extension: see above. */
+    shipping_address: InbucoShippingAddress | null;
     discount: number;
     order_type: string;
     branch_id: string;
@@ -31,6 +40,21 @@ export interface InbucoOrderCreatedPayload {
     payment_status: string;
     created_at: string;
   };
+}
+
+/** The stored delivery destination of the order (order_deliveries snapshot), sent as `order.shipping_address`. */
+export interface InbucoShippingAddress {
+  recipient_name: string;
+  recipient_phone: string;
+  city: string;
+  district: string | null;
+  street: string | null;
+  building: string | null;
+  floor: string | null;
+  apartment: string | null;
+  landmark: string | null;
+  /** Saudi National Address short code (SPL), 4 letters + 4 digits; null only for orders placed before it was required. */
+  short_address: string | null;
 }
 
 /** Provider strings for cases the INBUCO collection does not document. Unset = the case is refused (contract gap). */
@@ -61,6 +85,26 @@ export const COD_FEE_SAR = 5;
 
 const cents = (value: unknown) => Math.round(Number(value ?? 0) * 100);
 const money = (value: unknown) => cents(value) / 100;
+
+const blankToNull = (value: string | null | undefined) => (value && value.trim() ? value.trim() : null);
+
+/** The delivery snapshot taken when the order was placed: never the customer's current (editable) address book entry. */
+export function shippingAddressOf(order: Pick<OrderDetail, 'fulfillmentType' | 'delivery'>): InbucoShippingAddress | null {
+  if (order.fulfillmentType !== 'DELIVERY' || !order.delivery) return null;
+  const delivery = order.delivery;
+  return {
+    recipient_name: delivery.recipientName,
+    recipient_phone: delivery.recipientPhone,
+    city: delivery.cityName,
+    district: blankToNull(delivery.areaName),
+    street: blankToNull(delivery.street),
+    building: blankToNull(delivery.building),
+    floor: blankToNull(delivery.floor),
+    apartment: blankToNull(delivery.apartment),
+    landmark: blankToNull(delivery.landmark),
+    short_address: blankToNull(delivery.shortAddress)?.toUpperCase() ?? null,
+  };
+}
 
 const contractGap = (what: string, envKey: string) =>
   AppError.serviceUnavailable(
@@ -152,6 +196,7 @@ export function buildOrderCreatedPayload(order: OrderDetail, branchErpId: string
       customer: { name: order.customerName, email: order.user?.email ?? null, phone: order.customerPhone },
       items,
       shipping: money(order.deliveryFee),
+      shipping_address: shippingAddressOf(order),
       discount: discountCents / 100,
       order_type: mapOrderType(order.fulfillmentType, values),
       branch_id: branchErpId,

@@ -1,5 +1,4 @@
 import { AppError } from '../../common/errors/AppError.js';
-import { isValidShipmentReference, SHIPMENT_REFERENCE_MESSAGE } from '../../common/utils/shipment-reference.js';
 import type { PrismaClient } from '../../database/prisma.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { orderDetailSelect, type OrderDetail } from '../orders/orders.repository.js';
@@ -11,13 +10,15 @@ import {
   isErpBranchId,
   type InbucoOrderValues,
 } from './inbuco.order-payload.js';
-import { isQuoteUsable, shippingBranchIdOf } from './shipping-quote.service.js';
+import { resolveDeliveryBranchId } from './delivery-branch.js';
 
 type Tx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
 const cents = (value: unknown) => Math.round(Number(value ?? 0) * 100);
 
 export interface OrderIntegration {
   confirm(order: OrderDetail): Promise<void>;
+  /** The INBUCO branch a delivery order will be confirmed against (see resolveDeliveryBranchId). */
+  deliveryBranchId?(order: Pick<OrderDetail, 'shipment'>): Promise<string>;
   ensureShipment(order: OrderDetail): Promise<void>;
   /** Sends order.cancelled for an order INBUCO accepted; resolves only when INBUCO answered PROCESSED (or did earlier). */
   cancel?(orderId: string): Promise<void>;
@@ -56,21 +57,10 @@ export class OrderIntegrationService implements OrderIntegration {
         }
         branchId = latest.pickup.branchId;
       } else {
-        if (!isQuoteUsable(latest.shipment, latest.id)) {
-          throw AppError.badRequest(
-            'Delivery confirmation requires a current, successful Logestechs shipping quote for this order. Calculate the shipping cost first.',
-            { reason: 'MISSING_SHIPPING_QUOTE' },
-          );
-        }
-        if (!isValidShipmentReference(latest.shipment?.reference)) {
-          throw AppError.badRequest(`${SHIPMENT_REFERENCE_MESSAGE}. Enter it and recalculate the shipping cost.`, {
-            reason: 'INVALID_SHIPMENT_REFERENCE',
-          });
-        }
-        branchId = shippingBranchIdOf(latest.shipment);
-        if (!branchId) {
-          throw AppError.badRequest('Select the shipping branch and recalculate the shipping cost', { reason: 'MISSING_BRANCH' });
-        }
+        // No Logestechs quote, shipment reference or carrier destination is required: the customer's shipping fee was
+        // fixed from the shipping settings when the order was placed, and the destination (including the SPL short
+        // address) is the order's stored delivery snapshot.
+        branchId = await resolveDeliveryBranchId(tx, latest.shipment);
       }
 
       const branch = await tx.branch.findFirst({
@@ -201,12 +191,28 @@ export class OrderIntegrationService implements OrderIntegration {
     });
   }
 
-  async ensureShipment(order: OrderDetail): Promise<void> {
+  deliveryBranchId(order: Pick<OrderDetail, 'shipment'>): Promise<string> {
+    return resolveDeliveryBranchId(this.db, order.shipment);
+  }
+
+  /**
+   * Dispatch gate for OUT_FOR_DELIVERY. A Logestechs package is optional: the shipment gateway is no longer a mandatory
+   * step of the order flow, so an order without a carrier shipment (or whose creation was explicitly rejected) can be
+   * dispatched. Dispatch is refused only while a carrier package may exist but is unresolved (creation in progress or
+   * with an unknown outcome: reconcile it first, so the driver never leaves without a package that exists), or when the
+   * created package was cancelled at Logestechs.
+   */
+  ensureShipment(order: OrderDetail): Promise<void> {
     const shipment = order.shipment;
     if (shipment?.cancelStatus === 'SUCCEEDED') {
       throw AppError.conflict('The Logestechs shipment of this order was cancelled', { reason: 'SHIPMENT_CANCELLED' });
     }
-    if (shipment?.operationStatus === 'SUCCEEDED' && (shipment.externalId || shipment.barcode || shipment.invoice)) return;
-    throw AppError.serviceUnavailable('Create the Logestechs shipment (it is created automatically once INBUCO confirms the order) before dispatching the order');
+    if (shipment?.operationStatus === 'PROCESSING' || shipment?.operationStatus === 'UNKNOWN') {
+      throw AppError.conflict(
+        'The Logestechs shipment of this order has an unresolved creation outcome; sync or link it on the order page before dispatching',
+        { reason: 'SHIPMENT_OUTCOME_UNKNOWN' },
+      );
+    }
+    return Promise.resolve();
   }
 }

@@ -77,10 +77,9 @@ export function OrderItemsCard({ order }: { order: OrderDetail }) {
           </div>
         ) : null}
         <div className="flex justify-between text-muted-foreground">
-          <dt>Delivery fee</dt>
-          <dd className="tabular-nums text-foreground">
-            {order.deliveryFee > 0 ? formatMoney(order.deliveryFee, order.currency) : "Free"}
-          </dd>
+          <dt>Shipping</dt>
+          {/* The stored fee charged when the order was placed; it never depends on a carrier quote. */}
+          <dd className="tabular-nums text-foreground">{formatMoney(order.deliveryFee, order.currency)}</dd>
         </div>
         {order.codFee && order.codFee > 0 ? (
           <div className="flex justify-between text-muted-foreground">

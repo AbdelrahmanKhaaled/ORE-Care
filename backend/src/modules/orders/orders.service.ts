@@ -33,7 +33,7 @@ import {
   notCancellableReason,
 } from './orders.cancellation.js';
 import { buildOrderStatusNotification } from './orders.notifications.js';
-import { isQuoteUsable, quoteExpiresAt, shippingBranchIdOf } from '../integrations/shipping-quote.service.js';
+import { isQuoteUsable, quoteExpiresAt } from '../integrations/shipping-quote.service.js';
 import type {
   CheckoutAddress,
   CheckoutCartItem,
@@ -661,15 +661,18 @@ export class OrdersService {
     for (const item of pending.items) {
       if (!item.productId) throw AppError.conflict(`Product for SKU ${item.sku} no longer exists`);
     }
-    // The branch sent to INBUCO (pickup branch, or the shipping branch of a delivery quote) must hold the stock (read-only check).
-    const fulfilmentBranchId = pending.fulfillmentType === FulfillmentType.PICKUP ? pending.pickup?.branchId : shippingBranchIdOf(pending.shipment);
+    if (!this.integration) throw AppError.serviceUnavailable('Order ERP integration is not configured');
+    // The branch sent to INBUCO (the pickup branch, or the INBUCO delivery branch) must hold the stock (read-only check).
+    // A delivery order needs no shipping quote: its fee was fixed from the shipping settings when it was placed.
+    const fulfilmentBranchId = pending.fulfillmentType === FulfillmentType.PICKUP
+      ? pending.pickup?.branchId
+      : await this.integration.deliveryBranchId?.(pending);
     if (fulfilmentBranchId) {
       await this.inventoryService.assertBranchCanFulfil(
         fulfilmentBranchId,
         pending.items.map((item) => ({ productId: item.productId, quantity: item.quantity, label: item.productName })),
       );
     }
-    if (!this.integration) throw AppError.serviceUnavailable('Order ERP integration is not configured');
     await this.integration.confirm(pending);
     try {
       await this.ordersRepository.runInTransaction(async (tx) => {

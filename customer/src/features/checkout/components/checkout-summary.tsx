@@ -91,11 +91,10 @@ export function CheckoutSummary({ cart, preview, pricing, action, actionRef, cou
             </Row>
           ) : null}
           <Row term="Shipping">
-            {preview.deliveryFee > 0
-              ? formatPrice(preview.deliveryFee)
-              : preview.coupon && preview.coupon.deliveryDiscountAmount > 0
-                ? `Free shipping coupon (${preview.coupon.code}) - final cost after address confirmation`
-                : "Calculated after address confirmation"}
+            {/* The server's shipping fee for this order (shipping settings, after any free-shipping coupon): final, never re-quoted. */}
+            {preview.coupon && preview.coupon.deliveryDiscountAmount > 0 && preview.deliveryFee === 0
+              ? `${formatPrice(0)} (free shipping coupon ${preview.coupon.code})`
+              : formatPrice(preview.deliveryFee)}
           </Row>
           <div aria-hidden="true" className="border-t border-dashed border-line-strong" />
           <div className="flex items-center justify-between gap-4">

@@ -37,7 +37,7 @@ products subtotal → load current shipping settings → shipping fee → FREE_D
 
 - The request has **no** shipping, fee or total field. Unknown body fields (`shippingFee`, `deliveryFee`, `totalAmount`, …) are stripped and can never change the price.
 - `POST /orders` recalculates shipping on the server even if the client already showed a preview. It persists the result in `orders.delivery_fee` and includes it in `total_amount` and the COD payment amount.
-- **Existing orders never change** when the settings change. Order confirmation keeps the persisted `delivery_fee`. The Logestechs quote is the carrier's cost to the store (`shipments.cost`); it is not a customer charge.
+- **Existing orders never change** when the settings change. Order confirmation needs no carrier quote and keeps the persisted `delivery_fee`, which is what INBUCO receives as `order.shipping`. The Logestechs quote is the carrier's cost to the store (`shipments.cost`); it is not a customer charge.
 - INBUCO `order.created` sends `shipping = orders.delivery_fee` and `total = orders.total_amount`. The payload contract is unchanged.
 
 The preview response gains an additive `shipping` object (existing fields are unchanged):

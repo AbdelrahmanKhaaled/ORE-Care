@@ -219,8 +219,15 @@ describe('Logestechs shipment gateway', () => {
       expect(shipment().externalId ?? null).toBeNull(); expect(shipment().barcode ?? null).toBeNull();
       expect(JSON.stringify(shipment())).not.toContain(API_KEY);
       expect(order().status).toBe('PREPARING');
+      // The carrier package is optional: an explicit rejection leaves no package, so the order can still be dispatched;
+      // an unknown outcome may have created one, so it must be reconciled first.
       const dispatch = await setStatus(order().id, 'OUT_FOR_DELIVERY');
-      expect(dispatch.status).toBe(503); expect(order().status).toBe('PREPARING');
+      if (outcome === 'FAILED') {
+        expect(dispatch.status).toBe(200); expect(order().status).toBe('OUT_FOR_DELIVERY');
+      } else {
+        expect(dispatch.status).toBe(409); expect(dispatch.body.error.details.reason).toBe('SHIPMENT_OUTCOME_UNKNOWN');
+        expect(order().status).toBe('PREPARING');
+      }
     });
 
     it('keeps the provider answer of a successful-looking response without identifiers for reconciliation', async () => {

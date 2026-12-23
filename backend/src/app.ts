@@ -268,8 +268,14 @@ export function createApp({
       logger.info(`Order ${event.orderNumber}: Logestechs shipment creation is disabled; create it from the order page when enabled`);
       return;
     }
+    // The Logestechs package is optional: an order confirmed without a carrier quote (the normal flow) is skipped quietly.
     void ordersModule.shipments.createForOrder(event.orderId, null)
-      .catch((error: unknown) => logger.warn(`Automatic shipment creation failed for order ${event.orderNumber}: ${error instanceof Error ? error.message : 'unexpected error'}`));
+      .catch((error: unknown) => {
+        const reason = error instanceof AppError ? (error.details as { reason?: string } | undefined)?.reason : undefined;
+        const message = error instanceof Error ? error.message : 'unexpected error';
+        if (reason === 'MISSING_SHIPPING_QUOTE') logger.info(`Order ${event.orderNumber}: no carrier quote, so no automatic Logestechs shipment (optional)`);
+        else logger.warn(`Automatic shipment creation failed for order ${event.orderNumber}: ${message}`);
+      });
   });
 
   /** Read by server.ts to arm the optional status poller; tests never start timers. */

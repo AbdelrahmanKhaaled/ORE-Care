@@ -10,7 +10,7 @@ const payload: InbucoOrderCreatedPayload = {
     id: 'persistent-order-id', number: 'ORE-123', status: 'paid', currency: 'SAR', total: 102.5,
     customer: { name: 'Customer', email: 'test@example.com', phone: '+966500000000' },
     items: [{ product_id: 'inbuco-123', sku: 'SKU-1', name: 'Product', quantity: 2, price: 50 }],
-    shipping: 5, discount: 2.5, order_type: 'delivery', branch_id: 'inbuco-branch', payment_method: 'online',
+    shipping: 5, shipping_address: null, discount: 2.5, order_type: 'delivery', branch_id: 'inbuco-branch', payment_method: 'online',
     payment_status: 'paid', created_at: '2026-11-04T10:00:00.000Z',
   },
 };

@@ -253,7 +253,8 @@ describe("CheckoutView review", () => {
 
     expect(summary().getByText("Subtotal (3 items)")).toBeTruthy();
     expect(summary().getByText("Shipping")).toBeTruthy();
-    expect(summary().getByText("Calculated after address confirmation")).toBeTruthy();
+    expect(summary().getByText("Shipping").nextElementSibling?.textContent).toMatch(/^0(\.00)? SAR$/);
+    expect(summary().queryByText(/calculated after|address confirmation/i)).toBeNull();
     expect(summary().queryByText("Free")).toBeNull();
     expect(summary().queryByText("Product discounts")).toBeNull();
     expect(summary().queryByText("Loyalty discount")).toBeNull();

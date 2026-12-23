@@ -114,12 +114,14 @@ describe('Fulfillment and ERP boundary', () => {
       expect(erp.submitOrder.mock.calls[0]![0].order).toMatchObject({ order_type: 'pickup-test', shipping: 0, total: 100 });
     });
 
-    it('E. still blocks a delivery order without a verified shipping quote at confirmation', async () => {
+    it('E. confirms a delivery order without a shipping quote, keeping the stored shipping fee', async () => {
       const { body } = await place({ fulfillmentType: 'DELIVERY', addressId });
 
       expect(body.data).toMatchObject({ fulfillmentType: 'DELIVERY', deliveryFee: 20 });
-      expect((await confirm(body.data.id)).status).toBe(400);
-      expect(erp.submitOrder).not.toHaveBeenCalled();
+      const confirmed = await confirm(body.data.id);
+      expect(confirmed.status).toBe(200);
+      expect(confirmed.body.data).toMatchObject({ deliveryFee: 20 });
+      expect(erp.submitOrder.mock.calls[0]![0].order.shipping).toBe(20);
     });
   });
 
@@ -170,10 +172,11 @@ describe('Fulfillment and ERP boundary', () => {
     expect(db.state.movements).toHaveLength(1);
   });
 
-  it('blocks delivery confirmation before a verified shipping quote', async () => {
+  it('confirms a delivery order without a shipping quote against the INBUCO delivery branch', async () => {
     const { body } = await place({ addressId });
-    expect((await confirm(body.data.id)).status).toBe(400); expect(erp.submitOrder).not.toHaveBeenCalled();
-    expect(db.state.movements).toHaveLength(1);
+    expect((await confirm(body.data.id)).status).toBe(200);
+    expect(erp.submitOrder.mock.calls[0]![0].order.branch_id).toBe('inbuco-branch-1');
+    expect(db.state.movements).toHaveLength(1); // confirmation does not touch stock
   });
 
   it('refuses a pickup branch without enough ERP stock for every line', async () => {

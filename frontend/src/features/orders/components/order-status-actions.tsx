@@ -35,11 +35,9 @@ interface OrderStatusActionsProps {
   className?: string;
   /** Rendered when the viewer has no available action (final status or missing permission). */
   emptyFallback?: React.ReactNode;
-  /** When set, the Confirm action is disabled and this explains why (e.g. missing shipping quote). */
-  confirmBlockedReason?: string;
 }
 
-export function OrderStatusActions({ order, variant = "default", className, emptyFallback = null, confirmBlockedReason }: OrderStatusActionsProps) {
+export function OrderStatusActions({ order, variant = "default", className, emptyFallback = null }: OrderStatusActionsProps) {
   const router = useRouter();
   const canUpdate = useCan("orders.update");
   const canCancel = useCan("orders.cancel");
@@ -59,15 +57,13 @@ export function OrderStatusActions({ order, variant = "default", className, empt
         {actions.map((action) => {
           const Icon = ACTION_ICON[action.target];
           const iconOnly = compact && action.tone === "danger";
-          const blocked = action.target === "CONFIRMED" && !compact ? confirmBlockedReason : undefined;
           return (
             <BrandButton
               key={action.target}
               variant={TONE_VARIANT[action.tone]}
               size={iconOnly ? "iconSm" : compact ? "xs" : "sm"}
               className={cn(iconOnly && "size-7")}
-              title={iconOnly ? `${action.label} ${order.orderNumber}` : blocked}
-              disabled={!!blocked}
+              title={iconOnly ? `${action.label} ${order.orderNumber}` : undefined}
               onClick={() => action.target === "CONFIRMED" && compact ? router.push(`/orders/${order.id}`) : setActive(action)}
               leftIcon={<Icon className={compact ? "size-3" : "size-3.5"} aria-hidden="true" />}
             >
@@ -76,9 +72,6 @@ export function OrderStatusActions({ order, variant = "default", className, empt
           );
         })}
       </div>
-      {confirmBlockedReason && !compact && actions.some((action) => action.target === "CONFIRMED") ? (
-        <p role="status" className="mt-2 text-xs text-muted-foreground">{confirmBlockedReason}</p>
-      ) : null}
 
       {active ? (
         <OrderStatusDialog key={active.target} order={order} action={active} onClose={() => setActive(null)} />

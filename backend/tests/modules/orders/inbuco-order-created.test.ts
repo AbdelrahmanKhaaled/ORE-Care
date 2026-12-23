@@ -146,6 +146,7 @@ describe('order.created payload', () => {
           { product_id: '8e2d-erp', sku: 'P2', name: 'Toner', quantity: 1, price: 30 },
         ],
         shipping: 23,
+        shipping_address: null, // the fixture has no delivery snapshot
         discount: 12,
         order_type: 'delivery',
         branch_id: 'b7a2-erp',
@@ -154,6 +155,41 @@ describe('order.created payload', () => {
         created_at: '2026-11-30T09:15:00.000Z',
       },
     });
+  });
+
+  it('sends the stored delivery snapshot, including the SPL short address, as shipping_address', () => {
+    const delivery = {
+      recipientName: 'Sara Ahmed', recipientPhone: '+966500000001', cityName: 'Riyadh', areaName: 'Al Olaya', street: 'King Fahd Rd',
+      building: '12', floor: null, apartment: ' ', landmark: 'Near the mall', shortAddress: 'rrrd2929',
+    };
+    const payload = buildOrderCreatedPayload(orderFixture({ delivery }), 'b7a2-erp', VALUES);
+    expect(payload.order.shipping_address).toEqual({
+      recipient_name: 'Sara Ahmed', recipient_phone: '+966500000001', city: 'Riyadh', district: 'Al Olaya', street: 'King Fahd Rd',
+      building: '12', floor: null, apartment: null, landmark: 'Near the mall', short_address: 'RRRD2929',
+    });
+    // Additive extension: every documented field keeps its name and value.
+    expect(payload.order.shipping).toBe(23);
+    expect(Object.keys(payload.order)).toEqual(expect.arrayContaining(['shipping', 'branch_id', 'order_type', 'total']));
+  });
+
+  it('sends a null short_address for a legacy delivery order placed before it was required (never blocks)', () => {
+    const delivery = { recipientName: 'R', recipientPhone: 'P', cityName: 'C', areaName: 'A', street: 'S', building: 'B',
+      floor: null, apartment: null, landmark: null, shortAddress: null };
+    expect(buildOrderCreatedPayload(orderFixture({ delivery }), 'b7a2-erp', VALUES).order.shipping_address?.short_address).toBeNull();
+  });
+
+  it('sends no shipping_address for a pickup order', () => {
+    const delivery = { recipientName: 'R', recipientPhone: 'P', cityName: 'C', areaName: 'A', street: 'S', building: 'B',
+      floor: null, apartment: null, landmark: null, shortAddress: 'ABCD1234' };
+    const pickup = orderFixture({ fulfillmentType: 'PICKUP', delivery, codFee: '0.00', deliveryFee: '0.00', totalAmount: '218.00' });
+    expect(buildOrderCreatedPayload(pickup, 'b7a2-erp', VALUES).order.shipping_address).toBeNull();
+  });
+
+  it('sends the stored shipping fee unchanged: never recalculated from the settings or a carrier quote', () => {
+    for (const fee of ['0.00', '20.00', '23.00']) {
+      const total = (230 - 12 + Number(fee) + 5).toFixed(2);
+      expect(buildOrderCreatedPayload(orderFixture({ deliveryFee: fee, totalAmount: total }), 'b7a2-erp', VALUES).order.shipping).toBe(Number(fee));
+    }
   });
 
   it('sends a null email when the customer has none', () => {
@@ -267,6 +303,10 @@ describe('order.created submission through the confirmation flow', () => {
         customer: { name: 'Sara Ahmed', email: 'sara@example.com', phone: order.customerPhone },
         items: [{ product_id: `erp-${productId}`, sku: 'P1', name: 'Moisturising Cream', quantity: 2, price: 50 }],
         shipping: 20, discount: 0, order_type: 'delivery', branch_id: 'b7a2-erp',
+        shipping_address: {
+          recipient_name: 'Sarah Nour', recipient_phone: '01011112222', city: 'Cairo', district: 'New Cairo', street: '90th Street',
+          building: '12', floor: '3', apartment: '302', landmark: 'Near the mall', short_address: 'ABCD1234',
+        },
         payment_method: 'cod-test', payment_status: 'unpaid', created_at: (order.placedAt as Date).toISOString(),
       },
     });
@@ -292,12 +332,16 @@ describe('order.created submission through the confirmation flow', () => {
   });
 
   describe('validation before anything is sent', () => {
-    it('rejects confirmation without a shipping quote', async () => {
+    it('refuses a delivery confirmation without a shipping quote only when no INBUCO delivery branch can be resolved', async () => {
+      db.state.branches.push({ id: 'b0000000-0000-7000-8000-0000000000bb', name: 'Second', isActive: true, deletedAt: null, erpExternalId: 'c8b3-erp' });
       const id = await placeDelivery();
-      const result = await confirm(id);
+      const result = await confirm(id); // two INBUCO branches, none marked default
       expect(result.status).toBe(400);
-      expect(result.body.error.details.reason).toBe('MISSING_SHIPPING_QUOTE');
+      expect(result.body.error.details.reason).toBe('MISSING_DELIVERY_BRANCH');
       expect(webhookCalls()).toHaveLength(0);
+      db.state.branches[0]!.isDefault = true;
+      expect((await confirm(id)).status).toBe(200);
+      expect(sent().order.branch_id).toBe('b7a2-erp');
     });
 
     it.each(['ABC1234', 'ABCDE1234', 'ABCD123', 'ABCD12345', '1234ABCD', 'AB-1234', 'ABCD-1234', ''])(
@@ -315,14 +359,13 @@ describe('order.created submission through the confirmation flow', () => {
       expect((await quote(id, noBranch)).status).toBe(422);
     });
 
-    it('stores the reference upper-case and refuses confirmation when it is missing', async () => {
+    it('stores the reference upper-case on the optional quote, and confirmation no longer needs it', async () => {
       const id = await placeDelivery();
       expect((await quote(id, { ...QUOTE, shipmentReference: 'abcd1234' })).body.data.shipment.reference).toBe('ABCD1234');
       db.state.shipments[0]!.reference = null;
       const result = await confirm(id);
-      expect(result.status).toBe(400);
-      expect(result.body.error.details.reason).toBe('INVALID_SHIPMENT_REFERENCE');
-      expect(webhookCalls()).toHaveLength(0);
+      expect(result.status).toBe(200);
+      expect(sent().order).toMatchObject({ shipping: 20, total: 125, branch_id: 'b7a2-erp' });
     });
 
     it('refuses a shipping branch without an INBUCO branch id when quoting', async () => {

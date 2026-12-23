@@ -8,10 +8,16 @@ import { useCan } from "@/components/shared/can";
 import { savePickup } from "@/services/api/orders.api";
 import { branchLabel, useBranches } from "@/features/branches/hooks/use-branches";
 import type { OrderDetail } from "@/types/admin";
-import { ShipmentConfiguration } from "./shipment-configuration";
 import { ShipmentStatusPanel } from "./shipment-status-panel";
 
-export function FulfillmentConfiguration({ order, onShipmentDirtyChange }: { order: OrderDetail; onShipmentDirtyChange?: (dirty: boolean) => void }) {
+/**
+ * Pickup branch selection, plus the ERP / return state and the optional carrier shipment of an order.
+ *
+ * Delivery orders need no shipment configuration to be confirmed: the shipping fee was priced from the shipping settings
+ * when the order was placed and the destination (with the SPL short address) is the stored delivery address. The
+ * Logestechs panel only appears once a carrier shipment exists. With nothing to show, no card is rendered.
+ */
+export function FulfillmentConfiguration({ order }: { order: OrderDetail }) {
   const canUpdate = useCan("orders.update");
   const [branchId, setBranchId] = useState(order.pickup?.branchId ?? "");
   const [readyAt, setReadyAt] = useState("");
@@ -23,9 +29,12 @@ export function FulfillmentConfiguration({ order, onShipmentDirtyChange }: { ord
     mutationFn: () => savePickup(order.id, branchId, readyAt ? new Date(readyAt).toISOString() : undefined),
     onSuccess: () => client.invalidateQueries({ queryKey: ["admin", "orders"] }),
   });
+  const isPickup = order.fulfillmentType === "PICKUP";
+  const showCarrier = !isPickup && !!order.shipment && order.status !== "PENDING";
+  if (!isPickup && !showCarrier && !order.erpStatus && !order.returnRequest) return null;
   return <SurfaceCard className="flex flex-col gap-3">
-    <h2 className="text-sm font-semibold">{order.fulfillmentType === "PICKUP" ? "Pickup branch" : "Shipment configuration"}</h2>
-    {order.fulfillmentType === "PICKUP" ? <>
+    <h2 className="text-sm font-semibold">{isPickup ? "Pickup branch" : "Delivery fulfilment"}</h2>
+    {isPickup ? <>
       {order.pickup ? <p className="text-sm">{order.pickup.branchName} · {order.pickup.branchAddress}<br />Collection code: {order.pickup.pickupCode}</p> : <p className="text-sm text-muted-foreground">Select the collection branch before confirming.</p>}
       {order.status === "PENDING" && canUpdate ? <form className="flex flex-col gap-3" onSubmit={(event) => {
         event.preventDefault(); if (!mutation.isPending && branchId) mutation.mutate();
@@ -44,10 +53,7 @@ export function FulfillmentConfiguration({ order, onShipmentDirtyChange }: { ord
         {mutation.error || branches.error ? <p role="alert" className="text-sm text-destructive">{(mutation.error ?? branches.error)?.message}</p> : null}
         {mutation.isSuccess ? <p role="status" className="text-sm">Pickup information saved.</p> : null}
       </form> : null}
-    </> : <>
-      <ShipmentConfiguration order={order} onDirtyChange={onShipmentDirtyChange} />
-      <ShipmentStatusPanel order={order} />
-    </>}
+    </> : showCarrier ? <ShipmentStatusPanel order={order} /> : null}
     {order.erpStatus ? <p className="text-sm">ERP: {order.erpStatus.status}{order.erpStatus.providerStatus ? ` (INBUCO: ${order.erpStatus.providerStatus})` : ""} · Attempts: {order.erpStatus.attempts}{order.erpStatus.cancelStatus ? ` · INBUCO cancellation: ${order.erpStatus.cancelStatus}` : ""}{order.erpStatus.cancelLastError ? <span role="alert" className="block text-destructive">{order.erpStatus.cancelLastError}</span> : null}{order.erpStatus.lastError ? <span role="alert" className="block text-destructive">{order.erpStatus.lastError}</span> : null}</p> : null}
     {order.returnRequest ? <p className="text-sm">Return: {order.returnRequest.status}<br />{order.returnRequest.reason}</p> : null}
   </SurfaceCard>;

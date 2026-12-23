@@ -9,15 +9,14 @@ Contract source: `docs/integrations/inbuco.postman_collection.json` → "2. Orde
 ## Flow
 
 ```
-PENDING order → admin opens the order → Shipment configuration:
-  shipping branch (INBUCO branch) · origin region · destination region · city · village/district · package details (optional)
-  · shipment reference (4 letters + 4 digits)
-→ "Calculate shipping cost" (Logestechs quote persisted on shipments, reference stored in shipments.reference)
-→ "Confirm"
-→ backend, in ONE locked transaction: order PENDING? · submission not PROCESSING/SUCCEEDED · quote usable · reference valid ·
-  branch exists, active, has an INBUCO id · delivery fee = quote cost, COD fee 5.00 SAR · payload built from the stored order and
-  checked (items = subtotal, total = subtotal − discounts + shipping + COD fee) · payment state · submission claimed (PROCESSING,
-  payload snapshot stored). Any failure rolls everything back; nothing is sent.
+PENDING order (shipping fee already fixed from the Shipping Settings at checkout and stored in orders.delivery_fee;
+               delivery address incl. SPL short address stored in order_deliveries)
+→ admin opens the order → "Confirm"   (no shipping quote, shipment reference or carrier destination is needed)
+→ backend, in ONE locked transaction: order PENDING? · submission not PROCESSING/SUCCEEDED ·
+  branch: pickup → assigned pickup branch; delivery → INBUCO delivery branch (see below) · branch exists, active, has an INBUCO id ·
+  COD fee 5.00 SAR (delivery_fee is NOT changed) · payload built from the stored order and checked (items = subtotal,
+  total = subtotal − discounts + shipping + COD fee) · payment state · submission claimed (PROCESSING, payload snapshot stored).
+  Any failure rolls everything back; nothing is sent.
 → POST {INBUCO_BASE_URL}/ecommerce/webhooks/{INBUCO_CONNECTION_ID}   (= https://app.inbuco.net/api/v1/ecommerce/webhooks/{connectionId})
    header x-webhook-token: {INBUCO_WEBHOOK_SECRET}
 → response validated → SUCCEEDED → local status PENDING → CONFIRMED (+ history, notification)
@@ -25,8 +24,8 @@ PENDING order → admin opens the order → Shipment configuration:
 
 Code: `backend/src/modules/integrations/inbuco.order-payload.ts` (mapping), `inbuco.client.ts` (`submitOrder`, response
 handling), `order-integration.service.ts` (validation, charges, claim, outcome), `shipping-quote.service.ts` /
-`shipping.routes.ts` (branch + reference), `common/utils/shipment-reference.ts`. Admin: `frontend/src/features/orders/
-components/shipment-configuration.tsx`, `utils/shipment-quote.ts`, `order-items-card.tsx`, `fulfillment-configuration.tsx`.
+`shipping.routes.ts` (optional carrier quote), `delivery-branch.ts` (delivery `branch_id`). Admin: `frontend/src/features/orders/
+components/order-items-card.tsx`, `fulfillment-configuration.tsx` (the former Shipment configuration step was removed).
 
 ## Payload mapping (collection field ← ORE CARE source)
 
@@ -42,22 +41,51 @@ components/shipment-configuration.tsx`, `utils/shipment-quote.ts`, `order-items-
 | `order.customer.email` | the ordering user's email, `null` when the account has none |
 | `order.items[].product_id` | `order_items.product_id` → `products.erp_external_id` (INBUCO id; pre-INBUCO/`LEGACY-` products are refused) |
 | `order.items[].sku / name / quantity / price` | order item snapshot: `sku`, `product_name`, `quantity`, `unit_price` |
-| `order.shipping` | `orders.delivery_fee` = the customer shipping fee priced from the shipping settings when the order was placed (0 at/above the free-shipping threshold, for pickup, or with a FREE_DELIVERY coupon); the Logestechs quote is the carrier cost and is not sent here |
+| `order.shipping` | `orders.delivery_fee` = the customer shipping fee priced from the shipping settings when the order was placed (0 at/above the free-shipping threshold, for pickup, or with a FREE_DELIVERY coupon). Sent as stored: never recalculated, never taken from a Logestechs quote (customer delivery fee ≠ carrier cost) |
+| `order.shipping_address` | **ORE-Care extension, not in the collection** (see below). DELIVERY: the `order_deliveries` snapshot; PICKUP: `null` |
 | `order.discount` | `orders.discount_amount + loyalty_discount_amount` |
 | `order.order_type` | DELIVERY → `"delivery"` (documented); PICKUP → `INBUCO_PICKUP_ORDER_TYPE` (undocumented → must be configured) |
-| `order.branch_id` | delivery: shipping branch chosen for the quote; pickup: assigned pickup branch → `branches.erp_external_id` |
+| `order.branch_id` | pickup: assigned pickup branch; delivery: the shipping branch of an optional earlier carrier quote if one exists, otherwise the INBUCO default branch (`branches.is_default`, synced from INBUCO), otherwise the only active INBUCO branch; none → 400 `MISSING_DELIVERY_BRANCH` → `branches.erp_external_id` |
 | `order.payment_method` | online → `"online"` (documented); cash on delivery → `INBUCO_COD_PAYMENT_METHOD` (undocumented → must be configured) |
 | `order.payment_status` | PAID online payment → `"paid"`; cash on delivery → `"unpaid"` (agreed rule) |
 | `order.created_at` | `orders.placed_at` (ISO-8601 UTC) |
 
 The exact body of every attempt is stored in `erp_order_submissions.last_payload` (no credentials).
 
+## `order.shipping_address` (SPL) — ORE-Care extension
+
+The INBUCO collection has no address field in `order.created`. So that INBUCO receives the delivery location, including the
+Saudi National Address **short address (SPL)**, one additive, isolated object is sent; every documented field keeps its name and value.
+Naming follows the payload's snake_case convention.
+
+```json
+"shipping_address": {
+  "recipient_name": "Sara Ahmed", "recipient_phone": "+966500000001",
+  "city": "Riyadh", "district": "Al Olaya", "street": "King Fahd Rd", "building": "12",
+  "floor": null, "apartment": null, "landmark": "Near the mall",
+  "short_address": "RRRD2929"
+}
+```
+
+| Field | Source (`order_deliveries`, snapshot taken when the order was placed) |
+|---|---|
+| `recipient_name` / `recipient_phone` | `recipient_name` / `recipient_phone` |
+| `city` / `district` | `city_name` / `area_name` |
+| `street` / `building` / `floor` / `apartment` / `landmark` | same columns (blank → `null`) |
+| `short_address` | `short_address` (SPL, 4 letters + 4 digits, upper-case). Checkout requires it (`SHORT_ADDRESS_REQUIRED`); an older order without one sends `null` and is not blocked |
+
+* No schema change: `order_deliveries.short_address` already existed. Later edits to the customer's address book never change it.
+* `null` for pickup orders.
+* Builder: `shippingAddressOf` in `inbuco.order-payload.ts`.
+* **Needs INBUCO confirmation** (gap 8): that INBUCO accepts / ignores the extra member, and the field names it wants. If INBUCO
+  names it differently, only `shippingAddressOf` and the `InbucoShippingAddress` type change.
+
 ## Shipment reference
 
 `^[A-Za-z]{4}[0-9]{4}$` — exactly four ASCII letters then four digits; stored upper-case. Rejected: `ABC1234`, `ABCDE1234`, `ABCD123`,
 `ABCD12345`, `1234ABCD`, `AB-1234`, `ABCD-1234`, spaces, non-ASCII letters/digits, empty. Validated in the admin form, by the
-quote endpoint (422), and again at confirmation (400 `INVALID_SHIPMENT_REFERENCE`). **The collection has no field for it**, so it is
-stored locally (`shipments.reference`) and is **not** sent to INBUCO (contract gap #1).
+quote endpoint (422). It belongs to the optional Logestechs carrier quote only: **confirmation no longer requires it**. The collection
+has no field for it, so it is stored locally (`shipments.reference`) and is **not** sent to INBUCO (contract gap #1).
 
 ## Payment and money
 
@@ -66,7 +94,7 @@ stored locally (`shipments.reference`) and is **not** sent to INBUCO (contract g
   only produces `"paid"` for a payment whose status is PAID (a real confirmation) and refuses anything else; it is ready for when
   an online payment method exists.
 * COD fee: fixed **5.00 SAR**, stored separately in `orders.cod_fee` (new column), applied at confirmation of **delivery** COD orders
-  together with the delivery fee, included in `total_amount` and in the COD payment amount, shown in the admin and customer order
+  (the stored delivery fee is kept as is), included in `total_amount` and in the COD payment amount, shown in the admin and customer order
   summaries. It is **not** folded into `shipping`. Pickup orders get no COD fee.
 
 ## Response handling (documented: `{received:true,status:"PROCESSED"}` / `{received:true,status:"FAILED",reason}`)
@@ -139,6 +167,8 @@ While the last three are empty, confirmation is refused with 503 `INBUCO_CONTRAC
 5. Whether `customer.email` may be null/omitted (ORE CARE accounts may have no email; null is sent).
 6. Meaning of `discount` (coupon + loyalty combined is sent) and VAT expectations are not documented.
 7. The `x-signature` alternative is documented; the implementation uses `x-webhook-token` (unchanged from before).
+8. `order.shipping_address` (with `short_address` / SPL) is an ORE-Care extension: INBUCO must confirm it accepts the extra member and the field names.
+9. Delivery `branch_id`: INBUCO must confirm that delivery orders should be booked against its default branch.
 
 ## Not tested live
 

@@ -371,4 +371,4 @@ Invalid transition example (`409`):
 
 Returns and refunds: [returns.md](returns.md), [refunds.md](refunds.md). Order detail `returnRequest` now carries `reasonCode`, `resolution`, `shippingBearer`.
 
-See [Fulfillment, ERP and returns](fulfillment-integrations-returns.md) for pickup checkout, staff branch assignment, fulfillment filtering, receipt confirmation, return requests and explicit provider-contract blockers. Confirmation now requires ERP acceptance and delivery also requires a verified shipping quote.
+See [Fulfillment, ERP and returns](fulfillment-integrations-returns.md) for pickup checkout, staff branch assignment, fulfillment filtering, receipt confirmation, return requests and explicit provider-contract blockers. Confirmation requires ERP acceptance; delivery confirmation does not require a shipping quote (the stored shipping fee is kept).

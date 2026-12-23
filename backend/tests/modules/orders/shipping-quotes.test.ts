@@ -219,8 +219,9 @@ describe('Logestechs shipping quotes', () => {
       expect((await quote(id)).status).toBe(200);
       cost = { status: 403, body: { error: 'Invalid payload' } };
       expect((await quote(id, { ...validQuote, parcelTypeId: 416 })).status).toBe(503);
-      expect((await confirm(id)).status).toBe(400);
-      expect(erp.submitOrder).not.toHaveBeenCalled();
+      expect(db.state.shipments[0]!.quoteStatus).not.toBe('VALID');
+      // The quote is optional: confirmation still succeeds with the stored customer shipping fee.
+      expect((await confirm(id)).body.data).toMatchObject({ status: 'CONFIRMED', deliveryFee: 20 });
     });
 
     it('rejects a duplicate in-flight calculation for the same order', async () => {
@@ -255,10 +256,12 @@ describe('Logestechs shipping quotes', () => {
   });
 
   describe('order confirmation', () => {
-    it('blocks delivery confirmation without a quote', async () => {
+    it('confirms a delivery order without a quote (the quote is optional)', async () => {
       const id = await placeDelivery();
-      expect((await confirm(id)).status).toBe(400);
-      expect(erp.submitOrder).not.toHaveBeenCalled();
+      const result = await confirm(id);
+      expect(result.status).toBe(200);
+      expect(result.body.data).toMatchObject({ deliveryFee: 20, codFee: 5, totalAmount: 125 });
+      expect(costCalls()).toHaveLength(0);
     });
 
     it('confirms with a valid quote, keeps the customer shipping fee charged at placement and adds the COD fee before ERP', async () => {
@@ -285,27 +288,30 @@ describe('Logestechs shipping quotes', () => {
       expect((await quote(id)).status).toBe(409);
     });
 
-    it('rejects an expired quote', async () => {
+    it.each([
+      ['an expired quote', () => { db.state.shipments[0]!.quotedAt = new Date(Date.now() - 25 * 60 * 60_000); }],
+      ['a quote whose stored inputs no longer match its fingerprint', () => {
+        (db.state.shipments[0]!.configuration as { request: { destinationVillageId: number } }).request.destinationVillageId = 900001;
+      }],
+    ])('neither blocks confirmation nor changes the fee with %s', async (_label, tamper) => {
       const id = await placeDelivery();
       await quote(id);
-      db.state.shipments[0]!.quotedAt = new Date(Date.now() - 25 * 60 * 60_000);
-      expect((await confirm(id)).status).toBe(400);
+      tamper();
+      const result = await confirm(id);
+      expect(result.status).toBe(200);
+      expect(result.body.data).toMatchObject({ deliveryFee: 20, totalAmount: 125 });
+      expect(erp.submitOrder.mock.calls[0]![0].order.shipping).toBe(20);
     });
 
-    it('rejects a quote whose stored inputs no longer match the quoted fingerprint', async () => {
-      const id = await placeDelivery();
-      await quote(id);
-      (db.state.shipments[0]!.configuration as { request: { destinationVillageId: number } }).request.destinationVillageId = 900001;
-      expect((await confirm(id)).status).toBe(400);
-    });
-
-    it('never lets another order\'s quote back a confirmation', async () => {
+    it('never lets another order\'s quote affect a confirmation', async () => {
       const first = await placeDelivery();
       addToCart(db, customer.id, db.state.products[0]!.id, 1);
       const second = await placeDelivery();
       await quote(first);
-      expect((await confirm(second)).status).toBe(400);
-      expect(db.state.orders.find((o) => o.id === second)!.status).toBe('PENDING');
+      const result = await confirm(second);
+      expect(result.status).toBe(200);
+      expect(result.body.data.deliveryFee).toBe(Number(db.state.orders.find((o) => o.id === second)!.deliveryFee));
+      expect(db.state.shipments.every((shipment) => shipment.orderId === first)).toBe(true);
     });
 
     it('lets pickup orders bypass shipping calculation', async () => {
