@@ -46,6 +46,8 @@
   --color-deal: #ec4899;
 
   --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  /* Right-to-left user content: the Arabic web font first (the generated Jakarta fallback face would otherwise cover Arabic with local Arial). */
+  --font-sans-rtl: var(--font-arabic), var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-cormorant), ui-serif, Georgia, serif;
 
   /* Radii: 14px inputs, 20px cards, 28px hero panels, pills for CTAs and chips. */

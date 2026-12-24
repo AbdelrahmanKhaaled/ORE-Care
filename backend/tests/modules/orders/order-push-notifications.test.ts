@@ -20,6 +20,7 @@ import {
   seedAddress,
   seedProduct,
   seedUser,
+  approveInErp,
 } from './orders.test-helpers.js';
 
 describe('Order push notifications (FCM)', () => {
@@ -72,6 +73,7 @@ describe('Order push notifications (FCM)', () => {
   it('pushes every delivery lifecycle event to the order owner\'s devices with the actual orderId', async () => {
     const order = await placeOrder();
     expect((await confirm(order.id)).status).toBe(200);
+    approveInErp(db, order.id);
     for (const status of ['PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']) {
       expect((await advance(order.id, status)).status).toBe(200);
     }
@@ -167,6 +169,7 @@ describe('Order push notifications (FCM)', () => {
     it('sends every order push with targetUserId = the order owner, next to the unchanged machine-readable keys', async () => {
       const order = await placeOrder();
       await confirm(order.id);
+      approveInErp(db, order.id);
       await advance(order.id, 'PREPARING');
 
       expect(fcm.sent).toHaveLength(3);

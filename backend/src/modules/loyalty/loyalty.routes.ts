@@ -74,7 +74,7 @@ export function createAdminLoyaltyRoutes(
    *     parameters:
    *       - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
    *       - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
-   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: Name, phone or email }
+   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: "Name, phone or email" }
    *     responses:
    *       200:
    *         description: Paginated customers with balances
@@ -104,7 +104,7 @@ export function createAdminLoyaltyRoutes(
    *     parameters:
    *       - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
    *       - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
-   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: Customer name, phone, email or order number }
+   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: "Customer name, phone, email or order number" }
    *       - { in: query, name: userId, schema: { type: string, format: uuid } }
    *       - { in: query, name: type, schema: { type: string, enum: [EARN, REDEEM, REVERSAL] } }
    *       - { in: query, name: from, schema: { type: string, format: date-time } }

@@ -1,6 +1,7 @@
 import { AppError } from '../../common/errors/AppError.js';
 import { hashRequestPayload, idempotencyKeyConflict, IdempotencyScope } from '../../common/utils/idempotency.js';
 import { logger } from '../../common/utils/logger.js';
+import { type PayoutCipher, payoutAad, payoutCipherFromEnv, payoutEncryptionUnavailable } from '../../common/utils/payout-crypto.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import {
@@ -99,7 +100,14 @@ export class ReturnsService {
     private readonly repository: ReturnsRepository,
     private readonly provider: ReturnShipmentGateway,
     private readonly notifications?: NotificationPublisher,
+    private readonly cipher?: PayoutCipher | null,
   ) {}
+
+  private cipherOrFail(): PayoutCipher {
+    const cipher = this.cipher === undefined ? payoutCipherFromEnv() : this.cipher;
+    if (!cipher) throw payoutEncryptionUnavailable();
+    return cipher;
+  }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Customer
@@ -124,6 +132,10 @@ export class ReturnsService {
       throw AppError.conflict('A return request already exists for this order', { reason: ReturnConflict.ALREADY_REQUESTED });
     }
     if (order.status !== 'DELIVERED') throw AppError.conflict('Only delivered orders can be returned');
+    // A live post-delivery refund request already claims (part of) the money: a whole-order return would double-refund it.
+    if ((order.refundRequests ?? []).length > 0) {
+      throw AppError.conflict('A refund request already exists for this order', { reason: 'RETURN_REFUND_REQUEST_EXISTS' });
+    }
     const shipment = order.shipment;
     if (!shipment || shipment.operationStatus !== 'SUCCEEDED' || !(shipment.externalId || shipment.barcode || shipment.invoice)) {
       throw AppError.conflict('The original shipment must have a persistent Logestechs package identifier before requesting a return');
@@ -186,9 +198,10 @@ export class ReturnsService {
     if (!order || order.userId !== userId) throw AppError.notFound('Order not found');
     const refund = await this.repository.getRefundByOrder(orderId);
     if (!refund) throw AppError.notFound('No refund exists for this order');
+    const encrypted = this.cipherOrFail().encrypt(input.destination, payoutAad('refunds', refund.id));
     const changed = await this.repository.transitionRefund(
       refund.id, [RefundStatus.AWAITING_PAYOUT_DETAILS, RefundStatus.PENDING],
-      { payoutMethod: input.payoutMethod, payoutDestination: input.destination, payoutMask: maskPayoutDestination(input.destination), status: RefundStatus.PENDING },
+      { payoutMethod: input.payoutMethod, payoutDestination: encrypted, payoutMask: maskPayoutDestination(input.destination), status: RefundStatus.PENDING },
     );
     if (!changed) {
       throw AppError.conflict('Payout details can no longer be changed for this refund', { reason: ReturnConflict.REFUND_INVALID_STATE, status: (await this.repository.getRefund(refund.id))?.status });
@@ -342,6 +355,16 @@ export class ReturnsService {
     }
     if (needsPayout) await this.notify(current, 'REFUND_PAYOUT_DETAILS_NEEDED');
     return this.getAdmin(id);
+  }
+
+  /** Plaintext destination for an authorized payout operator (audited by the route; never logged). Legacy plaintext is returned as stored. */
+  async revealRefundDestination(id: string): Promise<{ payoutMethod: string | null; destination: string; payoutMask: string | null }> {
+    const row = await this.repository.getRefundRaw(id);
+    if (!row) throw AppError.notFound('Refund not found');
+    if (!row.payoutDestination || ![RefundStatus.PENDING, RefundStatus.PROCESSING, RefundStatus.FAILED, RefundStatus.UNKNOWN].includes(row.status as never)) {
+      throw AppError.conflict('There is no payout destination to reveal for this refund', { reason: ReturnConflict.REFUND_INVALID_STATE, status: row.status });
+    }
+    return { payoutMethod: row.payoutMethod, destination: this.cipherOrFail().decrypt(row.payoutDestination, payoutAad('refunds', id)), payoutMask: row.payoutMask };
   }
 
   async listRefunds(query: RefundListQuery) {

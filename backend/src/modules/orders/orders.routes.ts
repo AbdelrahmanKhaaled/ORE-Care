@@ -12,6 +12,7 @@ import {
   orderListQuerySchema,
   pickupConfigurationSchema,
   cancelOrderSchema,
+  confirmOrderSchema,
   updateOrderStatusSchema,
 } from './orders.validation.js';
 
@@ -86,9 +87,20 @@ export function createOrdersRoutes(
    *         name: id
    *         required: true
    *         schema: { type: string, format: uuid }
+   *     requestBody:
+   *       required: false
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             properties:
+   *               note:
+   *                 type: string
+   *                 maxLength: 255
+   *                 description: Optional customer-facing note, stored with the CONFIRMED history entry and sent in the confirmation notification
    *     responses:
    *       200:
-   *         description: Order confirmed; SALE inventory movements created
+   *         description: Order confirmed and submitted to INBUCO. It stays CONFIRMED until INBUCO approves it (order.confirmed webhook) and an administrator moves it to PREPARING
    *       401:
    *         description: Unauthorized
    *       403:
@@ -102,7 +114,7 @@ export function createOrdersRoutes(
     '/:id/confirm',
     requireAdmin,
     permit(PermissionCode.ORDERS_UPDATE_STATUS),
-    validate({ params: orderIdParamSchema }),
+    validate({ params: orderIdParamSchema, body: confirmOrderSchema }),
     controller.confirmOrder,
   );
 
@@ -111,7 +123,7 @@ export function createOrdersRoutes(
    * /orders/{id}/status:
    *   patch:
    *     summary: Advance order status (admin only)
-   *     description: "Allowed transitions: CONFIRMED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. DELIVERED marks the COD payment as PAID and credits the customer's loyalty points (once per order)."
+   *     description: "Allowed transitions: CONFIRMED → PREPARING → OUT_FOR_DELIVERY → DELIVERED (pickup: CONFIRMED → PREPARING → READY_FOR_PICKUP → PICKED_UP). CONFIRMED → PREPARING (delivery and pickup) is refused with 409 `details.reason: ERP_ORDER_APPROVAL_REQUIRED` until INBUCO ERP has approved the order (webhook order.confirmed, see `erpApproval` on the order); ERP approval never moves the order by itself. `note` is shown to the customer in tracking and in the notification of this transition. DELIVERED marks the COD payment as PAID and credits the customer's loyalty points (once per order)."
    *     tags: [Orders]
    *     security:
    *       - BearerAuth: []

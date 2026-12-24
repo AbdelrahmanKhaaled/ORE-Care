@@ -361,7 +361,7 @@ export function createAdminRoutes(
    *     parameters:
    *       - { in: query, name: page, schema: { type: integer, default: 1 } }
    *       - { in: query, name: limit, schema: { type: integer, default: 20, maximum: 100 } }
-   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: Customer name, phone or email }
+   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: "Customer name, phone or email" }
    *     responses:
    *       200:
    *         description: "Paginated { cartId, customer, itemCount, totalUnits, currentSubtotal, unavailableItemCount, currency, lastActivityAt, abandonedSince }"
@@ -378,7 +378,7 @@ export function createAdminRoutes(
    *     security:
    *       - BearerAuth: []
    *     parameters:
-   *       - { in: path, name: id, required: true, schema: { type: string, format: uuid }, description: Cart ID }
+   *       - { in: path, name: id, required: true, schema: { type: string, format: uuid }, description: "Cart ID" }
    *     responses:
    *       200:
    *         description: Abandoned cart
@@ -544,7 +544,7 @@ export function createAdminRoutes(
    *       - BearerAuth: []
    *     parameters:
    *       - { in: query, name: search, schema: { type: string }, description: 'Name, SKU or barcode' }
-   *       - { in: query, name: lowStock, schema: { type: boolean }, description: Sellable at or below threshold, including empty }
+   *       - { in: query, name: lowStock, schema: { type: boolean }, description: "Sellable at or below threshold, including empty" }
    *       - { in: query, name: stockStatus, schema: { type: string, enum: [low, out] }, description: "low = 1..threshold, out = 0" }
    *     responses:
    *       200:
@@ -584,7 +584,7 @@ export function createAdminRoutes(
    *     security:
    *       - BearerAuth: []
    *     parameters:
-   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: Reviewer name, product name or comment }
+   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: "Reviewer name, product name or comment" }
    *       - { in: query, name: status, schema: { type: string, enum: [PUBLISHED, HIDDEN] } }
    *       - { in: query, name: productId, schema: { type: string, format: uuid } }
    *       - { in: query, name: rating, schema: { type: integer, minimum: 1, maximum: 5 } }

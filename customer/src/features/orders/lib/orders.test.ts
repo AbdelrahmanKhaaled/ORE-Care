@@ -5,6 +5,10 @@ import {
   buildTracker,
   orderActionError,
   orderPath,
+  pickupAddress,
+  refundActionError,
+  refundStatusInfo,
+  visibleNote,
   reorderSummary,
   scopeFromParam,
   timeline,
@@ -112,7 +116,7 @@ describe("buildTracker", () => {
       }),
     );
     expect(states(tracker)).toEqual(["PENDING:complete", "CONFIRMED:complete"]);
-    expect(tracker.cancelled).toEqual({ at: "2026-10-03T12:30:00.000Z", reason: "Cancelled by customer" });
+    expect(tracker.cancelled).toEqual({ at: "2026-10-03T12:30:00.000Z", reason: "Cancelled by customer", note: null });
   });
 
   it("falls back to the history time when cancelledAt is missing", () => {
@@ -187,5 +191,48 @@ describe("reorderSummary", () => {
     expect(summary.description).toBe(
       "2 products changed price since this order; your cart uses today's prices. 2 products aren't available right now. Some quantities were lowered to what's in stock.",
     );
+  });
+});
+
+describe("status notes", () => {
+  it("keeps every note on its own step, ignores empty ones and never overwrites earlier ones", () => {
+    const entries = history("PENDING", "CONFIRMED", "PREPARING", "READY_FOR_PICKUP", "PICKED_UP");
+    entries[1]!.note = "Confirmed";
+    entries[2]!.note = "  ";
+    entries[3]!.note = "Ask for Mona";
+    const tracker = buildTracker(orderDetail({ status: "PICKED_UP", fulfillmentType: "PICKUP", statusHistory: entries }));
+    expect(tracker.steps.map((step) => step.note)).toEqual([null, "Confirmed", null, "Ask for Mona", null]);
+    expect(visibleNote(null)).toBeNull();
+    expect(visibleNote(" hi ")).toBe("hi");
+  });
+
+  it("carries the cancellation note and the timeline stays newest first", () => {
+    const entries = history("PENDING", "CONFIRMED", "CANCELLED");
+    entries[2]!.note = "Out of stock";
+    const tracker = buildTracker(orderDetail({ status: "CANCELLED", statusHistory: entries, cancelledAt: null, cancelReason: null }));
+    expect(tracker.cancelled?.note).toBe("Out of stock");
+    expect(timeline(entries).map((entry) => entry.toStatus)).toEqual(["CANCELLED", "CONFIRMED", "PENDING"]);
+  });
+});
+
+describe("pickup address and refund helpers", () => {
+  it("prefers fullAddress, then address, then branchAddress, never inventing one", () => {
+    const branch = { id: "b", name: "B", address: "A", fullAddress: "Full", district: null, city: null, phone: null };
+    expect(pickupAddress({ branch, branchAddress: "legacy" })).toBe("Full");
+    expect(pickupAddress({ branch: { ...branch, fullAddress: null }, branchAddress: "legacy" })).toBe("A");
+    expect(pickupAddress({ branch: { ...branch, fullAddress: null, address: null }, branchAddress: "legacy" })).toBe("legacy");
+    expect(pickupAddress({ branch: null, branchAddress: "" })).toBeNull();
+  });
+
+  it("words APPROVED as not yet sent unless money was returned", () => {
+    expect(refundStatusInfo({ status: "APPROVED", moneyReturned: false }).label).toBe("Approved - refund not sent yet");
+    expect(refundStatusInfo({ status: "APPROVED", moneyReturned: true }).label).toBe("Refund sent");
+    expect(refundStatusInfo({ status: "REQUESTED", moneyReturned: false }).label).toBe("Under review");
+    expect(refundStatusInfo({ status: "UNKNOWN", moneyReturned: false }).label).toBe("Being verified");
+  });
+
+  it("maps conflict reasons to friendly messages", () => {
+    const error = new ApiError("x", 409, "CONFLICT", [], { reason: "REFUND_EXCEEDS_PAID" });
+    expect(refundActionError(error)).toMatch(/more than the amount you paid/);
   });
 });

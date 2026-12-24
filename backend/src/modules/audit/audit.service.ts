@@ -20,6 +20,19 @@ export class AuditService {
     }
   }
 
+  /**
+   * Like `log`, but for sensitive reads where the access must not happen unrecorded: a failed audit write fails the request
+   * (503) so the caller never discloses data it could not audit.
+   */
+  async logOrThrow(input: AuditLogInput): Promise<void> {
+    try {
+      await this.auditRepository.create(sanitizeInput(input));
+    } catch (error) {
+      logger.error(`Failed to write mandatory audit log ${input.module}/${input.action}`, error);
+      throw AppError.serviceUnavailable('The access could not be audited, so it was refused');
+    }
+  }
+
   async list(query: AuditListQueryInput): Promise<PaginatedAuditLogsResponse> {
     const { items, total } = await this.auditRepository.list({
       skip: (query.page - 1) * query.limit,

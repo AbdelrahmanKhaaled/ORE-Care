@@ -17,6 +17,7 @@ import type {
   OrderIdParamInput,
   OrderListQueryInput,
   UpdateOrderStatusBodyInput,
+  ConfirmOrderBodyInput,
 } from './orders.validation.js';
 
 export class OrdersController {
@@ -150,10 +151,11 @@ export class OrdersController {
   confirmOrder = async (req: Request, res: Response): Promise<void> => {
     const actor = this.requireActor(req);
     const params = getValidated<OrderIdParamInput>(req, 'params');
-    const result = await this.ordersService.confirmOrder(actor.id, params.id);
+    const body = getValidated<ConfirmOrderBodyInput>(req, 'body');
+    const result = await this.ordersService.confirmOrder(actor.id, params.id, body.note);
     await this.auditService.log({
       ...auditContextFromRequest(req),
-      ...orderStatusAuditEntry(result, OrderStatus.PENDING),
+      ...orderStatusAuditEntry(result, OrderStatus.PENDING, body.note),
     });
     sendSuccess(res, result, 'Order confirmed successfully', 200);
   };

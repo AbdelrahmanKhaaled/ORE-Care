@@ -23,6 +23,8 @@ export const PERMISSION_CODES = {
   "orders.view": "ORDERS_VIEW",
   "orders.update": "ORDERS_UPDATE_STATUS",
   "orders.cancel": "ORDERS_UPDATE_STATUS",
+  // Decrypting a customer's IBAN / e-wallet to pay a refund: explicit permission, every access audited.
+  "refunds.reveal_payout": "REFUNDS_REVEAL_PAYOUT",
   "inventory.view": "INVENTORY_VIEW",
   "users.view": "USERS_VIEW",
   "users.update": "USERS_UPDATE",

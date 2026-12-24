@@ -22,7 +22,7 @@ import { NotificationsService } from '@/modules/notifications/notifications.serv
 import { buildOrderStatusNotification, type OrderNotificationSubject } from '@/modules/orders/orders.notifications.js';
 
 import { createDeviceTokenModel, createFakeMessaging, type DeviceTokenRow } from '../../helpers/fake-push.js';
-import { addToCart, createInMemoryOrdersPrisma, seedBranchStock, seedProduct, seedUser } from '../orders/orders.test-helpers.js';
+import { addToCart, approveInErp, createInMemoryOrdersPrisma, seedBranchStock, seedProduct, seedUser } from '../orders/orders.test-helpers.js';
 
 const N = 'ORE-20261209-ABCD1234';
 const ETA = new Date(Date.UTC(2026, 11, 10, 15, 0, 0));
@@ -235,6 +235,7 @@ describe('Notification localization through the app (order lifecycle and FCM)', 
     const id = placed.body.data.id as string;
     expect((await request(app).put(`/api/orders/${id}/pickup`).set(auth(admin.token)).send({ branchId })).status).toBe(200);
     expect((await request(app).patch(`/api/orders/${id}/confirm`).set(auth(admin.token))).status).toBe(200);
+    approveInErp(db, id);
     for (const status of ['PREPARING', 'READY_FOR_PICKUP', 'PICKED_UP']) {
       expect((await request(app).patch(`/api/orders/${id}/status`).set(auth(admin.token)).send({ status })).status).toBe(200);
     }
@@ -337,7 +338,10 @@ describe('Notification localization for INBUCO order.confirmed / order.cancelled
 
     const res = await notify('order.confirmed', [{ orderId: id, orderNumber, branchId: 'inbuco-branch-1' }]);
 
-    expect(res.body).toMatchObject({ status: 'PROCESSED', results: [{ outcome: 'APPLIED', status: 'PREPARING' }] });
+    // The approval alone notifies nobody and moves nothing; the administrator's PREPARING transition notifies the customer.
+    expect(res.body).toMatchObject({ status: 'PROCESSED', results: [{ outcome: 'RECORDED', status: 'CONFIRMED' }] });
+    expect(lastStoredFor(customer.id)).toMatchObject({ title: expect.not.stringMatching(/prepared|تجهيز/) });
+    expect((await request(app).patch(`/api/orders/${id}/status`).set(auth(admin.token)).send({ status: 'PREPARING' })).status).toBe(200);
     expect(lastStoredFor(customer.id)).toMatchObject({ title, body: body(orderNumber) });
     expect(lastPushTo('device-1')).toMatchObject({
       notification: { title, body: body(orderNumber) },

@@ -193,6 +193,7 @@ enum LoyaltyTransactionType {
 
 model User {
   reviewedReturns ReturnRequest[] @relation("ReturnReviewer")
+  refundRequests RefundRequest[] @relation("RefundRequestOwner")
   accountDeletionRequests AccountDeletionRequest[]
   idempotencyRecords IdempotencyRecord[]
   id               String     @id @db.Char(36)
@@ -1192,6 +1193,7 @@ model Order {
   shipment Shipment?
   returnRequest ReturnRequest?
   refund Refund?
+  refundRequests RefundRequest[]
   id                    String          @id @db.Char(36)
   orderNumber           String          @unique(map: "uq_orders_order_number") @map("order_number") @db.VarChar(30)
   userId                String          @map("user_id") @db.Char(36)
@@ -1329,10 +1331,13 @@ model ErpOrderSubmission {
   /// `status` field of the latest INBUCO answer (PROCESSED / FAILED), when one was received.
   providerStatus String? @map("provider_status") @db.VarChar(40)
   acceptedAt DateTime? @map("accepted_at")
-  /// When INBUCO's order.confirmed notification was applied (order moved to PREPARING).
+  /// When INBUCO's order.confirmed notification (the ERP approval of the order) was recorded. It does NOT move the order:
+  /// an administrator performs CONFIRMED -> PREPARING manually, and only once this is set.
   erpConfirmedAt DateTime? @map("erp_confirmed_at")
   /// The invoice object of INBUCO's order.confirmed notification ({ id, number, date, total, vatAmount, qrCode }).
   erpInvoice Json? @map("erp_invoice")
+  /// `branchId` of INBUCO's order.confirmed approval, when it sent one.
+  erpApprovalBranchId String? @map("erp_approval_branch_id") @db.VarChar(191)
   /// When INBUCO's order.cancelled notification was applied, and its reason.
   erpCancelledAt DateTime? @map("erp_cancelled_at")
   erpCancelReason String? @map("erp_cancel_reason") @db.VarChar(500)
@@ -1485,6 +1490,95 @@ model Refund {
   @@map("refunds")
 }
 
+/// Post-delivery refund request lifecycle, separate from the order status and from return requests.
+/// REQUESTED -> APPROVED | REJECTED. APPROVED only means "accepted": no money has moved. APPROVED -> PROCESSING (a payout
+/// attempt is claimed) -> REFUNDED (money returned, evidence recorded) | FAILED (retryable) | UNKNOWN (reconcile, never blind retry).
+enum RefundRequestStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  PROCESSING
+  REFUNDED
+  FAILED
+  UNKNOWN
+}
+
+/// A customer's claim for a refund of items of a DELIVERED / PICKED_UP order (full or partial). An order may have several
+/// requests over time; the items and amount they claim can never exceed what was bought and paid (checked under a row lock).
+model RefundRequest {
+  id                String                 @id @db.Char(36)
+  orderId           String                 @map("order_id") @db.Char(36)
+  userId            String                 @map("user_id") @db.Char(36)
+  status            RefundRequestStatus    @default(REQUESTED)
+  reasonCode        ReturnReason?          @map("reason_code")
+  reason            String                 @db.VarChar(1000)
+  /// true when the request covers every unit of the order that was still refundable and the order had no earlier request.
+  isFullRefund      Boolean                @map("is_full_refund")
+  /// Sum of the claimed units x their unit price snapshots. Delivery / COD fees are not part of it (business decision pending).
+  requestedAmount   Decimal                @map("requested_amount") @db.Decimal(12, 2)
+  /// Set on approval: what the administrator accepted (<= requestedAmount and <= what is still refundable).
+  approvedAmount    Decimal?               @map("approved_amount") @db.Decimal(12, 2)
+  currency          String                 @db.Char(3)
+  paymentId         String?                @map("payment_id") @db.Char(36)
+  method            PaymentMethod
+  /// Latest customer-facing administrator note (approval / rejection / payout result).
+  reviewNote        String?                @map("review_note") @db.VarChar(500)
+  reviewedBy        String?                @map("reviewed_by") @db.Char(36)
+  reviewedAt        DateTime?              @map("reviewed_at")
+  payoutMethod      RefundPayoutMethod?    @map("payout_method")
+  /// Full IBAN / wallet id, cleared once the refund is REFUNDED. API output is masked.
+  payoutDestination String?                @map("payout_destination") @db.VarChar(255)
+  payoutMask        String?                @map("payout_mask") @db.VarChar(40)
+  payoutReference   String?                @map("payout_reference") @db.VarChar(191)
+  attempts          Int                    @default(0)
+  lastError         String?                @map("last_error") @db.VarChar(500)
+  processedBy       String?                @map("processed_by") @db.Char(36)
+  processedAt       DateTime?              @map("processed_at")
+  createdAt         DateTime               @default(now()) @map("created_at")
+  updatedAt         DateTime               @updatedAt @map("updated_at")
+  order             Order                  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  user              User                   @relation("RefundRequestOwner", fields: [userId], references: [id], onDelete: Restrict)
+  payment           Payment?               @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  items             RefundRequestItem[]
+  history           RefundRequestHistory[]
+
+  @@index([orderId, status], map: "idx_refund_requests_order")
+  @@index([userId, createdAt], map: "idx_refund_requests_user")
+  @@index([status, createdAt], map: "idx_refund_requests_status")
+  @@map("refund_requests")
+}
+
+model RefundRequestItem {
+  id              String        @id @db.Char(36)
+  refundRequestId String        @map("refund_request_id") @db.Char(36)
+  orderItemId     String        @map("order_item_id") @db.Char(36)
+  quantity        Int           @db.SmallInt
+  /// Snapshot of order_items.unit_price at request time.
+  unitPrice       Decimal       @map("unit_price") @db.Decimal(12, 2)
+  amount          Decimal       @db.Decimal(12, 2)
+  refundRequest   RefundRequest @relation(fields: [refundRequestId], references: [id], onDelete: Cascade)
+  orderItem       OrderItem     @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  @@unique([refundRequestId, orderItemId], map: "uq_refund_request_items_line")
+  @@index([orderItemId], map: "idx_refund_request_items_order_item")
+  @@map("refund_request_items")
+}
+
+/// Append-only audit trail of every refund-request transition; `note` is the customer-facing administrator note of that step.
+model RefundRequestHistory {
+  id              String               @id @db.Char(36)
+  refundRequestId String               @map("refund_request_id") @db.Char(36)
+  fromStatus      RefundRequestStatus? @map("from_status")
+  toStatus        RefundRequestStatus  @map("to_status")
+  note            String?              @db.VarChar(500)
+  changedBy       String?              @map("changed_by") @db.Char(36)
+  createdAt       DateTime             @default(now()) @map("created_at")
+  refundRequest   RefundRequest        @relation(fields: [refundRequestId], references: [id], onDelete: Cascade)
+
+  @@index([refundRequestId, createdAt], map: "idx_refund_request_history")
+  @@map("refund_request_history")
+}
+
 /// Customer deletion request. `open_user_id` equals user_id while the request is open (PENDING, BLOCKED_BY_ACTIVE_ORDERS,
 /// APPROVED) and is NULL once it is closed (CANCELLED, REJECTED, COMPLETED): its unique index allows one open request per
 /// user (MySQL has no partial unique indexes); a CHECK in the migration keeps it set exactly while `status` is open; open_user_id = user_id is maintained by the application.
@@ -1550,6 +1644,7 @@ model OrderItem {
   order         Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product       Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
   productReview ProductReview?
+  refundRequestItems RefundRequestItem[]
 
   @@index([orderId], map: "idx_order_items_order_id")
   @@index([productId], map: "idx_order_items_product_id")
@@ -1561,7 +1656,10 @@ model OrderStatusHistory {
   orderId    String       @map("order_id") @db.Char(36)
   fromStatus OrderStatus? @map("from_status")
   toStatus   OrderStatus  @map("to_status")
+  /// Customer-facing note: shown in tracking and sent in the notification of this transition.
   note       String?      @db.VarChar(255)
+  /// Operational text of system-driven transitions (INBUCO, courier, customer actions). Never serialized to customers.
+  internalNote String?    @map("internal_note") @db.VarChar(500)
   changedBy  String?      @map("changed_by") @db.Char(36)
   createdAt  DateTime     @default(now()) @map("created_at")
 
@@ -1640,6 +1738,7 @@ model Payment {
   order           Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
   collectedByUser User? @relation("PaymentCollector", fields: [collectedBy], references: [id], onDelete: SetNull)
   refunds         Refund[]
+  refundRequests  RefundRequest[]
 
   @@unique([provider, providerReference], map: "uq_payments_provider_ref")
   @@index([orderId], map: "idx_payments_order_id")

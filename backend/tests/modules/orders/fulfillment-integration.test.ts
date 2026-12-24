@@ -8,7 +8,7 @@ import { env } from '@/config/env.js';
 import type { PrismaClient } from '@/database/prisma.js';
 import type { InbucoOrderCreatedPayload } from '@/modules/integrations/inbuco.order-payload.js';
 import { OrderIntegrationService } from '@/modules/integrations/order-integration.service.js';
-import { addToCart, createInMemoryOrdersPrisma, seedAddress, seedBranchStock, seedProduct, seedUser } from './orders.test-helpers.js';
+import { addToCart, approveInErp, createInMemoryOrdersPrisma, seedAddress, seedBranchStock, seedProduct, seedUser } from './orders.test-helpers.js';
 
 describe('Fulfillment and ERP boundary', () => {
   let db: ReturnType<typeof createInMemoryOrdersPrisma>;
@@ -165,6 +165,7 @@ describe('Fulfillment and ERP boundary', () => {
     await confirm(body.data.id);
     expect(db.state.notifications.find((row) => row.title === 'Order confirmed')?.body).toContain('Main branch');
     expect((await status(body.data.id, 'OUT_FOR_DELIVERY')).status).toBe(409);
+    approveInErp(db, body.data.id);
     expect((await status(body.data.id, 'PREPARING')).status).toBe(200);
     expect((await status(body.data.id, 'READY_FOR_PICKUP')).status).toBe(200);
     const completed = await status(body.data.id, 'PICKED_UP'); expect(completed.status).toBe(200);

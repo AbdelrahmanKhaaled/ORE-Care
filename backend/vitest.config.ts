@@ -25,6 +25,8 @@ export default defineConfig({
       OTP_PROVIDER: 'mock',
       // Push stays disabled even when a developer's .env points at a real Firebase credential.
       FIREBASE_SERVICE_ACCOUNT_PATH: '',
+      // Deterministic test-only key (never a real secret).
+      PAYOUT_ENCRYPTION_KEYS: 'k1:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=',
     },
   },
 });

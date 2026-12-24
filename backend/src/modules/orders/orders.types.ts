@@ -86,8 +86,21 @@ export interface OrderCouponSnapshot {
 }
 
 export interface OrderDetailResponse {
-  pickup: { branchId: string; branchName: string; branchAddress: string; pickupCode: string;
+  pickup: {
+    branchId: string; branchName: string;
+    /** Address of the collection branch ('' only when the branch has none; never invented). Kept for existing clients. */
+    branchAddress: string;
+    /** Live INBUCO branch record: every part is null when missing. `fullAddress` joins address, district and city. */
+    branch: { id: string; name: string; address: string | null; fullAddress: string | null; district: string | null; city: string | null; phone: string | null };
+    pickupCode: string;
     estimatedReadyAt: Date | string | null; readyAt: Date | string | null; pickedUpAt: Date | string | null } | null;
+  /**
+   * INBUCO ERP approval of the order (INBUCO `order.confirmed`): PENDING until received, then APPROVED. An administrator can
+   * move a CONFIRMED order to PREPARING only once it is APPROVED; receiving it never moves the order. null before confirmation.
+   */
+  erpApproval: { status: 'PENDING' | 'APPROVED'; approvedAt: Date | string | null; invoiceNumber: string | null } | null;
+  /** A DELIVERED / PICKED_UP, paid order that still has units no refund request claims (see POST /orders/:id/refund-requests). */
+  canRequestRefund: boolean;
   erpStatus: { status: string; attempts: number; lastError: string | null; acceptedAt: Date | string | null;
     /** INBUCO's own answer to the latest submission (PROCESSED / FAILED / IGNORED), when one was received. */
     providerStatus: string | null;
@@ -260,7 +273,10 @@ export interface CreateOrderInput {
 
 export interface UpdateOrderStatusInput {
   status: OrderStatus;
+  /** Customer-facing: stored with the transition, shown in tracking and sent in the notification. */
   note?: string;
+  /** Operational text of a system-driven transition; stored for audit and never sent or shown to customers. */
+  internalNote?: string;
 }
 
 /** Staff view of the stored Logestechs quote; the raw provider response is not exposed to the browser. */

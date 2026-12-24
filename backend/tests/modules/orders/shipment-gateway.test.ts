@@ -86,6 +86,8 @@ describe('Logestechs shipment gateway', () => {
   const preparingDelivery = async () => {
     const id = await confirmedDelivery();
     await notify('order.confirmed', [{ orderId: id, orderNumber: order().orderNumber, branchId: 'inbuco-branch-1' }]);
+    expect(order().status).toBe('CONFIRMED'); // the ERP approval never moves the order
+    expect((await setStatus(id, 'PREPARING')).status).toBe(200); // the administrator does, once INBUCO approved
     expect(order().status).toBe('PREPARING');
     return id;
   };
@@ -126,6 +128,8 @@ describe('Logestechs shipment gateway', () => {
       expect(createCalls()).toHaveLength(0); // never before INBUCO's order.confirmed
       expect(order().status).toBe('CONFIRMED');
       await notify('order.confirmed', [{ orderId: id, orderNumber: order().orderNumber, branchId: 'inbuco-branch-1' }]);
+      expect(createCalls()).toHaveLength(0); // approval alone creates nothing and moves nothing
+      expect((await setStatus(id, 'PREPARING')).status).toBe(200); // the hand-off happens on the administrator's transition
       await settled();
       expect(createCalls()).toHaveLength(1);
       const [url, init] = createCalls()[0]!;
@@ -183,6 +187,7 @@ describe('Logestechs shipment gateway', () => {
       await request(app).put(`/api/orders/${body.data.id}/pickup`).set(auth(admin.token)).send({ branchId });
       await request(app).patch(`/api/orders/${body.data.id}/confirm`).set(auth(admin.token));
       await notify('order.confirmed', [{ orderId: body.data.id, orderNumber: order().orderNumber }]);
+      expect((await setStatus(body.data.id, 'PREPARING')).status).toBe(200);
       expect(order().status).toBe('PREPARING');
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(createCalls()).toHaveLength(0);

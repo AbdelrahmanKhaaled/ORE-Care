@@ -1,11 +1,15 @@
 import { api, unwrap } from "@/services/api";
 import type {
+  CreateRefundRequestInput,
   OrderDetail,
   OrderPage,
   OrderPreview,
   OrderReviewInput,
   OrderScope,
   PlaceOrderInput,
+  RefundPayoutInput,
+  RefundRequest,
+  RefundRequestList,
   ReorderResult,
 } from "@/types/order";
 
@@ -57,4 +61,22 @@ export async function requestReturn(id: string, reason: string): Promise<void> {
 
 export async function confirmReceipt(id: string): Promise<void> {
   await api.post(`/orders/${encodeURIComponent(id)}/received`);
+}
+
+/** `GET /orders/:id/refund-requests`: what can still be refunded and the order's refund requests. */
+export async function getRefundRequests(orderId: string): Promise<RefundRequestList> {
+  const response = await api.get(`/orders/${encodeURIComponent(orderId)}/refund-requests`);
+  return unwrap<RefundRequestList>(response.data);
+}
+
+/** `POST /orders/:id/refund-requests`. The same `idempotencyKey` is replayed safely by the server. */
+export async function createRefundRequest(orderId: string, input: CreateRefundRequestInput, idempotencyKey: string): Promise<RefundRequest> {
+  const response = await api.post(`/orders/${encodeURIComponent(orderId)}/refund-requests`, input, { headers: { "Idempotency-Key": idempotencyKey } });
+  return unwrap<RefundRequest>(response.data);
+}
+
+/** `PUT /orders/:id/refund-requests/:requestId/payout`: the destination is stored masked and never returned. */
+export async function saveRefundPayout(orderId: string, requestId: string, input: RefundPayoutInput): Promise<RefundRequest> {
+  const response = await api.put(`/orders/${encodeURIComponent(orderId)}/refund-requests/${encodeURIComponent(requestId)}/payout`, input);
+  return unwrap<RefundRequest>(response.data);
 }

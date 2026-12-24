@@ -23,10 +23,10 @@ export function createAuditRoutes(
    *     parameters:
    *       - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
    *       - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
-   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: Action, module, entity, actor name or email }
+   *       - { in: query, name: search, schema: { type: string, maxLength: 100 }, description: "Action, module, entity, actor name or email" }
    *       - { in: query, name: module, schema: { type: string }, description: "e.g. PRODUCTS, ORDERS" }
    *       - { in: query, name: action, schema: { type: string }, description: "e.g. PRODUCT_UPDATED" }
-   *       - { in: query, name: actor, schema: { type: string, format: uuid }, description: Acting admin id }
+   *       - { in: query, name: actor, schema: { type: string, format: uuid }, description: "Acting admin id" }
    *       - { in: query, name: from, schema: { type: string, format: date-time } }
    *       - { in: query, name: to, schema: { type: string, format: date-time } }
    *     responses:

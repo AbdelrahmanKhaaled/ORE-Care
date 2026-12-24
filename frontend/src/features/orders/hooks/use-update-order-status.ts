@@ -30,7 +30,8 @@ export function useUpdateOrderStatus() {
         queryClient.invalidateQueries({ queryKey: adminKeys.orders.detail(id) });
         queryClient.invalidateQueries({ queryKey: adminKeys.orders.all });
       }
-      toast.error(info.message);
+      // The ERP gate is explained by its own dialog (see OrderStatusActions), not a toast.
+      if (info.kind !== "erpApproval") toast.error(info.message);
     },
   });
 }

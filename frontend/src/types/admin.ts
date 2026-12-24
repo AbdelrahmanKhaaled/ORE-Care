@@ -247,9 +247,75 @@ export interface OrderItem {
   lineTotal: number;
 }
 
+export interface ErpApproval {
+  status: 'PENDING' | 'APPROVED';
+  approvedAt: string | null;
+  invoiceNumber: string | null;
+}
+
+export type RefundRequestStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'PROCESSING' | 'REFUNDED' | 'FAILED' | 'UNKNOWN';
+
+export interface RefundRequestItem {
+  orderItemId: string;
+  productName: string;
+  sizeLabel: string | null;
+  imageUrl: string | null;
+  quantity: number;
+  unitPrice: number;
+  amount: number;
+}
+
+export interface RefundRequestHistoryEntry {
+  fromStatus: RefundRequestStatus | null;
+  toStatus: RefundRequestStatus;
+  /** Customer-facing note of the step. */
+  note: string | null;
+  createdAt: string;
+  changedBy?: string | null;
+}
+
+/** Administrator view of a post-delivery refund request. */
+export interface RefundRequest {
+  id: string;
+  orderId: string;
+  status: RefundRequestStatus;
+  isFullRefund: boolean;
+  reasonCode: string | null;
+  reason: string;
+  requestedAmount: number;
+  approvedAmount: number | null;
+  currency: string;
+  method: string;
+  reviewNote: string | null;
+  moneyReturned: boolean;
+  awaitingPayoutDetails: boolean;
+  payoutMethod: 'IBAN' | 'EWALLET' | null;
+  /** Masked payout destination, e.g. "•••• 7519". The full value is never returned. */
+  payoutMask: string | null;
+  items: RefundRequestItem[];
+  history: RefundRequestHistoryEntry[];
+  createdAt: string;
+  reviewedAt: string | null;
+  processedAt: string | null;
+  attempts: number;
+  lastError: string | null;
+  payoutReference: string | null;
+  updatedAt?: string;
+  order?: { orderNumber: string; status: OrderStatus; fulfillmentType: 'DELIVERY' | 'PICKUP'; customerName: string; customerPhone: string; totalAmount: number };
+}
+
+export interface RefundRequestsResponse {
+  items: RefundRequest[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}
+
 export interface OrderDetail
   extends Omit<OrderSummary, 'itemCount' | 'customerName' | 'customerPhone' | 'paymentMethod' | 'paymentStatus'> {
-  pickup?: { branchId: string; branchName: string; branchAddress: string; pickupCode: string; estimatedReadyAt: string | null; readyAt: string | null; pickedUpAt: string | null } | null;
+  pickup?: { branchId: string; branchName: string; branchAddress: string; pickupCode: string; estimatedReadyAt: string | null; readyAt: string | null; pickedUpAt: string | null;
+    branch?: { id: string; name: string; address: string | null; fullAddress: string | null; district: string | null; city: string | null; phone: string | null } } | null;
+  /** INBUCO ERP approval of a confirmed order; null for PENDING / CANCELLED orders. CONFIRMED -> PREPARING is refused until APPROVED. */
+  erpApproval?: ErpApproval | null;
+  canRequestRefund?: boolean;
   erpStatus?: { status: string; attempts: number; lastError: string | null; acceptedAt?: string | null;
     /** INBUCO's own answer to the latest order.created submission (PROCESSED / FAILED / IGNORED). */
     providerStatus?: string | null;

@@ -11,7 +11,7 @@ import { CONTINUE_SHOPPING_HREF } from "@/features/cart/components/order-summary
 import { useOrder } from "@/features/checkout/hooks/use-checkout";
 import { PAYMENT_METHOD_LABELS, addressLine, orderAddressRegion } from "@/features/checkout/lib/checkout";
 import { formatPoints } from "@/features/loyalty/lib/loyalty";
-import { orderPath } from "@/features/orders/lib/orders";
+import { orderPath, pickupAddress } from "@/features/orders/lib/orders";
 import { formatCount, formatPrice } from "@/lib/format";
 import { formatPhoneForDisplay } from "@/lib/phone";
 import { isApiError } from "@/types/api-error";
@@ -136,6 +136,16 @@ function OrderSuccess({ order }: { order: OrderDetail }) {
               </span>
               <span className="break-words text-ink-soft">{addressLine(address)}</span>
               <span className="text-muted">{orderAddressRegion(address)}</span>
+            </dd>
+          </div>
+        ) : null}
+        {order.fulfillmentType === "PICKUP" && order.pickup ? (
+          <div className="flex flex-col gap-1 border-t border-dashed border-line-strong pt-3" data-testid="success-pickup">
+            <dt className="text-muted">Collect from</dt>
+            <dd className="flex flex-col gap-0.5 text-ink">
+              <span className="font-semibold">{order.pickup.branch?.name || order.pickup.branchName}</span>
+              <span className="break-words text-ink-soft">{pickupAddress(order.pickup) ?? "Branch address not available"}</span>
+              {order.pickup.branch?.phone ? <span className="text-muted">{formatPhoneForDisplay(order.pickup.branch.phone)}</span> : null}
             </dd>
           </div>
         ) : null}

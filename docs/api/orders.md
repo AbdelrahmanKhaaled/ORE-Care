@@ -33,8 +33,8 @@ Customer cart
 PENDING ──────────────► CANCELLED        (customer: POST /api/orders/:id/cancel; also from CONFIRMED / PREPARING)
     │  PATCH /:id/confirm  (admin; ERP submission, no further stock change)
     ▼
-CONFIRMED
-    │  PATCH /:id/status { "status": "PREPARING" }
+CONFIRMED   (stays CONFIRMED until INBUCO ERP approves the order AND an admin moves it: see "ERP approval gate")
+    │  PATCH /:id/status { "status": "PREPARING" }   (409 ERP_ORDER_APPROVAL_REQUIRED until erpApproval.status = APPROVED)
     ▼
 PREPARING
     │  PATCH /:id/status { "status": "OUT_FOR_DELIVERY" }
@@ -63,7 +63,40 @@ The existing Prisma enum `OrderStatus` is used as-is:
 
 There are no `PROCESSING` / `SHIPPED` values in the schema; `PREPARING` and `OUT_FOR_DELIVERY` fill those roles.
 
-Every transition is recorded in `OrderStatusHistory` (`fromStatus`, `toStatus`, `note`, `changedBy`).
+Every transition is recorded in `OrderStatusHistory` (`fromStatus`, `toStatus`, `note`, `internalNote`, `changedBy`, `createdAt`).
+
+### Status notes (customer-facing) and tracking history
+
+The admin `note` of a transition (`PATCH /:id/confirm`, `PATCH /:id/status`, `PATCH /admin/orders/:id/status`, including cancellation) is
+**customer-facing**: it is stored with exactly that transition, returned as `statusHistory[].note` (with `createdAt`, the transition time),
+and appended to the notification of that transition in every channel (stored text, push, realtime) as `Note from ORE Care: …` /
+`ملاحظة من ORE Care: …`, and sent as `data.note` (the key is absent when there is no note). Applies to every status: CONFIRMED, PREPARING,
+OUT_FOR_DELIVERY, DELIVERED, READY_FOR_PICKUP, PICKED_UP, CANCELLED (an admin cancellation only; the customer's own cancellation reason is
+shown in the timeline but is not echoed back as an "ORE CARE note"). Notes are per entry: a later note never replaces an earlier one. A missing,
+empty or whitespace-only note stores and sends nothing extra. Repeating a transition is a `409` (no second history row, no second notification;
+notifications are also de-duplicated per order and status).
+
+System-driven text (INBUCO cancellation reason, courier delivery confirmation, customer receipt confirmation, …) is stored in `internalNote`
+and is **never serialized** to any API response or notification. History rows written before this change keep their text in `note`.
+
+### ERP approval gate (CONFIRMED → PREPARING, delivery and pickup)
+
+* `PATCH /:id/confirm` still submits the order to INBUCO (`order.created`, unchanged). A successful submission is **not** an approval.
+* INBUCO's `order.confirmed` webhook (the only approval event the integration documents) now **only records** the approval on the order's ERP
+  submission (`erp_confirmed_at`, `erp_invoice`, `erp_approval_branch_id`). It never changes the order status and never notifies the customer.
+* `GET /orders/:id` exposes `erpApproval: { status: "PENDING" | "APPROVED", approvedAt, invoiceNumber } | null` (null while the order is PENDING or once CANCELLED).
+* `CONFIRMED → PREPARING` is refused for every caller (`/orders/:id/status`, `/admin/orders/:id/status`, any future endpoint: the check lives in
+  `OrdersService.updateOrderStatus`, under the order row lock) until the approval is recorded:
+
+```json
+{ "success": false, "code": "CONFLICT", "message": "This order has not been approved by INBUCO ERP yet. It can be moved to PREPARING after the ERP approval is received.",
+  "error": { "code": "CONFLICT", "details": { "reason": "ERP_ORDER_APPROVAL_REQUIRED", "code": "ERP_ORDER_APPROVAL_REQUIRED", "currentStatus": "CONFIRMED", "requestedStatus": "PREPARING" } } }
+```
+  The order, its history and notifications are untouched. After the approval the admin performs the transition manually; it then publishes the
+  internal `order.preparing` event (optional Logestechs shipment creation) exactly as before.
+* Duplicate deliveries of the webhook are idempotent (first approval time and invoice are kept); an approval that arrives while the order is still
+  PENDING (before the local confirmation commits) is persisted and honoured; for a CANCELLED order it is ignored; for an order that already moved on
+  it is recorded without moving anything backwards.
 
 ### Allowed admin transitions (`PATCH /:id/status`)
 
@@ -183,8 +216,12 @@ On success (single transaction): creates `Order` (PENDING), `OrderItem` snapshot
       }
     ],
     "statusHistory": [
-      { "fromStatus": null, "toStatus": "PENDING", "note": null, "createdAt": "2026-09-28T14:00:00.000Z" }
+      { "fromStatus": null, "toStatus": "PENDING", "note": null, "createdAt": "2026-09-28T14:00:00.000Z" },
+      { "fromStatus": "PENDING", "toStatus": "CONFIRMED", "note": "Thank you! We will call you before delivery", "createdAt": "2026-09-28T14:05:00.000Z" }
     ],
+    "erpApproval": { "status": "PENDING", "approvedAt": null, "invoiceNumber": null },
+    "canRequestRefund": false,
+    "pickup": null,
     "placedAt": "2026-09-28T14:00:00.000Z",
     "completedAt": null,
     "cancelledAt": null,
@@ -304,7 +341,8 @@ Authorization: Bearer <admin-jwt>
 
 ### 7.6 Confirm Order — Admin (`PATCH /api/orders/:id/confirm`)
 
-No body. Returns the updated order with `status: "CONFIRMED"`.
+Optional body `{ "note": "<=255 chars, customer-facing>" }`. Returns the updated order with `status: "CONFIRMED"`. The order stays `CONFIRMED` until
+INBUCO approves it and an administrator moves it to `PREPARING` (see "ERP approval gate").
 
 | Status | When |
 |---|---|
@@ -327,7 +365,7 @@ Content-Type: application/json
 | Field | Rules |
 |---|---|
 | `status` | Required; must be the next allowed status (section 3) |
-| `note` | Optional, 1–255 characters; stored in status history |
+| `note` | Optional, 1–255 characters; **customer-facing**: stored in status history, shown in tracking and sent in the notification |
 
 Side effects:
 - `OUT_FOR_DELIVERY` sets `OrderDelivery.dispatchedAt`.

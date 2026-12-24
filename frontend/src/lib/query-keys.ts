@@ -27,6 +27,11 @@ export const adminKeys = {
     detail: (id: string | null) => ["admin", "orders", "detail", id] as const,
   },
 
+  refundRequests: {
+    all: ["admin", "refund-requests"] as const,
+    list: (query: object) => ["admin", "refund-requests", "list", query] as const,
+  },
+
   inventory: {
     all: ["admin", "inventory"] as const,
     list: (query: object) => ["admin", "inventory", "list", query] as const,

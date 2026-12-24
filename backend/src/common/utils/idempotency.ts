@@ -10,6 +10,7 @@ export const IdempotencyScope = {
   ORDERS_CREATE: 'orders.create',
   ORDERS_CANCEL: 'orders.cancel',
   RETURNS_CREATE: 'returns.create',
+  REFUND_REQUESTS_CREATE: 'refund-requests.create',
 } as const;
 export type IdempotencyScope = (typeof IdempotencyScope)[keyof typeof IdempotencyScope];
 

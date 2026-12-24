@@ -73,7 +73,10 @@ export function OrdersView() {
         }
       />
 
-      <Link href="/orders/returns" className="w-fit text-sm font-semibold underline">Return Requests</Link>
+      <div className="flex flex-wrap gap-4">
+        <Link href="/orders/returns" className="w-fit text-sm font-semibold underline">Return Requests</Link>
+        <Link href="/orders/refunds" className="w-fit text-sm font-semibold underline">Refund Requests</Link>
+      </div>
       <div className="flex flex-wrap gap-2" aria-label="Fulfillment filter">
         {([undefined, "DELIVERY", "PICKUP"] as const).map((type) => <BrandButton key={type ?? "all"} size="sm"
           variant={fulfillmentType === type ? "primary" : "outline"} aria-pressed={fulfillmentType === type}

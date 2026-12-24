@@ -4,9 +4,9 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 
 import { ORDERS_PAGE_SIZE } from "@/features/orders/lib/orders";
 import { queryKeys } from "@/lib/query-keys";
-import { cancelOrder, getOrders, reorder, reviewOrder } from "@/services/order.service";
+import { cancelOrder, createRefundRequest, getRefundRequests, getOrders, reorder, reviewOrder, saveRefundPayout } from "@/services/order.service";
 import { useAuthStore } from "@/stores/auth.store";
-import type { OrderDetail, OrderReviewInput, OrderScope } from "@/types/order";
+import type { CreateRefundRequestInput, OrderDetail, OrderReviewInput, OrderScope, RefundPayoutInput } from "@/types/order";
 
 /** One page of the customer's own orders; the previous page stays visible while the next loads. */
 export function useOrders(scope: OrderScope, page: number) {
@@ -56,4 +56,42 @@ export function useReviewOrder(orderId: string) {
     (input) => reviewOrder(orderId, input),
     () => void client.invalidateQueries({ queryKey: queryKeys.catalog.all }),
   );
+}
+
+/** The order's refund requests and what is still refundable. Only fetched for received orders. */
+export function useRefundRequests(orderId: string, enabled: boolean) {
+  const authenticated = useAuthStore((state) => state.status === "authenticated");
+  return useQuery({
+    queryKey: queryKeys.customer.orderRefunds(orderId),
+    queryFn: () => getRefundRequests(orderId),
+    enabled: enabled && authenticated,
+  });
+}
+
+/** Refund changes also change `canRequestRefund` on the order, so both are refreshed. */
+function useRefreshRefunds(orderId: string) {
+  const client = useQueryClient();
+  return () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: queryKeys.customer.orderRefunds(orderId) }),
+      client.invalidateQueries({ queryKey: queryKeys.customer.order(orderId) }),
+    ]);
+}
+
+/** `idempotencyKey` is generated per attempt by the caller and reused when the same attempt is retried. */
+export function useCreateRefundRequest(orderId: string) {
+  const refresh = useRefreshRefunds(orderId);
+  return useMutation({
+    mutationFn: ({ input, idempotencyKey }: { input: CreateRefundRequestInput; idempotencyKey: string }) =>
+      createRefundRequest(orderId, input, idempotencyKey),
+    onSuccess: () => refresh(),
+  });
+}
+
+export function useSaveRefundPayout(orderId: string, requestId: string) {
+  const refresh = useRefreshRefunds(orderId);
+  return useMutation({
+    mutationFn: (input: RefundPayoutInput) => saveRefundPayout(orderId, requestId, input),
+    onSuccess: () => refresh(),
+  });
 }

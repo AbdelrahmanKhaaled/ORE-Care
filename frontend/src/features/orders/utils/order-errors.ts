@@ -1,6 +1,6 @@
-import { isApiError } from "@/types/api-error";
+import { apiErrorReason, isApiError } from "@/types/api-error";
 
-export type OrderErrorKind = "session" | "forbidden" | "notFound" | "stock" | "stale" | "transition" | "validation" | "unknown";
+export type OrderErrorKind = "session" | "forbidden" | "notFound" | "stock" | "stale" | "erpApproval" | "transition" | "validation" | "unknown";
 
 export interface OrderErrorInfo {
   kind: OrderErrorKind;
@@ -24,6 +24,13 @@ export function describeOrderUpdateError(error: unknown): OrderErrorInfo {
     case 404:
       return { kind: "notFound", message: "This order no longer exists.", refresh: true };
     case 409: {
+      if (apiErrorReason(error) === "ERP_ORDER_APPROVAL_REQUIRED") {
+        return {
+          kind: "erpApproval",
+          message: "This order has not yet been approved in INBUCO ERP.",
+          refresh: true,
+        };
+      }
       const lower = serverMessage.toLowerCase();
       if (lower.includes("insufficient stock")) {
         return {

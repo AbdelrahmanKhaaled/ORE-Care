@@ -84,6 +84,8 @@ export function useRealtimeNotifications() {
       void client.invalidateQueries({ queryKey: queryKeys.customer.notificationLists() });
 
       const { notification } = payload;
+      // Order and refund-request notifications change the order page (status notes, refund status).
+      if (notification.type === "ORDER_STATUS") void client.invalidateQueries({ queryKey: queryKeys.customer.orders() });
       const href = notificationHref(notification);
       toast.info(notification.title, {
         description: notification.message,

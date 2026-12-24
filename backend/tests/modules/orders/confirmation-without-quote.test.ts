@@ -17,7 +17,7 @@ import type { PrismaClient } from '@/database/prisma.js';
 import type { InbucoOrderCreatedPayload } from '@/modules/integrations/inbuco.order-payload.js';
 import { OrderIntegrationService } from '@/modules/integrations/order-integration.service.js';
 
-import { addToCart, createInMemoryOrdersPrisma, seedAddress, seedProduct, seedUser } from './orders.test-helpers.js';
+import { addToCart, approveInErp, createInMemoryOrdersPrisma, seedAddress, seedProduct, seedUser } from './orders.test-helpers.js';
 
 describe('Order confirmation without a shipping quote', () => {
   let db: ReturnType<typeof createInMemoryOrdersPrisma>;
@@ -181,6 +181,7 @@ describe('Order confirmation without a shipping quote', () => {
     cartOf('100.00');
     const { body } = await place();
     expect((await confirm(body.data.id)).status).toBe(200);
+    approveInErp(db, body.data.id);
     expect((await setStatus(body.data.id, 'PREPARING')).status).toBe(200);
     const dispatched = await setStatus(body.data.id, 'OUT_FOR_DELIVERY');
     expect(dispatched.status).toBe(200);

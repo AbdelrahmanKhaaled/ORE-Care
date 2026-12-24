@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { CreditCardIcon, MailIcon, MapPinIcon, PhoneIcon, StickyNoteIcon, UserIcon, type LucideIcon } from "lucide-react";
+import { CreditCardIcon, ShieldCheckIcon, MailIcon, MapPinIcon, PhoneIcon, StickyNoteIcon, UserIcon, type LucideIcon } from "lucide-react";
 import { CardHeading, SurfaceCard } from "@/design-system/components/cards";
 import { formatDate, formatMoney, formatTime } from "@/lib/format";
 import type { OrderDetail } from "@/types/admin";
 import { formatAddressLine } from "../utils/order-query";
-import { PaymentMethodLabel, PaymentStatusBadge } from "./order-badges";
+import { ErpApprovalBadge, PaymentMethodLabel, PaymentStatusBadge } from "./order-badges";
 
 function InfoRow({ icon: Icon, label, children }: { icon?: LucideIcon; label: string; children: ReactNode }) {
   return (
@@ -131,6 +131,32 @@ export function OrderNotesCard({ order }: { order: OrderDetail }) {
           </p>
         </div>
       ) : null}
+    </SurfaceCard>
+  );
+}
+
+/** INBUCO ERP approval of the order; only rendered for orders that have one (not PENDING / CANCELLED). */
+export function OrderErpApprovalCard({ approval }: { approval: NonNullable<OrderDetail["erpApproval"]> }) {
+  return (
+    <SurfaceCard className="flex flex-col gap-4">
+      <CardHeading icon={ShieldCheckIcon} title="ERP approval" description="INBUCO ERP" />
+      <dl className="flex flex-col gap-2.5">
+        <InfoRow label="Status">
+          <ErpApprovalBadge status={approval.status} />
+        </InfoRow>
+        {approval.status === "APPROVED" ? (
+          <>
+            <InfoRow label="Approved at">
+              {approval.approvedAt ? `${formatDate(approval.approvedAt)} · ${formatTime(approval.approvedAt)}` : "—"}
+            </InfoRow>
+            <InfoRow label="Invoice number">{approval.invoiceNumber ?? "—"}</InfoRow>
+          </>
+        ) : (
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            The order stays Confirmed until INBUCO approves it. Move it to Preparing yourself once approval arrives; it is never advanced automatically.
+          </p>
+        )}
+      </dl>
     </SurfaceCard>
   );
 }

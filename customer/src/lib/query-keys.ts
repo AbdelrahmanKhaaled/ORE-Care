@@ -24,6 +24,8 @@ export const queryKeys = {
     orders: () => ["customer", "orders"] as const,
     orderList: (scope: OrderScope, page: number) => ["customer", "orders", "list", scope, page] as const,
     order: (id: string) => ["customer", "orders", "detail", id] as const,
+    /** Under `orders()` so an order status event refreshes it too. */
+    orderRefunds: (id: string) => ["customer", "orders", "refunds", id] as const,
     skinProfile: () => ["customer", "skin-profile"] as const,
     /** Prefix of every analysis list and detail key. */
     skinAnalyses: () => ["customer", "skin-analysis"] as const,

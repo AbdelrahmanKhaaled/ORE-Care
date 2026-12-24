@@ -18,6 +18,7 @@ import {
   seedAddress,
   seedUser,
   seedProduct,
+  approveInErp,
 } from '../orders/orders.test-helpers.js';
 
 describe('Loyalty points', () => {
@@ -53,6 +54,7 @@ describe('Loyalty points', () => {
 
   const deliver = async (orderId: string) => {
     await request(app).patch(`/api/orders/${orderId}/confirm`).set(auth(admin.token)).expect(200);
+    approveInErp(db, orderId);
     await advance(orderId, 'PREPARING').expect(200);
     await advance(orderId, 'OUT_FOR_DELIVERY').expect(200);
     const res = await advance(orderId, 'DELIVERED');
@@ -87,6 +89,7 @@ describe('Loyalty points', () => {
       expect(balanceOf(customer.id)).toBe(0);
 
       await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token)).expect(200);
+      approveInErp(db, order.id);
       await advance(order.id, 'PREPARING').expect(200);
       await advance(order.id, 'OUT_FOR_DELIVERY').expect(200);
       expect(balanceOf(customer.id)).toBe(0);
@@ -173,6 +176,7 @@ describe('Loyalty points', () => {
     it('rolls the award back with the delivery when a later write fails', async () => {
       const order = await orderFor('100.00');
       await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token)).expect(200);
+      approveInErp(db, order.id);
       await advance(order.id, 'PREPARING').expect(200);
       await advance(order.id, 'OUT_FOR_DELIVERY').expect(200);
 

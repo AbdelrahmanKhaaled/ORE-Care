@@ -15,11 +15,13 @@ import { useOrder } from "@/features/checkout/hooks/use-checkout";
 import { PAYMENT_METHOD_LABELS, addressLine, orderAddressRegion } from "@/features/checkout/lib/checkout";
 import { formatPoints, formatPointsDelta } from "@/features/loyalty/lib/loyalty";
 import { RequestReturn } from "./request-return";
+import { RefundRequests } from "./refund-requests";
 import { ConfirmReceipt } from "./confirm-receipt";
 import { CancelOrder } from "@/features/orders/components/cancel-order";
 import { OrderHistory, OrderTracker } from "@/features/orders/components/order-tracker";
 import { OrderItemReview, OrderReviewCard, RateOrder } from "@/features/orders/components/rate-order";
 import { ReorderButton } from "@/features/orders/components/reorder-button";
+import { RTL_FONT, startsRtl } from "@/features/orders/components/user-text";
 import {
   ORDERS_PATH,
   ORDER_STATUS,
@@ -28,6 +30,7 @@ import {
   buildTracker,
   formatOrderDate,
   formatOrderDateTime,
+  pickupAddress,
 } from "@/features/orders/lib/orders";
 import { formatCount, formatPrice } from "@/lib/format";
 import { formatPhoneForDisplay } from "@/lib/phone";
@@ -66,6 +69,21 @@ function InfoRow({ icon: Icon, title, children }: { icon: typeof MapPin; title: 
         <div className="text-sm break-words text-muted">{children}</div>
       </div>
     </div>
+  );
+}
+
+export function PickupDetails({ pickup }: { pickup: NonNullable<OrderDetail["pickup"]> }) {
+  const address = pickupAddress(pickup);
+  const phone = pickup.branch?.phone;
+  const branchName = pickup.branch?.name || pickup.branchName || "";
+  return (
+    <>
+      <p dir="auto" className={cn("font-bold break-words", startsRtl(branchName) && RTL_FONT)}>{branchName}</p>
+      {address ? <p dir="auto" className={cn("break-words", startsRtl(address) && RTL_FONT)} data-testid="pickup-branch-address">{address}</p> : <p className="text-muted" data-testid="pickup-branch-address">Branch address not available</p>}
+      {phone ? <p>Branch phone: <span className="whitespace-nowrap">{formatPhoneForDisplay(phone)}</span></p> : null}
+      <p>Collection code: {pickup.pickupCode}</p>
+      {pickup.estimatedReadyAt ? <p>Expected ready: {formatOrderDateTime(pickup.estimatedReadyAt)}</p> : null}
+    </>
   );
 }
 
@@ -180,11 +198,9 @@ function OrderDetailContent({ order }: { order: OrderDetail }) {
           </Panel>
 
           {order.fulfillmentType === "PICKUP" ? <Panel title="Pickup information" id="pickup-information-heading">
-            {order.pickup ? <><p className="font-bold">{order.pickup.branchName}</p><p>{order.pickup.branchAddress}</p>
-              <p>Collection code: {order.pickup.pickupCode}</p>
-              {order.pickup.estimatedReadyAt ? <p>Expected ready: {formatOrderDateTime(order.pickup.estimatedReadyAt)}</p> : null}</>
-              : <p>Our team will confirm your collection branch shortly.</p>}
+            {order.pickup ? <PickupDetails pickup={order.pickup} /> : <p>Our team will confirm your collection branch shortly.</p>}
           </Panel> : null}
+          <RefundRequests order={order} />
           <RequestReturn order={order} />
           <ConfirmReceipt order={order} />
           <Panel title="Items ordered" id="order-items-heading">

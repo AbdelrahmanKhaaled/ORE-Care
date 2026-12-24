@@ -94,6 +94,7 @@ export const PERMISSION_CATALOG: readonly CatalogModule[] = [
     permissions: [
       { code: 'ORDERS_VIEW', name: 'View Orders', description: 'List and read orders' },
       { code: 'ORDERS_UPDATE_STATUS', name: 'Update Order Status', description: 'Move an order to the next status' },
+      { code: 'REFUNDS_REVEAL_PAYOUT', name: 'Reveal Refund Payout Destination', description: 'See the customer IBAN / e-wallet of a refund to pay it out (every access is audited)' },
     ],
   },
   {
@@ -222,6 +223,7 @@ export const PermissionCode = {
   BANNERS_DELETE: 'BANNERS_DELETE',
   ORDERS_VIEW: 'ORDERS_VIEW',
   ORDERS_UPDATE_STATUS: 'ORDERS_UPDATE_STATUS',
+  REFUNDS_REVEAL_PAYOUT: 'REFUNDS_REVEAL_PAYOUT',
   CARTS_VIEW: 'CARTS_VIEW',
   COUPONS_VIEW: 'COUPONS_VIEW',
   COUPONS_CREATE: 'COUPONS_CREATE',

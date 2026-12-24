@@ -1,7 +1,8 @@
 import { Check, X } from "lucide-react";
 
-import { ORDER_STATUS, type Tracker, formatOrderDateTime, timeline } from "@/features/orders/lib/orders";
+import { ORDER_STATUS, type Tracker, formatOrderDateTime, timeline, visibleNote } from "@/features/orders/lib/orders";
 import { cn } from "@/lib/utils";
+import { LabelledUserText } from "@/features/orders/components/user-text";
 import type { OrderStatusHistoryEntry } from "@/types/order";
 
 const STATE_TEXT = { complete: "completed", current: "current step", upcoming: "not reached yet" } as const;
@@ -65,12 +66,20 @@ export function OrderTracker({ tracker }: { tracker: Tracker }) {
   );
 }
 
+/** The customer-facing note of one status; renders nothing when empty. Text is escaped by React and wraps (long words, RTL). */
+export function StatusNote({ note }: { note: string | null | undefined }) {
+  const text = visibleNote(note);
+  if (!text) return null;
+  return <LabelledUserText label="Note from ORE Care:" text={text} testId="status-note" className="text-ink-soft" labelClassName="font-semibold text-ink" />;
+}
+
+/** Status history, newest first: each entry shows its label, its transition time and its OWN note. */
 export function OrderHistory({ history }: { history: OrderStatusHistoryEntry[] }) {
   const entries = timeline(history);
   return (
     <ol aria-label="Status history" className="flex flex-col">
       {entries.map((entry, index) => (
-        <li key={`${entry.toStatus}-${entry.createdAt}`} className="relative flex gap-3 pb-5 last:pb-0">
+        <li key={`${entry.toStatus}-${entry.createdAt}-${index}`} className="relative flex gap-3 pb-5 last:pb-0">
           {index < entries.length - 1 ? (
             <span aria-hidden="true" className="absolute top-4 bottom-0 left-[0.3125rem] w-px bg-line-strong" />
           ) : null}
@@ -86,7 +95,7 @@ export function OrderHistory({ history }: { history: OrderStatusHistoryEntry[] }
             <p className="text-xs text-muted">
               <time dateTime={entry.createdAt}>{formatOrderDateTime(entry.createdAt)}</time>
             </p>
-            {entry.note ? <p className="text-sm break-words text-ink-soft">{entry.note}</p> : null}
+            <StatusNote note={entry.note} />
           </div>
         </li>
       ))}

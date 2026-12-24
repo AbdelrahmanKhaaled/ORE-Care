@@ -144,6 +144,8 @@ The response is `200` with the updated notification. If the notification is alre
 
 ### Language of notification text
 
+Every order-status notification (CONFIRMED … CANCELLED) ends with the customer-facing admin note of that transition when one was entered (`Note from ORE Care: …` / `ملاحظة من ORE Care: …`) and carries it as `data.note` (absent without a note). Refund-request notifications (`REFUND_REQUEST_*`, see [refund-requests.md](refund-requests.md)) do the same and put the request status in `data.refundStatus` (never `data.status`).
+
 Order notification titles and bodies are stored and pushed in the recipient's `preferredLanguage` (`PATCH /users/me`): Arabic for `"ar"`, English for `"en"` and for any missing, null or unsupported value. All texts live in `backend/src/modules/notifications/notification-templates.ts`. Only the title and body are translated; `data` is identical in both languages. INBUCO order.confirmed / order.cancelled notifications use the same mechanism.
 
 ### FCM `data` payload (push)

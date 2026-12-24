@@ -72,11 +72,102 @@ export interface OrderItem extends OrderPreviewItem {
   review?: OrderReview | null;
 }
 
+/**
+ * One status transition. `note` is the customer-facing note the admin entered with THIS transition
+ * (internal/system notes are never returned); null or empty when there is none. Notes belong to their
+ * own entry and are never merged into or replaced by later transitions.
+ */
 export interface OrderStatusHistoryEntry {
   fromStatus: OrderStatus | null;
   toStatus: OrderStatus;
   note: string | null;
+  /** When the transition happened. */
   createdAt: string;
+}
+
+/** Pickup branch as returned by `GET /orders/:id` (`pickup.branch`). Never invented: `address` may be null. */
+export interface PickupBranch {
+  id: string;
+  name: string;
+  address: string | null;
+  fullAddress: string | null;
+  district: string | null;
+  city: string | null;
+  phone: string | null;
+}
+
+export type RefundReasonCode = "CHANGE_OF_MIND" | "DEFECTIVE" | "DAMAGED" | "WRONG_ITEM";
+export type RefundRequestStatus = "REQUESTED" | "APPROVED" | "REJECTED" | "PROCESSING" | "REFUNDED" | "FAILED" | "UNKNOWN";
+export type RefundPayoutMethod = "IBAN" | "EWALLET";
+
+export interface RefundEligibilityItem {
+  orderItemId: string;
+  productName: string;
+  sizeLabel: string | null;
+  imageUrl: string | null;
+  unitPrice: number;
+  quantity: number;
+  claimedQuantity: number;
+  availableQuantity: number;
+}
+
+export interface RefundEligibility {
+  eligible: boolean;
+  reason: string | null;
+  currency: string;
+  paidAmount: number;
+  refundableAmount: number;
+  items: RefundEligibilityItem[];
+}
+
+export interface RefundRequestHistoryEntry {
+  fromStatus: RefundRequestStatus | null;
+  toStatus: RefundRequestStatus;
+  /** Customer-facing note of this step. */
+  note: string | null;
+  createdAt: string;
+}
+
+/** Customer view of a refund request (`docs/api/refund-requests.md`). Never contains the payout destination. */
+export interface RefundRequest {
+  id: string;
+  orderId: string;
+  status: RefundRequestStatus;
+  isFullRefund: boolean;
+  reasonCode: RefundReasonCode | null;
+  reason: string;
+  requestedAmount: number;
+  approvedAmount: number | null;
+  currency: string;
+  method: string;
+  reviewNote: string | null;
+  /** True only once the money was actually paid back (REFUNDED). APPROVED does not mean this. */
+  moneyReturned: boolean;
+  awaitingPayoutDetails: boolean;
+  payoutMethod: RefundPayoutMethod | null;
+  payoutMask: string | null;
+  items: { orderItemId: string; productName: string; sizeLabel: string | null; imageUrl: string | null; quantity: number; unitPrice: number; amount: number }[];
+  history: RefundRequestHistoryEntry[];
+  createdAt: string;
+  reviewedAt: string | null;
+  processedAt: string | null;
+}
+
+/** `GET /orders/:id/refund-requests` */
+export interface RefundRequestList {
+  eligibility: RefundEligibility;
+  requests: RefundRequest[];
+}
+
+export interface CreateRefundRequestInput {
+  items: { orderItemId: string; quantity: number }[];
+  reasonCode?: RefundReasonCode;
+  reason: string;
+}
+
+export interface RefundPayoutInput {
+  payoutMethod: RefundPayoutMethod;
+  destination: string;
 }
 
 export interface OrderReview {
@@ -86,11 +177,13 @@ export interface OrderReview {
 }
 
 export interface OrderDetail {
-  pickup?: { branchId: string; branchName: string; branchAddress: string; pickupCode: string; estimatedReadyAt: string | null; readyAt: string | null; pickedUpAt: string | null } | null;
+  pickup?: { branchId: string; branchName: string; /** '' when unknown; kept for compatibility, prefer `branch`. */ branchAddress: string; branch?: PickupBranch | null; pickupCode: string; estimatedReadyAt: string | null; readyAt: string | null; pickedUpAt: string | null } | null;
   erpStatus?: { status: string; attempts: number; lastError: string | null } | null;
   shipment?: { id: string; provider: string; externalId: string | null; barcode: string | null; invoice: string | null; providerStatus: string | null; operationStatus: string; cost: number | null; cod: number | null; trackingUrl: string | null } | null;
   returnRequest?: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: string } | null;
   canRequestReturn?: boolean;
+  /** Decided by the backend (DELIVERED / PICKED_UP, paid, something left to refund). */
+  canRequestRefund?: boolean;
 
   id: string;
   orderNumber: string;

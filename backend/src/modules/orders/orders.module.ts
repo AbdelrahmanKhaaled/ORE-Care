@@ -23,6 +23,9 @@ import { OrderIntegrationService, type OrderIntegration } from '../integrations/
 import { ReturnsRepository } from '../returns/returns.repository.js';
 import { ReturnsService } from '../returns/returns.service.js';
 import { createReturnsRoutes } from '../returns/returns.routes.js';
+import { RefundRequestsRepository } from '../refund-requests/refund-requests.repository.js';
+import { RefundRequestsService } from '../refund-requests/refund-requests.service.js';
+import { createRefundRequestsRoutes } from '../refund-requests/refund-requests.routes.js';
 import { AppError } from '../../common/errors/AppError.js';
 import { describeLogestechsError, LogestechsClient } from '../integrations/logestechs.client.js';
 import { ShipmentService } from '../integrations/shipment.service.js';
@@ -32,6 +35,7 @@ import { createIntegrationOpsRoutes } from '../integrations/integration-ops.rout
 import { createShippingRoutes } from '../integrations/shipping.routes.js';
 import { createSettingsModule } from '../settings/settings.module.js';
 import type { ShippingPricer } from '../settings/shipping-pricing.js';
+import type { OrderEventBus } from './order-events.js';
 import { OrdersRepository } from './orders.repository.js';
 import { createOrdersRoutes } from './orders.routes.js';
 import { type OrderReviewWriter, OrdersService, type ReorderCart } from './orders.service.js';
@@ -56,6 +60,8 @@ export interface OrdersModuleDependencies {
   idempotencyRequired?: boolean;
   /** Shipping pricing; defaults to the admin-editable shipping settings stored in `app_settings`. */
   shippingPricer?: ShippingPricer;
+  /** Receives `order.preparing` when an administrator moves an order to PREPARING. */
+  events?: OrderEventBus;
 }
 
 export interface OrdersModule {
@@ -83,6 +89,7 @@ export function createOrdersModule({
   shippingClient,
   idempotencyRequired = false,
   shippingPricer,
+  events,
 }: OrdersModuleDependencies): OrdersModule {
   const repository = new OrdersRepository(database);
   const inventory = inventoryService ?? new InventoryService(new InventoryRepository(database));
@@ -100,7 +107,7 @@ export function createOrdersModule({
   const shipments = new ShipmentService(database, shipping);
   const shippingPricing = shippingPricer ?? createSettingsModule({ database, auditService }).shippingSettings;
   const service = new OrdersService(repository, inventory, loyalty, coupons, notifications, reviews, cart, provider, shipments,
-    shippingPricing);
+    shippingPricing, events);
   shipments.attachOrders(service);
   const audit = auditService ?? createAuditModule(database).service;
   const controller = new OrdersController(service, audit, idempotencyRequired);
@@ -114,6 +121,7 @@ export function createOrdersModule({
   }, notifications);
   // These routes have their own auth and permission guards.
   router.use(createReturnsRoutes(returns, auth, permit, audit));
+  router.use(createRefundRequestsRoutes(new RefundRequestsService(new RefundRequestsRepository(database), notifications), auth, permit, audit));
   router.use(createShippingRoutes(shipping, new ShippingQuoteService(database, shipping), shipments, service, audit, auth, permit));
   router.use(createIntegrationOpsRoutes(new IntegrationReconciliationService(database, new AuditRepository(database)), auth, permit));
 

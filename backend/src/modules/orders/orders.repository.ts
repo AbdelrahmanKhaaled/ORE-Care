@@ -141,10 +141,12 @@ export const orderDetailSelect = {
     select: { fromStatus: true, toStatus: true, note: true, createdAt: true },
   },
   orderReview: { select: { rating: true, comment: true, createdAt: true } },
-  pickup: true,
+  /** The live branch row supplies the address when the stored snapshot is empty or outdated (no data is invented). */
+  pickup: { include: { branch: { select: { id: true, name: true, addressLine: true, district: true, city: true, phone: true } } } },
   erpSubmission: true,
   shipment: true,
   returnRequest: true,
+  refundRequests: { select: { status: true, items: { select: { orderItemId: true, quantity: true } } } },
 } satisfies Prisma.OrderSelect;
 
 export type OrderDetail = Prisma.OrderGetPayload<{ select: typeof orderDetailSelect }>;
@@ -359,8 +361,9 @@ export class OrdersRepository {
   }
 
   /** Stores INBUCO's order.confirmed data on the order's ERP submission (created if the row is missing). */
-  async recordErpConfirmation(orderId: string, data: { confirmedAt: Date; invoice: Prisma.InputJsonValue | null }, db: OrdersDbClient): Promise<void> {
-    const fields = { erpConfirmedAt: data.confirmedAt, ...(data.invoice !== null && { erpInvoice: data.invoice }) };
+  async recordErpConfirmation(orderId: string, data: { confirmedAt: Date; invoice: Prisma.InputJsonValue | null; branchId?: string | null }, db: OrdersDbClient): Promise<void> {
+    const fields = { erpConfirmedAt: data.confirmedAt, ...(data.invoice !== null && { erpInvoice: data.invoice }),
+      ...(data.branchId ? { erpApprovalBranchId: data.branchId.slice(0, 191) } : {}) };
     await db.erpOrderSubmission.upsert({ where: { orderId }, create: { orderId, status: 'SUCCEEDED', ...fields }, update: fields });
   }
 

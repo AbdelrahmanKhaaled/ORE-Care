@@ -17,6 +17,9 @@ interface State {
   returns: Row[];
   returnHistory: Row[];
   refunds: Row[];
+  refundRequests: Row[];
+  refundRequestItems: Row[];
+  refundRequestHistory: Row[];
   loyaltyAccounts: Row[];
   loyaltyTransactions: Row[];
   users: Row[];
@@ -50,7 +53,8 @@ const fieldRef = (name: string) => ({ modelName: 'Coupon', name });
 const isFieldRef = (value: unknown): value is { name: string } =>
   typeof value === 'object' && value !== null && 'modelName' in value && 'name' in value;
 
-const comparable = (value: unknown) => (value instanceof Date ? value.getTime() : Number(value));
+const comparable = (value: unknown): number | string =>
+  value instanceof Date ? value.getTime() : typeof value === 'string' && Number.isNaN(Number(value)) ? value : Number(value);
 const sameValue = (a: unknown, b: unknown) =>
   a instanceof Date || b instanceof Date ? comparable(a) === comparable(b) : (a ?? null) === (b ?? null);
 
@@ -127,7 +131,7 @@ const uniqueViolation = (constraint: string) =>
 
 export function createInMemoryOrdersPrisma() {
   const state: State = {
-    branches: [], pickups: [], erpSubmissions: [], webhookEvents: [], shipments: [], returns: [], returnHistory: [], refunds: [],
+    branches: [], pickups: [], erpSubmissions: [], webhookEvents: [], shipments: [], returns: [], returnHistory: [], refunds: [], refundRequests: [], refundRequestItems: [], refundRequestHistory: [],
     loyaltyAccounts: [],
     loyaltyTransactions: [],
     users: [],
@@ -234,7 +238,16 @@ export function createInMemoryOrdersPrisma() {
     couponId: null,
     couponCode: null,
     ...order,
-    pickup: state.pickups.find((entry) => entry.orderId === order.id) ?? null,
+    pickup: (() => {
+      const pickup = state.pickups.find((entry) => entry.orderId === order.id);
+      if (!pickup) return null;
+      const branch = state.branches.find((b) => b.id === pickup.branchId);
+      return { ...pickup, branch: branch ? { id: branch.id, name: branch.name, addressLine: branch.addressLine ?? null, district: branch.district ?? null,
+        city: branch.city ?? null, phone: branch.phone ?? null } : null };
+    })(),
+    refundRequests: state.refundRequests.filter((r) => r.orderId === order.id).map((r) => ({
+      id: r.id, status: r.status, requestedAmount: r.requestedAmount, approvedAmount: r.approvedAmount ?? null,
+      items: state.refundRequestItems.filter((i) => i.refundRequestId === r.id).map((i) => ({ orderItemId: i.orderItemId, quantity: i.quantity })) })),
     erpSubmission: state.erpSubmissions.find((entry) => entry.orderId === order.id) ?? null,
     shipment: state.shipments.find((entry) => entry.orderId === order.id) ?? null,
     returnRequest: state.returns.find((entry) => entry.orderId === order.id) ?? null,
@@ -267,7 +280,7 @@ export function createInMemoryOrdersPrisma() {
     statusHistory: state.statusHistory
       .filter((h) => h.orderId === order.id)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((h) => ({ fromStatus: h.fromStatus, toStatus: h.toStatus, note: h.note, createdAt: h.createdAt })),
+      .map((h) => ({ fromStatus: h.fromStatus, toStatus: h.toStatus, note: h.note ?? null, createdAt: h.createdAt })),
     orderReview: (() => {
       const review = state.orderReviews.find((r) => r.orderId === order.id);
       return review ? { rating: review.rating, comment: review.comment, createdAt: review.createdAt } : null;
@@ -388,6 +401,20 @@ export function createInMemoryOrdersPrisma() {
       history: state.returnHistory.filter((h) => h.returnRequestId === r.id).sort((a, b) => a.createdAt - b.createdAt)
         .map((h) => ({ fromStatus: h.fromStatus, toStatus: h.toStatus, note: h.note, changedBy: h.changedBy, createdAt: h.createdAt })),
       refund: state.refunds.find((f) => f.returnRequestId === r.id) ?? null,
+    };
+  };
+  const refundRequestDetail = (r: Row) => {
+    const order = byId(state.orders, r.orderId) as Row;
+    return {
+      ...r,
+      order: { id: order.id, orderNumber: order.orderNumber, userId: order.userId, customerName: order.customerName ?? null, customerPhone: order.customerPhone ?? null,
+        status: order.status, fulfillmentType: order.fulfillmentType ?? 'DELIVERY', currency: order.currency ?? 'SAR', totalAmount: order.totalAmount },
+      items: state.refundRequestItems.filter((i) => i.refundRequestId === r.id).map((i) => {
+        const item = byId(state.orderItems, i.orderItemId) as Row;
+        return { ...i, orderItem: { productName: item.productName, brandName: item.brandName ?? '', sku: item.sku ?? '', sizeLabel: item.sizeLabel ?? null, imageUrl: item.imageUrl ?? null } };
+      }),
+      history: state.refundRequestHistory.filter((h) => h.refundRequestId === r.id).sort((a, b) => a.createdAt - b.createdAt)
+        .map((h) => ({ fromStatus: h.fromStatus, toStatus: h.toStatus, note: h.note, changedBy: h.changedBy, createdAt: h.createdAt })),
     };
   };
   const refundDetail = (f: Row) => {
@@ -982,6 +1009,29 @@ export function createInMemoryOrdersPrisma() {
         applyUpdate(row, data); return { id: row.id };
       }),
     },
+    refundRequest: {
+      create: vi.fn(async ({ data }) => {
+        const row = { reasonCode: null, approvedAmount: null, reviewNote: null, reviewedBy: null, reviewedAt: null, payoutMethod: null, payoutDestination: null,
+          payoutMask: null, payoutReference: null, attempts: 0, lastError: null, processedBy: null, processedAt: null, createdAt: tick(), updatedAt: tick(), status: 'REQUESTED', ...data };
+        state.refundRequests.push(row);
+        return { id: row.id };
+      }),
+      findUnique: vi.fn(async ({ where }) => { const row = state.refundRequests.find((r) => r.id === where.id); return row ? refundRequestDetail(row) : null; }),
+      findMany: vi.fn(async ({ where, skip = 0, take = 100, orderBy }) =>
+        state.refundRequests.filter((r) => matchesWhere(r, where)).sort((a, b) => (orderBy?.id === 'asc' ? a.id.localeCompare(b.id) : b.createdAt - a.createdAt)).slice(skip, skip + take).map(refundRequestDetail)),
+      count: vi.fn(async ({ where } = {}) => state.refundRequests.filter((r) => matchesWhere(r, where)).length),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const rows = state.refundRequests.filter((r) => matchesWhere(r, where));
+        rows.forEach((r) => { applyUpdate(r, data); r.updatedAt = tick(); });
+        return { count: rows.length };
+      }),
+    },
+    refundRequestItem: {
+      createMany: vi.fn(async ({ data }) => { state.refundRequestItems.push(...data.map((d: Row) => ({ ...d }))); return { count: data.length }; }),
+    },
+    refundRequestHistory: {
+      create: vi.fn(async ({ data }) => { state.refundRequestHistory.push({ note: null, fromStatus: null, createdAt: tick(), ...data }); return { id: data.id }; }),
+    },
     returnStatusHistory: {
       create: vi.fn(async ({ data }) => { state.returnHistory.push({ note: null, fromStatus: null, createdAt: tick(), ...data }); return { id: data.id }; }),
     },
@@ -998,8 +1048,8 @@ export function createInMemoryOrdersPrisma() {
         const row = state.refunds.find((r) => (where.id ? r.id === where.id : r.orderId === where.orderId));
         return row ? refundDetail(row) : null;
       }),
-      findMany: vi.fn(async ({ where, skip = 0, take = 100 }) =>
-        state.refunds.filter((r) => matchesWhere(r, where)).sort((a, b) => b.createdAt - a.createdAt).slice(skip, skip + take).map(refundDetail)),
+      findMany: vi.fn(async ({ where, skip = 0, take = 100, orderBy }) =>
+        state.refunds.filter((r) => matchesWhere(r, where)).sort((a, b) => (orderBy?.id === 'asc' ? a.id.localeCompare(b.id) : b.createdAt - a.createdAt)).slice(skip, skip + take).map(refundDetail)),
       count: vi.fn(async ({ where } = {}) => state.refunds.filter((r) => matchesWhere(r, where)).length),
       updateMany: vi.fn(async ({ where, data }) => {
         const rows = state.refunds.filter((r) => matchesWhere(r, where));
@@ -1075,6 +1125,14 @@ export function createInMemoryOrdersPrisma() {
 }
 
 export type MockPrisma = ReturnType<typeof createInMemoryOrdersPrisma>;
+
+/** INBUCO's order.confirmed approval, as the webhook would have recorded it (needed before CONFIRMED -> PREPARING). */
+export function approveInErp(db: MockPrisma, orderId: string, extra: Row = {}) {
+  const fields = { erpConfirmedAt: new Date(), erpInvoice: null, erpApprovalBranchId: null, ...extra };
+  const found = db.state.erpSubmissions.find((row) => row.orderId === orderId);
+  if (found) Object.assign(found, fields);
+  else db.state.erpSubmissions.push({ orderId, status: 'SUCCEEDED', attempts: 1, lastError: null, ...fields });
+}
 
 export function seedUser(db: MockPrisma, role: Role, fullName = `${role} User`) {
   const id = generateUuidV7();

@@ -97,7 +97,7 @@ describe('Admin Module – operations', () => {
       const res = await as(admin.token).patch(`/orders/${orderId}/status`, { status: 'CONFIRMED' });
 
       expect(res.status).toBe(200);
-      expect(services.ordersService.confirmOrder).toHaveBeenCalledWith(admin.user.id, orderId);
+      expect(services.ordersService.confirmOrder).toHaveBeenCalledWith(admin.user.id, orderId, undefined);
       expect(services.ordersService.updateOrderStatus).not.toHaveBeenCalled();
     });
 

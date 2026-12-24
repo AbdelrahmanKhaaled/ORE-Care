@@ -214,6 +214,7 @@ export function createApp({
     cartService: cartModule.service,
     auditService: auditModule.service,
     shippingPricer: settingsModule.shippingSettings,
+    events: orderEvents,
   });
 
   const skinProfileModule = createSkinProfileModule({

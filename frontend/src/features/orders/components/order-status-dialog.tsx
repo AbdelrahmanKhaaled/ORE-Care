@@ -8,6 +8,7 @@ import { BrandButton } from "@/design-system/components/buttons";
 import { OrderStatusBadge } from "@/design-system/components/badges";
 import { FormField, describedBy, fieldClass } from "@/components/shared/form-fields";
 import { applyApiFieldErrors } from "@/lib/form-errors";
+import { apiErrorReason } from "@/types/api-error";
 import { cn } from "@/lib/utils";
 import type { OrderStatus } from "@/types/admin";
 import { useUpdateOrderStatus } from "../hooks/use-update-order-status";
@@ -19,9 +20,11 @@ interface OrderStatusDialogProps {
   action: OrderStatusAction;
   onClose: () => void;
   onUpdated?: () => void;
+  /** The API refused the move because INBUCO ERP has not approved the order (stale local state). */
+  onErpApprovalRequired?: () => void;
 }
 
-export function OrderStatusDialog({ order, action, onClose, onUpdated }: OrderStatusDialogProps) {
+export function OrderStatusDialog({ order, action, onClose, onUpdated, onErpApprovalRequired }: OrderStatusDialogProps) {
   const mutation = useUpdateOrderStatus();
   const isCancel = action.target === "CANCELLED";
   const noteId = `order-status-note-${order.id}`;
@@ -51,6 +54,10 @@ export function OrderStatusDialog({ order, action, onClose, onUpdated }: OrderSt
           onClose();
         },
         onError: (error) => {
+          if (apiErrorReason(error) === "ERP_ORDER_APPROVAL_REQUIRED" && onErpApprovalRequired) {
+            onErpApprovalRequired();
+            return;
+          }
           applyApiFieldErrors(error, setError, ["note"]);
         },
       }
@@ -58,8 +65,8 @@ export function OrderStatusDialog({ order, action, onClose, onUpdated }: OrderSt
   });
 
   const noteHint = isCancel
-    ? "Saved as the cancellation reason and shown in the order timeline."
-    : "Optional. Shown in the order timeline.";
+    ? "Saved as the cancellation reason. Shown in the customer's order tracking and sent in their notification."
+    : "Optional. Shown in the customer's order tracking and sent in their notification.";
 
   return (
     <ModalDialog
@@ -103,7 +110,7 @@ export function OrderStatusDialog({ order, action, onClose, onUpdated }: OrderSt
           {action.confirmDescription}
         </p>
 
-        <FormField id={noteId} label={isCancel ? "Cancellation reason" : "Note"} hint={noteHint} error={errors.note?.message}>
+        <FormField id={noteId} label={isCancel ? "Cancellation reason" : "Note (visible to the customer)"} hint={noteHint} error={errors.note?.message}>
           <textarea
             {...register("note")}
             {...describedBy(noteId, errors.note?.message, noteHint)}

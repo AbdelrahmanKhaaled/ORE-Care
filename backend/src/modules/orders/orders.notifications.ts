@@ -1,3 +1,4 @@
+import { normalizeCustomerNote } from '../../common/utils/customer-note.js';
 import { NotificationType, OrderStatus } from '../../generated/prisma/enums.js';
 import { type NotificationEventName, notificationEventKey } from '../notifications/notification-events.js';
 import {
@@ -32,16 +33,21 @@ export interface OrderNotificationSubject {
 /**
  * Customer notification for an order reaching `status`, or null when the status is not notified. `title` and `message`
  * are the English text; `template` lets NotificationsService render them in the customer's language instead.
+ * `note` is the customer-facing administrator note stored with this very transition (never an internal note): it is
+ * appended to the body in every channel (stored text, push, realtime) and echoed in `data.note`. Blank means no note.
  */
 export function buildOrderStatusNotification(
   order: OrderNotificationSubject,
   status: OrderStatus,
+  note?: string | null,
 ): CreateNotificationInput | null {
   const entry = ORDER_NOTIFICATION_EVENTS[status];
   if (!entry) return null;
 
   let key = entry.template;
   const params: NotificationTemplateParams = { orderNumber: order.orderNumber };
+  const customerNote = normalizeCustomerNote(note);
+  if (customerNote) params.note = customerNote;
   if (status === OrderStatus.CONFIRMED) {
     if (order.pickup) {
       key = 'ORDER_CONFIRMED_PICKUP';
@@ -66,6 +72,7 @@ export function buildOrderStatusNotification(
       orderId: order.id,
       orderNumber: order.orderNumber,
       status,
+      ...(customerNote && { note: customerNote }),
       deepLink: `/orders/${order.id}`,
       ...(order.pickup && { pickup: {
         branchName: order.pickup.branchName, branchAddress: order.pickup.branchAddress,

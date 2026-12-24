@@ -20,6 +20,7 @@ import {
   createInMemoryOrdersPrisma,
   type MockPrisma,
   type Row,
+  approveInErp,
   seedAddress,
   seedUser,
   seedProduct,
@@ -905,6 +906,7 @@ describe('Orders Module Integration Tests', () => {
     it('advances through the full lifecycle and marks COD payment PAID on delivery', async () => {
       const order = await placeDefaultOrder();
       await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token));
+      approveInErp(db, order.id);
 
       const statuses = ['PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
       let last: request.Response | undefined;
@@ -973,6 +975,7 @@ describe('Orders Module Integration Tests', () => {
     it('records confirmation and every lifecycle step against the authenticated admin', async () => {
       const order = await placeDefaultOrder();
       await request(app).patch(`/api/orders/${order.id}/confirm`).set(auth(admin.token)).expect(200);
+      approveInErp(db, order.id);
       await request(app)
         .patch(`/api/orders/${order.id}/status`)
         .set(auth(superAdmin.token))
@@ -1197,6 +1200,7 @@ describe('Orders Module Integration Tests', () => {
       expect((await confirm(order.id)).status).toBe(200);
       expectOrderNotification(order, 'ORDER_CONFIRMED', 'CONFIRMED', 'Order confirmed');
 
+      approveInErp(db, order.id);
       expect((await advance(order.id, 'PREPARING')).status).toBe(200);
       expectOrderNotification(order, 'ORDER_PREPARING', 'PREPARING', 'Your order is being prepared');
 
@@ -1228,7 +1232,8 @@ describe('Orders Module Integration Tests', () => {
 
       expectOrderNotification(order, 'ORDER_CANCELLED', 'CANCELLED', 'Order cancelled');
       expect(notificationsOf(admin.id)).toHaveLength(0);
-      expect(JSON.stringify(notificationsOf(customer.id))).not.toContain('Customer unreachable');
+      // The administrator's cancellation note is customer-facing: it is part of the notification.
+      expect(notificationsOf(customer.id).at(-1)).toMatchObject({ body: expect.stringContaining('Note from ORE Care: Customer unreachable') });
     });
 
     it('does not create duplicates when the same event is replayed', async () => {

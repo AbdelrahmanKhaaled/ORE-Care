@@ -285,13 +285,7 @@ export class InbucoNotificationService {
       orderId: item.orderId, orderNumber: item.orderNumber ?? null, branchId: item.branchId ?? null,
       invoice: item.invoice ? (item.invoice as Prisma.InputJsonValue) : null,
     });
-    if (outcome.outcome === 'APPLIED') {
-      await this.events.publishOrderPreparing({
-        type: 'order.preparing', orderId: item.orderId, orderNumber: outcome.orderNumber,
-        fulfillmentType: outcome.fulfillmentType ?? 'DELIVERY', source: 'INBUCO_ORDER_CONFIRMED',
-        erpInvoiceNumber: item.invoice?.number ?? null, occurredAt: new Date(),
-      });
-    }
+    // The approval is only recorded: moving the order to PREPARING (and the order.preparing hand-off) is the administrator's step.
     return { id: item.orderId, outcome: outcome.outcome, status: outcome.status, released: outcome.released ?? 0,
       ...(outcome.reason && { reason: outcome.reason }), branchId: item.branchId ?? null };
   }

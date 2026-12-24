@@ -10,7 +10,7 @@ import type { OrderDetail } from "@/types/order";
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
 vi.mock("sonner", () => ({ toast }));
 
-const orderService = { getOrders: vi.fn(), getOrder: vi.fn(), cancelOrder: vi.fn(), reviewOrder: vi.fn(), reorder: vi.fn() };
+const orderService = { getOrders: vi.fn(), getOrder: vi.fn(), cancelOrder: vi.fn(), reviewOrder: vi.fn(), reorder: vi.fn(), getRefundRequests: vi.fn() };
 vi.mock("@/services/order.service", () => orderService);
 
 const router = { push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() };
@@ -41,6 +41,7 @@ beforeEach(() => {
   Object.values(orderService).forEach((fn) => fn.mockReset());
   Object.values(toast).forEach((fn) => fn.mockReset());
   router.push.mockReset();
+  orderService.getRefundRequests.mockResolvedValue({ eligibility: { eligible: false, reason: null, currency: "SAR", paidAmount: 0, refundableAmount: 0, items: [] }, requests: [] });
   orderService.getOrder.mockResolvedValue(orderDetail({ notes: "Call on arrival", discountAmount: 50, deliveryFee: 40, totalAmount: 1200 }));
   useAuthStore.setState({ status: "authenticated", user: customerUser, accessToken: "token" });
 });
@@ -386,5 +387,52 @@ describe("reordering", () => {
     renderWithClient(<OrderDetailView orderId="order-1" />);
     await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByRole("button", { name: /^Reorder/ })).toBeNull();
+  });
+
+  it("shows each status note under its own status, with timestamps, and nothing for empty notes", async () => {
+    orderService.getOrder.mockResolvedValue(
+      delivered({
+        statusHistory: [
+          { fromStatus: null, toStatus: "PENDING", note: null, createdAt: "2026-10-01T10:00:00.000Z" },
+          { fromStatus: "PENDING", toStatus: "CONFIRMED", note: "Confirmed by phone", createdAt: "2026-10-01T11:00:00.000Z" },
+          { fromStatus: "CONFIRMED", toStatus: "PREPARING", note: "   ", createdAt: "2026-10-01T12:00:00.000Z" },
+          { fromStatus: "PREPARING", toStatus: "OUT_FOR_DELIVERY", note: "Courier: Ahmed <b>x</b>", createdAt: "2026-10-02T09:00:00.000Z" },
+          { fromStatus: "OUT_FOR_DELIVERY", toStatus: "DELIVERED", note: "ملاحظة بالعربية", createdAt: "2026-10-02T13:00:00.000Z" },
+        ],
+      }),
+    );
+    renderWithClient(<OrderDetailView orderId="order-1" />);
+    const history = within(await screen.findByRole("list", { name: "Status history" }));
+    const rows = history.getAllByRole("listitem");
+    expect(rows).toHaveLength(5);
+    expect(within(rows[0] as HTMLElement).getByText(/ملاحظة بالعربية/)).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).getByText(/Courier: Ahmed <b>x<\/b>/)).toBeTruthy();
+    expect(within(rows[2] as HTMLElement).queryByTestId("status-note")).toBeNull();
+    expect(within(rows[3] as HTMLElement).getByText(/Confirmed by phone/)).toBeTruthy();
+    expect(within(rows[4] as HTMLElement).queryByTestId("status-note")).toBeNull();
+    expect(history.getAllByTestId("status-note")).toHaveLength(3);
+    expect(screen.queryByText("null")).toBeNull();
+    expect(rows.every((row) => row.querySelector("time"))).toBe(true);
+  });
+
+  it("shows the pickup branch address and phone, or a neutral line without inventing one", async () => {
+    const pickup = { branchId: "b1", branchName: "Nasr City Branch", branchAddress: "", pickupCode: "123456", estimatedReadyAt: null, readyAt: null, pickedUpAt: null };
+    orderService.getOrder.mockResolvedValue(
+      orderDetail({ fulfillmentType: "PICKUP", pickup: { ...pickup, branch: { id: "b1", name: "Nasr City Branch", address: "12 Abbas St", fullAddress: "12 Abbas St, Nasr City, Cairo", district: "Nasr City", city: "Cairo", phone: "+201000000022" } } }),
+    );
+    const first = renderWithClient(<OrderDetailView orderId="order-1" />);
+    expect((await screen.findByTestId("pickup-branch-address")).textContent).toBe("12 Abbas St, Nasr City, Cairo");
+    expect(screen.getByText(/Branch phone/)).toBeTruthy();
+    first.unmount();
+    cleanup();
+    orderService.getOrder.mockResolvedValue(orderDetail({ fulfillmentType: "PICKUP", pickup: { ...pickup, branchAddress: "Legacy address" } }));
+    const second = renderWithClient(<OrderDetailView orderId="order-1" />);
+    expect((await screen.findByTestId("pickup-branch-address")).textContent).toBe("Legacy address");
+    expect(screen.queryByText(/Branch phone/)).toBeNull();
+    second.unmount();
+    cleanup();
+    orderService.getOrder.mockResolvedValue(orderDetail({ fulfillmentType: "PICKUP", pickup }));
+    renderWithClient(<OrderDetailView orderId="order-1" />);
+    expect((await screen.findByTestId("pickup-branch-address")).textContent).toBe("Branch address not available");
   });
 });

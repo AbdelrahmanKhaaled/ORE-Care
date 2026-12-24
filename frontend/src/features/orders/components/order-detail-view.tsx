@@ -16,7 +16,9 @@ import { FulfillmentConfiguration } from "./fulfillment-configuration";
 import { OrderProgress } from "./order-progress";
 import { OrderItemsCard } from "./order-items-card";
 import { OrderTimeline } from "./order-timeline";
-import { OrderCustomerCard, OrderDeliveryCard, OrderNotesCard, OrderPaymentCard } from "./order-info-cards";
+import { RefundRequestsCard } from "@/features/refund-requests/components/refund-requests-card";
+import { ErpApprovalBadge } from "./order-badges";
+import { OrderCustomerCard, OrderErpApprovalCard, OrderDeliveryCard, OrderNotesCard, OrderPaymentCard } from "./order-info-cards";
 
 function BackLink() {
   return (
@@ -39,6 +41,7 @@ export function OrderDetailView({ id }: { id: string }) {
             <span className="flex flex-wrap items-center gap-3">
               <span className="font-mono">{order.orderNumber}</span>
               <OrderStatusBadge status={order.status} className="text-xs" />
+              {order.erpApproval ? <ErpApprovalBadge status={order.erpApproval.status} className="text-xs" /> : null}
             </span>
           ) : (
             "Order details"
@@ -109,10 +112,12 @@ export function OrderDetailView({ id }: { id: string }) {
               <FulfillmentConfiguration key={order.id} order={order} />
               <OrderItemsCard order={order} />
               <OrderTimeline history={order.statusHistory} />
+              <RefundRequestsCard orderId={order.id} />
             </div>
             <div className="flex min-w-0 flex-col gap-6">
               <OrderCustomerCard customer={order.customer} />
               <OrderDeliveryCard address={order.deliveryAddress} />
+              {order.erpApproval ? <OrderErpApprovalCard approval={order.erpApproval} /> : null}
               <OrderPaymentCard order={order} />
               <OrderNotesCard order={order} />
             </div>

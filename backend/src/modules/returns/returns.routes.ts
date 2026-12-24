@@ -85,6 +85,13 @@ export function createReturnsRoutes(service: ReturnsService, auth: RequestHandle
   router.get('/admin/refunds/:id', admin, view, validate({ params: orderIdParamSchema }), async (req, res) => {
     sendSuccess(res, await service.getRefund(id(req)), 'Refund retrieved');
   });
+  /** Decrypts the customer's payout destination for a payout operator (permission REFUNDS_REVEAL_PAYOUT); audited first, never logged. */
+  router.get('/admin/refunds/:id/payout-destination', admin, permit(PermissionCode.REFUNDS_REVEAL_PAYOUT), validate({ params: orderIdParamSchema }), async (req, res) => {
+    await audit.logOrThrow({ ...auditContextFromRequest(req), module: 'ORDERS', action: 'REFUND_PAYOUT_DESTINATION_REVEALED', entityType: 'Refund', entityId: id(req) });
+    const value = await service.revealRefundDestination(id(req));
+    res.setHeader('Cache-Control', 'no-store');
+    sendSuccess(res, value, 'Payout destination retrieved');
+  });
   router.post('/admin/refunds/:id/process', admin, mutate, validate({ params: orderIdParamSchema }), async (req, res) => {
     const result = await service.startRefund(id(req));
     await record(req, 'REFUND_PROCESSING', 'Refund', id(req));

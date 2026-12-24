@@ -30,7 +30,8 @@ export class ReturnsRepository {
   getOrder(orderId: string, db: Db = this.db) {
     return db.order.findUnique({
       where: { id: orderId },
-      include: { shipment: true, returnRequest: true, payments: { orderBy: { createdAt: 'desc' }, take: 1 } },
+      include: { shipment: true, returnRequest: true, payments: { orderBy: { createdAt: 'desc' }, take: 1 },
+        refundRequests: { where: { status: { not: 'REJECTED' } }, select: { id: true } } },
     });
   }
 
@@ -74,6 +75,7 @@ export class ReturnsRepository {
     return db.refund.create({ data, select: { id: true } });
   }
   getRefund(id: string, db: Db = this.db) { return db.refund.findUnique({ where: { id }, include: refundInclude }); }
+  getRefundRaw(id: string, db: Db = this.db) { return db.refund.findUnique({ where: { id }, select: { id: true, status: true, payoutMethod: true, payoutMask: true, payoutDestination: true } }); }
   getRefundByOrder(orderId: string, db: Db = this.db) { return db.refund.findUnique({ where: { orderId }, include: refundInclude }); }
   async listRefunds(query: { page: number; limit: number; status?: RefundStatus }) {
     const where: Prisma.RefundWhereInput = query.status ? { status: query.status } : {};

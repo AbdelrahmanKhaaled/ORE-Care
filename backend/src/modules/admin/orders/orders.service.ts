@@ -44,7 +44,7 @@ export class AdminOrdersService {
     const previousStatus = await this.adminOrdersRepository.findStatus(orderId);
     const updated =
       input.status === OrderStatus.CONFIRMED
-        ? await this.ordersService.confirmOrder(actor.id, orderId)
+        ? await this.ordersService.confirmOrder(actor.id, orderId, input.note)
         : input.status === OrderStatus.CANCELLED
           ? await this.ordersService.cancelOrderAsAdmin(actor.id, orderId, input.note, input.reasonCode)
           : await this.ordersService.updateOrderStatus(actor.id, orderId, input);

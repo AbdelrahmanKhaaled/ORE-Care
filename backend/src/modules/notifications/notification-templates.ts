@@ -20,7 +20,36 @@ export const NOTIFICATION_TEMPLATE_KEYS = [
   'RETURN_RECEIVED',
   'REFUND_PAYOUT_DETAILS_NEEDED',
   'REFUND_SUCCEEDED',
+  'REFUND_REQUEST_RECEIVED',
+  'REFUND_REQUEST_APPROVED',
+  'REFUND_REQUEST_REJECTED',
+  'REFUND_REQUEST_PROCESSING',
+  'REFUND_REQUEST_REFUNDED',
+  'REFUND_REQUEST_FAILED',
+  'REFUND_REQUEST_UNKNOWN',
 ] as const;
+
+/**
+ * Templates whose body ends with the customer-facing administrator note of the transition when the producer passes a
+ * non-empty `note` parameter. Internal notes never reach a producer, so they can never reach a template.
+ */
+const NOTE_TEMPLATE_KEYS: ReadonlySet<NotificationTemplateKey> = new Set<NotificationTemplateKey>([
+  'ORDER_CONFIRMED_DELIVERY',
+  'ORDER_CONFIRMED_PICKUP',
+  'ORDER_PREPARING',
+  'ORDER_OUT_FOR_DELIVERY',
+  'ORDER_DELIVERED',
+  'ORDER_READY_FOR_PICKUP',
+  'ORDER_PICKED_UP',
+  'ORDER_CANCELLED',
+  'REFUND_REQUEST_RECEIVED',
+  'REFUND_REQUEST_APPROVED',
+  'REFUND_REQUEST_REJECTED',
+  'REFUND_REQUEST_PROCESSING',
+  'REFUND_REQUEST_REFUNDED',
+  'REFUND_REQUEST_FAILED',
+  'REFUND_REQUEST_UNKNOWN',
+]);
 
 export type NotificationTemplateKey = (typeof NOTIFICATION_TEMPLATE_KEYS)[number];
 
@@ -41,6 +70,9 @@ type Text = (params: NotificationTemplateParams) => string;
 type Template = Record<AppLanguage, { title: string; body: Text }>;
 
 const p = (params: NotificationTemplateParams, name: string): string => params[name] ?? '';
+
+const noteEn = (x: NotificationTemplateParams): string => (x.note ? ` Note from ORE Care: ${x.note}` : '');
+const noteAr = (x: NotificationTemplateParams): string => (x.note ? ` ملاحظة من ORE Care: ${x.note}` : '');
 
 const TEMPLATES: Record<NotificationTemplateKey, Template> = {
   ORDER_CREATED: {
@@ -113,6 +145,34 @@ const TEMPLATES: Record<NotificationTemplateKey, Template> = {
     en: { title: 'Refund sent', body: (x) => `Your refund for order ${p(x, 'orderNumber')} has been sent.` },
     ar: { title: 'تم إرسال المبلغ المسترد', body: (x) => `تم إرسال المبلغ المسترد الخاص بطلبك رقم ${p(x, 'orderNumber')}.` },
   },
+  REFUND_REQUEST_RECEIVED: {
+    en: { title: 'Refund request received', body: (x) => `We received your refund request for order ${p(x, 'orderNumber')} and will review it shortly.` },
+    ar: { title: 'استلمنا طلب الاسترداد', body: (x) => `استلمنا طلب الاسترداد الخاص بطلبك رقم ${p(x, 'orderNumber')} وسنراجعه قريبًا.` },
+  },
+  REFUND_REQUEST_APPROVED: {
+    en: { title: 'Refund request approved', body: (x) => `Your refund request for order ${p(x, 'orderNumber')} was approved for ${p(x, 'amount')} ${p(x, 'currency')}. The money has not been sent yet; we will notify you when it is.` },
+    ar: { title: 'تمت الموافقة على طلب الاسترداد', body: (x) => `تمت الموافقة على طلب الاسترداد الخاص بطلبك رقم ${p(x, 'orderNumber')} بمبلغ ${p(x, 'amount')} ${p(x, 'currency')}. لم يتم تحويل المبلغ بعد وسنخطرك عند إرساله.` },
+  },
+  REFUND_REQUEST_REJECTED: {
+    en: { title: 'Refund request declined', body: (x) => `Your refund request for order ${p(x, 'orderNumber')} could not be accepted.` },
+    ar: { title: 'تعذّر قبول طلب الاسترداد', body: (x) => `تعذّر قبول طلب الاسترداد الخاص بطلبك رقم ${p(x, 'orderNumber')}.` },
+  },
+  REFUND_REQUEST_PROCESSING: {
+    en: { title: 'Refund in progress', body: (x) => `We started sending your refund for order ${p(x, 'orderNumber')}.` },
+    ar: { title: 'جارٍ تنفيذ الاسترداد', body: (x) => `بدأنا إرسال المبلغ المسترد الخاص بطلبك رقم ${p(x, 'orderNumber')}.` },
+  },
+  REFUND_REQUEST_REFUNDED: {
+    en: { title: 'Refund sent', body: (x) => `Your refund of ${p(x, 'amount')} ${p(x, 'currency')} for order ${p(x, 'orderNumber')} has been sent.` },
+    ar: { title: 'تم إرسال المبلغ المسترد', body: (x) => `تم إرسال المبلغ المسترد ${p(x, 'amount')} ${p(x, 'currency')} الخاص بطلبك رقم ${p(x, 'orderNumber')}.` },
+  },
+  REFUND_REQUEST_FAILED: {
+    en: { title: 'Refund delayed', body: (x) => `We could not send your refund for order ${p(x, 'orderNumber')} yet. We will try again and keep you posted.` },
+    ar: { title: 'تأخر الاسترداد', body: (x) => `لم نتمكن من إرسال المبلغ المسترد لطلبك رقم ${p(x, 'orderNumber')} بعد. سنعيد المحاولة ونوافيك بالمستجدات.` },
+  },
+  REFUND_REQUEST_UNKNOWN: {
+    en: { title: 'Refund under review', body: (x) => `Your refund for order ${p(x, 'orderNumber')} is being verified. We will confirm once it is complete.` },
+    ar: { title: 'الاسترداد قيد المراجعة', body: (x) => `جارٍ التحقق من المبلغ المسترد لطلبك رقم ${p(x, 'orderNumber')}. سنؤكد لك فور اكتماله.` },
+  },
 };
 
 /** Title and body of a template in `language` (English when the language has no text). */
@@ -122,5 +182,7 @@ export function renderNotificationTemplate(
 ): RenderedNotification {
   const template = TEMPLATES[ref.key];
   const text = template[language] ?? template[DEFAULT_LANGUAGE];
-  return { title: text.title, body: text.body(ref.params ?? {}) };
+  const params = ref.params ?? {};
+  const note = NOTE_TEMPLATE_KEYS.has(ref.key) ? (language === 'ar' ? noteAr(params) : noteEn(params)) : '';
+  return { title: text.title, body: text.body(params) + note };
 }

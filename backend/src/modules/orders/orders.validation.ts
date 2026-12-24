@@ -70,6 +70,19 @@ export const orderIdParamSchema = z.object({
 
 export type OrderIdParamInput = z.infer<typeof orderIdParamSchema>;
 
+/** PATCH /orders/:id/confirm: the body (and its note) is optional. The note is shown to the customer. */
+export const confirmOrderSchema = z
+  .object({
+    note: z
+      .string({ message: 'Note must be a string' })
+      .trim()
+      .min(1, 'Note cannot be empty')
+      .max(255, 'Note cannot exceed 255 characters')
+      .optional(),
+  })
+  .default({});
+export type ConfirmOrderBodyInput = z.infer<typeof confirmOrderSchema>;
+
 export const updateOrderStatusSchema = z.object({
   status: z.enum(orderStatusValues, {
     message: `Status must be one of: ${orderStatusValues.join(', ')}`,

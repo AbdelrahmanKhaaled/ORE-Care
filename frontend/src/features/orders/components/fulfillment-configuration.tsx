@@ -35,7 +35,7 @@ export function FulfillmentConfiguration({ order }: { order: OrderDetail }) {
   return <SurfaceCard className="flex flex-col gap-3">
     <h2 className="text-sm font-semibold">{isPickup ? "Pickup branch" : "Delivery fulfilment"}</h2>
     {isPickup ? <>
-      {order.pickup ? <p className="text-sm">{order.pickup.branchName} · {order.pickup.branchAddress}<br />Collection code: {order.pickup.pickupCode}</p> : <p className="text-sm text-muted-foreground">Select the collection branch before confirming.</p>}
+      {order.pickup ? <p className="text-sm">{order.pickup.branchName} · {order.pickup.branch?.fullAddress ?? order.pickup.branchAddress}<br />Collection code: {order.pickup.pickupCode}</p> : <p className="text-sm text-muted-foreground">Select the collection branch before confirming.</p>}
       {order.status === "PENDING" && canUpdate ? <form className="flex flex-col gap-3" onSubmit={(event) => {
         event.preventDefault(); if (!mutation.isPending && branchId) mutation.mutate();
       }}>
