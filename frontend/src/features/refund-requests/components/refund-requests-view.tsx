@@ -10,24 +10,27 @@ import { BrandButton, buttonVariants } from "@/design-system/components/buttons"
 import { SurfaceCard } from "@/design-system/components/cards";
 import { refundStatusLabel } from "@/features/orders/components/order-badges";
 import { fieldClass } from "@/components/shared/form-fields";
-import type { RefundRequestStatus } from "@/types/admin";
+import type { AfterSalesRequestType, RefundRequestStatus } from "@/types/admin";
 import { useRefundRequests } from "../hooks/use-refund-requests";
 import { RefundRequestPanel } from "./refund-request-panel";
 
-export const REFUND_STATUSES: readonly RefundRequestStatus[] = ["REQUESTED", "APPROVED", "PROCESSING", "REFUNDED", "FAILED", "UNKNOWN", "REJECTED"];
+export const REFUND_STATUSES: readonly RefundRequestStatus[] = ["REQUESTED", "APPROVED", "PROCESSING", "REFUNDED", "FAILED", "UNKNOWN", "REJECTED", "EXCHANGED"];
 const PAGE_SIZE = 20;
 
 export function RefundRequestsView() {
   const [status, setStatus] = useState<RefundRequestStatus | "">("");
   const [page, setPage] = useState(1);
-  const { data, isPending, error, refetch, isFetching } = useRefundRequests({ status: status || undefined, page, limit: PAGE_SIZE });
+  const [requestType, setRequestType] = useState<AfterSalesRequestType | "">("");
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const { data, isPending, error, refetch, isFetching } = useRefundRequests({ status: status || undefined, page, limit: PAGE_SIZE,
+    requestType: requestType || undefined, reviewRequired: reviewOnly ? "true" : undefined });
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         eyebrow="Operations · Orders"
-        title="Refund Requests"
-        description="Review post-delivery refund requests, approve or reject them and track the payout."
+        title="After-sales requests"
+        description="Returns for refund, exchanges and delay cancellations: review policy decisions, inspect returned items, and track payouts and exchanges."
         actions={
           <Link href="/orders" className={buttonVariants({ variant: "outline", size: "sm" })}>
             <ArrowLeftIcon className="size-3.5" aria-hidden="true" />
@@ -52,6 +55,18 @@ export function RefundRequestsView() {
             <option key={value} value={value}>{refundStatusLabel(value)}</option>
           ))}
         </select>
+        <label htmlFor="refund-type-filter" className="text-xs font-semibold">Type</label>
+        <select id="refund-type-filter" value={requestType} className={`${fieldClass} max-w-44`}
+          onChange={(event) => { setRequestType(event.target.value as AfterSalesRequestType | ""); setPage(1); }}>
+          <option value="">All types</option>
+          <option value="REFUND">Return for refund</option>
+          <option value="EXCHANGE">Exchange</option>
+          <option value="CANCELLATION">Delay cancellation</option>
+        </select>
+        <label className="flex items-center gap-1.5 text-xs font-semibold">
+          <input type="checkbox" checked={reviewOnly} onChange={(event) => { setReviewOnly(event.target.checked); setPage(1); }} />
+          Manual-review queue
+        </label>
       </div>
 
       {isPending ? (

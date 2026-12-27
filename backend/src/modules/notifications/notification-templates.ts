@@ -27,6 +27,17 @@ export const NOTIFICATION_TEMPLATE_KEYS = [
   'REFUND_REQUEST_REFUNDED',
   'REFUND_REQUEST_FAILED',
   'REFUND_REQUEST_UNKNOWN',
+  'ORDER_EXPECTED_DELIVERY',
+  'ORDER_DELIVERY_POSTPONED',
+  'ORDER_COMPLETED',
+  'EXCHANGE_REQUEST_RECEIVED',
+  'EXCHANGE_REQUEST_APPROVED',
+  'EXCHANGE_REQUEST_REJECTED',
+  'EXCHANGE_COMPLETED',
+  'CANCELLATION_REQUEST_RECEIVED',
+  'CANCELLATION_REQUEST_APPROVED',
+  'CANCELLATION_REQUEST_REJECTED',
+  'RETURN_ITEMS_INSPECTED',
 ] as const;
 
 /**
@@ -49,6 +60,14 @@ const NOTE_TEMPLATE_KEYS: ReadonlySet<NotificationTemplateKey> = new Set<Notific
   'REFUND_REQUEST_REFUNDED',
   'REFUND_REQUEST_FAILED',
   'REFUND_REQUEST_UNKNOWN',
+  'EXCHANGE_REQUEST_RECEIVED',
+  'EXCHANGE_REQUEST_APPROVED',
+  'EXCHANGE_REQUEST_REJECTED',
+  'EXCHANGE_COMPLETED',
+  'CANCELLATION_REQUEST_RECEIVED',
+  'CANCELLATION_REQUEST_APPROVED',
+  'CANCELLATION_REQUEST_REJECTED',
+  'RETURN_ITEMS_INSPECTED',
 ]);
 
 export type NotificationTemplateKey = (typeof NOTIFICATION_TEMPLATE_KEYS)[number];
@@ -70,6 +89,22 @@ type Text = (params: NotificationTemplateParams) => string;
 type Template = Record<AppLanguage, { title: string; body: Text }>;
 
 const p = (params: NotificationTemplateParams, name: string): string => params[name] ?? '';
+
+/**
+ * `expectedDeliveryDate` is a calendar date (YYYY-MM-DD, already expressed in the store's time zone by the producer). It is
+ * rendered per language and never shifted by a time zone (the provider's date is the customer's date).
+ */
+function formatDeliveryDate(value: string | undefined, language: AppLanguage): string {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return value ?? '';
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime())) return value;
+  const locale = language === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB';
+  return new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
+}
+const expectedEn = (x: NotificationTemplateParams): string =>
+  (x.expectedDeliveryDate ? ` Expected delivery: ${formatDeliveryDate(x.expectedDeliveryDate, 'en')}.` : '');
+const expectedAr = (x: NotificationTemplateParams): string =>
+  (x.expectedDeliveryDate ? ` موعد التوصيل المتوقع: ${formatDeliveryDate(x.expectedDeliveryDate, 'ar')}.` : '');
 
 const noteEn = (x: NotificationTemplateParams): string => (x.note ? ` Note from ORE Care: ${x.note}` : '');
 const noteAr = (x: NotificationTemplateParams): string => (x.note ? ` ملاحظة من ORE Care: ${x.note}` : '');
@@ -102,8 +137,9 @@ const TEMPLATES: Record<NotificationTemplateKey, Template> = {
     },
   },
   ORDER_PREPARING: {
-    en: { title: 'Your order is being prepared', body: (x) => `We are preparing your order ${p(x, 'orderNumber')}.` },
-    ar: { title: 'جارٍ تجهيز طلبك', body: (x) => `نقوم الآن بتجهيز طلبك رقم ${p(x, 'orderNumber')}.` },
+    // The expected delivery is appended only when the carrier returned one; it is never estimated locally.
+    en: { title: 'Your order is being prepared', body: (x) => `Your order ${p(x, 'orderNumber')} has been confirmed and is being prepared.${expectedEn(x)}` },
+    ar: { title: 'جارٍ تجهيز طلبك', body: (x) => `تم تأكيد طلبك رقم ${p(x, 'orderNumber')} وجارٍ تجهيزه.${expectedAr(x)}` },
   },
   ORDER_OUT_FOR_DELIVERY: {
     en: { title: 'Your order is on the way', body: (x) => `Your order ${p(x, 'orderNumber')} is out for delivery.` },
@@ -172,6 +208,50 @@ const TEMPLATES: Record<NotificationTemplateKey, Template> = {
   REFUND_REQUEST_UNKNOWN: {
     en: { title: 'Refund under review', body: (x) => `Your refund for order ${p(x, 'orderNumber')} is being verified. We will confirm once it is complete.` },
     ar: { title: 'الاسترداد قيد المراجعة', body: (x) => `جارٍ التحقق من المبلغ المسترد لطلبك رقم ${p(x, 'orderNumber')}. سنؤكد لك فور اكتماله.` },
+  },
+  ORDER_EXPECTED_DELIVERY: {
+    en: { title: 'Expected delivery date', body: (x) => `Your order ${p(x, 'orderNumber')} has been confirmed and is being prepared.${expectedEn(x)}` },
+    ar: { title: 'موعد التوصيل المتوقع', body: (x) => `تم تأكيد طلبك رقم ${p(x, 'orderNumber')} وجارٍ تجهيزه.${expectedAr(x)}` },
+  },
+  ORDER_DELIVERY_POSTPONED: {
+    en: { title: 'Delivery postponed', body: (x) => `The delivery of your order ${p(x, 'orderNumber')} has been postponed by the courier. You can follow it in your order tracking.` },
+    ar: { title: 'تم تأجيل التوصيل', body: (x) => `أجّلت شركة الشحن توصيل طلبك رقم ${p(x, 'orderNumber')}. يمكنك متابعته من صفحة تتبع الطلب.` },
+  },
+  ORDER_COMPLETED: {
+    en: { title: 'Order completed', body: (x) => `Your order ${p(x, 'orderNumber')} is complete. Thank you for shopping with ORE Care.` },
+    ar: { title: 'اكتمل طلبك', body: (x) => `اكتمل طلبك رقم ${p(x, 'orderNumber')}. شكرًا لتسوقك من ORE Care.` },
+  },
+  EXCHANGE_REQUEST_RECEIVED: {
+    en: { title: 'Exchange request received', body: (x) => `We received your exchange request for order ${p(x, 'orderNumber')} and will review it shortly.` },
+    ar: { title: 'استلمنا طلب الاستبدال', body: (x) => `استلمنا طلب الاستبدال الخاص بطلبك رقم ${p(x, 'orderNumber')} وسنراجعه قريبًا.` },
+  },
+  EXCHANGE_REQUEST_APPROVED: {
+    en: { title: 'Exchange request approved', body: (x) => `Your exchange request for order ${p(x, 'orderNumber')} was approved. We will contact you about returning the items.` },
+    ar: { title: 'تمت الموافقة على طلب الاستبدال', body: (x) => `تمت الموافقة على طلب الاستبدال الخاص بطلبك رقم ${p(x, 'orderNumber')}. سنتواصل معك بخصوص إرجاع المنتجات.` },
+  },
+  EXCHANGE_REQUEST_REJECTED: {
+    en: { title: 'Exchange request declined', body: (x) => `Your exchange request for order ${p(x, 'orderNumber')} could not be accepted.` },
+    ar: { title: 'تعذّر قبول طلب الاستبدال', body: (x) => `تعذّر قبول طلب الاستبدال الخاص بطلبك رقم ${p(x, 'orderNumber')}.` },
+  },
+  EXCHANGE_COMPLETED: {
+    en: { title: 'Exchange completed', body: (x) => `The exchange for order ${p(x, 'orderNumber')} is complete.` },
+    ar: { title: 'اكتمل الاستبدال', body: (x) => `اكتمل استبدال المنتجات الخاص بطلبك رقم ${p(x, 'orderNumber')}.` },
+  },
+  CANCELLATION_REQUEST_RECEIVED: {
+    en: { title: 'Cancellation request received', body: (x) => `We received your cancellation request for order ${p(x, 'orderNumber')}. Our team will review it.` },
+    ar: { title: 'استلمنا طلب الإلغاء', body: (x) => `استلمنا طلب إلغاء طلبك رقم ${p(x, 'orderNumber')} وسيقوم فريقنا بمراجعته.` },
+  },
+  CANCELLATION_REQUEST_APPROVED: {
+    en: { title: 'Cancellation request approved', body: (x) => `Your cancellation request for order ${p(x, 'orderNumber')} was approved. We will keep you updated.` },
+    ar: { title: 'تمت الموافقة على طلب الإلغاء', body: (x) => `تمت الموافقة على طلب إلغاء طلبك رقم ${p(x, 'orderNumber')} وسنوافيك بالمستجدات.` },
+  },
+  CANCELLATION_REQUEST_REJECTED: {
+    en: { title: 'Cancellation request declined', body: (x) => `Your cancellation request for order ${p(x, 'orderNumber')} could not be accepted.` },
+    ar: { title: 'تعذّر قبول طلب الإلغاء', body: (x) => `تعذّر قبول طلب إلغاء طلبك رقم ${p(x, 'orderNumber')}.` },
+  },
+  RETURN_ITEMS_INSPECTED: {
+    en: { title: 'Returned items received', body: (x) => `We received and inspected the returned items of order ${p(x, 'orderNumber')}.` },
+    ar: { title: 'تم استلام المنتجات المرتجعة', body: (x) => `استلمنا المنتجات المرتجعة من طلبك رقم ${p(x, 'orderNumber')} وتم فحصها.` },
   },
 };
 

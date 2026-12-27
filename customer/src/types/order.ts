@@ -216,6 +216,16 @@ export interface OrderDetail {
   /** Decided by the backend: only then is Rate offered. */
   canReview: boolean;
   review: OrderReview | null;
+  /** Carrier expected delivery date (YYYY-MM-DD), only when the carrier returned one (never estimated). */
+  expectedDeliveryDate?: string | null;
+  /** Carrier tracking of a delivery order (customer-safe fields). */
+  tracking?: { carrier: string; status: string | null; trackingNumber: string | null; trackingUrl: string | null;
+    expectedDelivery: { date: string; kind: string | null } | null; handedOverAt: string | null; deliveredAt: string | null } | null;
+  /** Completion after delivery: confirm receipt or automatic completion 24 hours after the verified delivery. */
+  completion?: { state: "NOT_RECEIVED" | "AWAITING_CONFIRMATION" | "COMPLETED" | "DELIVERED_LEGACY"; receivedAt: string | null;
+    receiptConfirmedAt: string | null; autoCompleteDueAt: string | null; completedAt: string | null; source: string | null };
+  /** Decided by the backend: only then is "Confirm I received my order" offered. */
+  canConfirmReceipt?: boolean;
 }
 
 /** `GET /orders` row. */

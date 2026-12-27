@@ -76,21 +76,21 @@ describe('INBUCO order notifications', () => {
   });
 
   describe('order.confirmed', () => {
-    it('records the ERP approval WITHOUT moving the order, releases the reservation and keeps ERP stock', async () => {
+    it('records the ERP approval, moves the order to PREPARING automatically, releases the reservation and keeps ERP stock', async () => {
       const id = await confirmedOrder();
       expect(inventory()).toMatchObject({ erpAvailable: 10, reservedQuantity: 2 });
       const res = await notify('order.confirmed', [confirmedPayload(id)]);
       expect(res.status).toBe(200);
-      expect(res.body).toMatchObject({ received: true, status: 'PROCESSED', results: [{ id, outcome: 'RECORDED', status: 'CONFIRMED', released: 2 }] });
-      expect(order().status).toBe('CONFIRMED'); // an administrator performs CONFIRMED -> PREPARING manually
+      expect(res.body).toMatchObject({ received: true, status: 'PROCESSED', results: [{ id, outcome: 'APPLIED', status: 'PREPARING', released: 2 }] });
+      expect(order().status).toBe('PREPARING'); // the invoice approval moves the order (order lifecycle automation)
       // Reservation released; INBUCO stock untouched (it arrives with product.updated).
       expect(inventory()).toMatchObject({ erpAvailable: 10, reservedQuantity: 0 });
       expect(db.state.branchStocks[0]).toMatchObject({ erpAvailable: 6 });
       expect(db.state.movements.map((m) => [m.type, m.quantityDelta])).toEqual([['SALE', -2], ['ERP_CONFIRMED', 2]]);
       expect(submission()).toMatchObject({ erpInvoice: expect.objectContaining({ number: 'INV-00001' }), erpConfirmedAt: expect.any(Date), erpApprovalBranchId: 'inbuco-branch-1' });
-      expect(db.state.statusHistory.some((h) => h.toStatus === 'PREPARING')).toBe(false);
-      expect(db.state.notifications.some((n) => n.data?.status === 'PREPARING')).toBe(false);
-      expect(events).toHaveLength(0); // order.preparing is emitted by the administrator's transition, not by the approval
+      expect(db.state.statusHistory.filter((h) => h.toStatus === 'PREPARING')).toHaveLength(1);
+      expect(db.state.notifications.filter((n) => n.data?.status === 'PREPARING')).toHaveLength(1);
+      expect(events).toEqual([expect.objectContaining({ type: 'order.preparing', orderId: id, source: 'SYSTEM' })]);
       expect(db.state.webhookEvents[0]).toMatchObject({ eventType: 'order.confirmed', status: 'PROCESSED', entityIds: [id] });
       // Order snapshots are untouched.
       expect(db.state.orderItems[0]).toMatchObject({ quantity: 2, unitPrice: expect.anything() });
@@ -108,9 +108,10 @@ describe('INBUCO order notifications', () => {
       const again = await notify('order.confirmed', [confirmedPayload(id)]);
       expect(again.body.results[0]).toMatchObject({ outcome: 'ALREADY_APPLIED', released: 0 });
       expect(db.state.movements.filter((m) => m.type === 'ERP_CONFIRMED')).toHaveLength(1);
-      expect(db.state.statusHistory.filter((h) => h.toStatus === 'PREPARING')).toHaveLength(0);
-      expect(order().status).toBe('CONFIRMED');
-      expect(events).toHaveLength(0);
+      expect(db.state.statusHistory.filter((h) => h.toStatus === 'PREPARING')).toHaveLength(1);
+      expect(order().status).toBe('PREPARING');
+      expect(events).toHaveLength(1);
+      expect(db.state.notifications.filter((n) => n.data?.status === 'PREPARING')).toHaveLength(1);
       expect(inventory().reservedQuantity).toBe(0);
     });
 
@@ -160,7 +161,7 @@ describe('INBUCO order notifications', () => {
       expect(events).toHaveLength(0);
       const retried = await notify('order.confirmed', [], { raw });
       expect(retried.body).toMatchObject({ status: 'PROCESSED' });
-      expect(order().status).toBe('CONFIRMED');
+      expect(order().status).toBe('PREPARING');
       expect(submission().erpConfirmedAt).toEqual(expect.any(Date));
       expect(inventory().reservedQuantity).toBe(0);
       expect(db.state.webhookEvents[0]).toMatchObject({ status: 'PROCESSED', attempts: 2 });

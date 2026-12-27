@@ -43,3 +43,18 @@ export function notCancellableReason(status: OrderStatus): 'ORDER_ALREADY_CANCEL
   if (status === OrderStatus.DELIVERED || status === OrderStatus.PICKED_UP) return 'ORDER_COMPLETED';
   return 'ORDER_LEFT_THE_STORE';
 }
+
+/** Localized labels and policy references of every supported cancellation reason (served to the dashboard; never invented). */
+export const CANCEL_REASON_DETAILS: Record<CancelReasonCode, { label: { en: string; ar: string }; policy: string; requiresNote: boolean }> = {
+  CUSTOMER_REQUEST: { label: { en: 'Customer request', ar: 'بناءً على طلب العميل' }, policy: '5.1', requiresNote: false },
+  LATE_DELIVERY: { label: { en: 'Delivery delayed more than 21 days', ar: 'تأخر التسليم أكثر من 21 يومًا' }, policy: '5.3 / 4.3', requiresNote: false },
+  PRODUCT_UNAVAILABLE: { label: { en: 'Product unavailable', ar: 'المنتج غير متوفر' }, policy: '5.4', requiresNote: false },
+  PRICE_OR_DATA_ERROR: { label: { en: 'Obvious price or product data error', ar: 'خطأ ظاهر في السعر أو بيانات المنتج' }, policy: '5.4', requiresNote: false },
+  SUSPECTED_FRAUD: { label: { en: 'Suspected fraud', ar: 'الاشتباه بالاحتيال' }, policy: '5.4', requiresNote: false },
+  CUSTOMER_UNREACHABLE: { label: { en: 'Customer could not be reached', ar: 'تعذر التواصل مع العميل' }, policy: '5.4', requiresNote: false },
+};
+
+/** The administrator cancellation reasons in the API shape (GET /admin/orders/cancellation-reasons). */
+export function adminCancellationReasons() {
+  return ADMIN_CANCEL_REASON_CODES.map((code) => ({ code, ...CANCEL_REASON_DETAILS[code] }));
+}

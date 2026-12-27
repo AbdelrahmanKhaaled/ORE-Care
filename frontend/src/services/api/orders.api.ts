@@ -1,5 +1,6 @@
 import { get, patch, post, put } from "./client";
 import type {
+  OperationalTimelineEntry,
   AdminOrdersResponse,
   OrderDetail,
   OrderStatus,
@@ -24,7 +25,22 @@ export type AdminOrderTransition = "CONFIRMED" | "PREPARING" | "OUT_FOR_DELIVERY
 
 export interface UpdateOrderStatusInput {
   status: AdminOrderTransition;
+  /** Customer-visible note (tracking + notification). */
   note?: string;
+  /** Required by the API when status is CANCELLED (one of GET /admin/orders/cancellation-reasons); refused otherwise. */
+  reasonCode?: string;
+}
+
+/** A cancellation reason the backend accepts, with its localized label (never hardcoded in the dashboard). */
+export interface CancellationReason {
+  code: string;
+  label: { en: string; ar: string };
+  policy: string;
+  requiresNote: boolean;
+}
+
+export function getCancellationReasons(): Promise<CancellationReason[]> {
+  return get<CancellationReason[]>("/admin/orders/cancellation-reasons");
 }
 
 export async function getOrders(query?: OrderListQuery): Promise<AdminOrdersResponse> {
@@ -73,4 +89,15 @@ export const linkShipment = (orderId: string, identifier: { id?: string; barcode
 /** Server validates every provider ID and calls Logestechs; returns the refreshed order. */
 export function calculateShippingCost(orderId: string, input: ShipmentQuoteRequest) {
   return post<OrderDetail>(`/orders/${orderId}/shipment-cost`, input);
+}
+
+/* ---- Order lifecycle operations (administrators) ---- */
+
+export function getOrderTimeline(orderId: string) {
+  return get<{ orderId: string; orderNumber: string; entries: OperationalTimelineEntry[] }>(`/orders/${orderId}/timeline`);
+}
+
+/** Retries a DEAD / CANCELLED background job (handlers re-check the order state; audited). */
+export function retryJob(jobId: string) {
+  return post<{ id: string; status: string }>(`/orders/admin/jobs/${jobId}/retry`, {});
 }

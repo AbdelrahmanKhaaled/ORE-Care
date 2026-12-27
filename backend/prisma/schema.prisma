@@ -1220,6 +1220,20 @@ model Order {
   cancelReason          String?         @map("cancel_reason") @db.VarChar(255)
   /// Policy reason of a cancellation (see ORE Care cancellation policy 5.1-5.4); null for rows cancelled before it existed.
   cancelReasonCode      String?         @map("cancel_reason_code") @db.VarChar(40)
+  /// Actual receipt by the customer: verified carrier delivery, admin-recorded delivery, customer-declared receipt or pickup
+  /// collection. The anchor of the after-sales policy windows (never `updated_at`, never the automatic completion time).
+  receivedAt            DateTime?       @map("received_at")
+  /// When the customer confirmed receipt in the app (POST /orders/:id/received). Never fabricates a carrier delivery event.
+  receiptConfirmedAt    DateTime?       @map("receipt_confirmed_at")
+  /// End of the 24-hour confirmation window opened by a verified delivery; the durable ORDER_AUTO_COMPLETE job runs then.
+  autoCompleteDueAt     DateTime?       @map("auto_complete_due_at")
+  /// Lifecycle completion (customer confirmation, automatic 24 h completion, pickup collection). `completed_at` keeps its
+  /// historical meaning (the time the order reached DELIVERED / PICKED_UP).
+  finalizedAt           DateTime?       @map("finalized_at")
+  /// CUSTOMER_CONFIRMATION | AUTO_TIMEOUT | PICKUP_COLLECTION | ADMIN
+  completionSource      String?         @map("completion_source") @db.VarChar(30)
+  /// Provider event / status-event reference that verified the delivery (Logestechs), when the delivery came from the carrier.
+  deliveryEventRef      String?         @map("delivery_event_ref") @db.VarChar(191)
   createdAt             DateTime        @default(now()) @map("created_at")
   updatedAt             DateTime        @updatedAt @map("updated_at")
 
@@ -1239,6 +1253,7 @@ model Order {
   @@index([status, placedAt], map: "idx_orders_status_placed")
   @@index([fulfillmentType, status, placedAt], map: "idx_orders_fulfillment_status")
   @@index([placedAt], map: "idx_orders_placed")
+  @@index([status, autoCompleteDueAt], map: "idx_orders_auto_complete")
   @@map("orders")
 }
 
@@ -1390,10 +1405,27 @@ model Shipment {
   cancelResponse Json? @map("cancel_response")
   cancelledAt DateTime? @map("cancelled_at")
   cancelLastError String? @map("cancel_last_error") @db.VarChar(500)
+  /// Normalized semantic status (see logestechs-status-mapping.ts); `provider_status` keeps the raw provider key.
+  normalizedStatus String? @map("normalized_status") @db.VarChar(40)
+  /// First verified carrier possession (physical handover). Shipment creation alone is NOT a handover.
+  handedOverAt DateTime? @map("handed_over_at")
+  /// Carrier-verified delivery time (first DELIVERED_TO_RECIPIENT observation).
+  deliveredAt DateTime? @map("delivered_at")
+  /// Raw `expectedDeliveryDate` value exactly as the provider returned it (unverified field; see LOGESTECHS_STATUS_MAPPING.md).
+  expectedDeliveryRaw String? @map("expected_delivery_raw") @db.VarChar(100)
+  /// Normalized expected delivery: UTC midnight of the date for DATE values, the exact instant for DATETIME values.
+  expectedDeliveryAt DateTime? @map("expected_delivery_at")
+  /// DATE | DATETIME (how to read expected_delivery_at). Unparseable or duration-like values are kept raw only.
+  expectedDeliveryKind String? @map("expected_delivery_kind") @db.VarChar(10)
+  lastEventAt DateTime? @map("last_event_at")
+  /// Operational exception needing an administrator (refused, returned, cancelled at the carrier, creation rejected, ...).
+  exceptionReason String? @map("exception_reason") @db.VarChar(100)
+  exceptionAt DateTime? @map("exception_at")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
   returnRequest ReturnRequest?
+  events ShipmentEvent[]
   @@unique([provider, externalId])
   @@unique([provider, barcode])
   @@map("shipments")
@@ -1501,6 +1533,8 @@ enum RefundRequestStatus {
   REFUNDED
   FAILED
   UNKNOWN
+  /// Appended (MySQL enum index order): an approved exchange whose replacement was handed over.
+  EXCHANGED
 }
 
 /// A customer's claim for a refund of items of a DELIVERED / PICKED_UP order (full or partial). An order may have several
@@ -1534,6 +1568,28 @@ model RefundRequest {
   lastError         String?                @map("last_error") @db.VarChar(500)
   processedBy       String?                @map("processed_by") @db.Char(36)
   processedAt       DateTime?              @map("processed_at")
+  /// REFUND (return for refund, the original behaviour) | EXCHANGE | CANCELLATION (delayed-order cancellation for review).
+  requestType       String                 @default("REFUND") @map("request_type") @db.VarChar(20)
+  /// Policy version and full eligibility snapshot the request was accepted under (customer-facing explanation included).
+  policyVersion     String?                @map("policy_version") @db.VarChar(40)
+  policyEvaluation  Json?                  @map("policy_evaluation")
+  /// true: an unresolved / exceptional policy point must be decided by an administrator (manual-review queue).
+  reviewRequired    Boolean                @default(false) @map("review_required")
+  reviewReasons     Json?                  @map("review_reasons")
+  /// Return receipt and inspection (item details on refund_request_items).
+  returnReceivedAt  DateTime?              @map("return_received_at")
+  inspectedAt       DateTime?              @map("inspected_at")
+  inspectedBy       String?                @map("inspected_by") @db.Char(36)
+  /// Draft SLA (policy 1.6: [15] days after receipt and inspection); an indicator only.
+  refundDueAt       DateTime?              @map("refund_due_at")
+  /// Exchanges: replacement value - returned value (positive: the customer owes; negative: the store owes). Never charged
+  /// or refunded automatically.
+  priceDifferenceAmount Decimal?           @map("price_difference_amount") @db.Decimal(12, 2)
+  /// NONE | PENDING_MANUAL_SETTLEMENT | SETTLED
+  priceDifferenceStatus String?            @map("price_difference_status") @db.VarChar(30)
+  /// Authorized override of a policy decision (reason mandatory, audited).
+  overrideReason    String?                @map("override_reason") @db.VarChar(500)
+  overriddenBy      String?                @map("overridden_by") @db.Char(36)
   createdAt         DateTime               @default(now()) @map("created_at")
   updatedAt         DateTime               @updatedAt @map("updated_at")
   order             Order                  @relation(fields: [orderId], references: [id], onDelete: Restrict)
@@ -1541,10 +1597,12 @@ model RefundRequest {
   payment           Payment?               @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   items             RefundRequestItem[]
   history           RefundRequestHistory[]
+  evidence          AfterSalesEvidence[]
 
   @@index([orderId, status], map: "idx_refund_requests_order")
   @@index([userId, createdAt], map: "idx_refund_requests_user")
   @@index([status, createdAt], map: "idx_refund_requests_status")
+  @@index([reviewRequired, status], map: "idx_refund_requests_review")
   @@map("refund_requests")
 }
 
@@ -1556,6 +1614,16 @@ model RefundRequestItem {
   /// Snapshot of order_items.unit_price at request time.
   unitPrice       Decimal       @map("unit_price") @db.Decimal(12, 2)
   amount          Decimal       @db.Decimal(12, 2)
+  /// Inspection of the returned units (null until the return is received).
+  receivedQuantity Int?         @map("received_quantity") @db.SmallInt
+  /// RESELLABLE | OPENED | DAMAGED | DEFECTIVE | NOT_RECEIVED
+  inspectionOutcome String?     @map("inspection_outcome") @db.VarChar(30)
+  /// Units recorded as resellable (only RESELLABLE units; opened/damaged/defective goods are never restocked).
+  restockQuantity Int?          @map("restock_quantity") @db.SmallInt
+  /// Exchange replacement (snapshot at request time; the replacement product may change later).
+  replacementProductId String?  @map("replacement_product_id") @db.Char(36)
+  replacementProductName String? @map("replacement_product_name") @db.VarChar(200)
+  replacementUnitPrice Decimal? @map("replacement_unit_price") @db.Decimal(12, 2)
   refundRequest   RefundRequest @relation(fields: [refundRequestId], references: [id], onDelete: Cascade)
   orderItem       OrderItem     @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
 
@@ -1661,6 +1729,23 @@ model OrderStatusHistory {
   /// Operational text of system-driven transitions (INBUCO, courier, customer actions). Never serialized to customers.
   internalNote String?    @map("internal_note") @db.VarChar(500)
   changedBy  String?      @map("changed_by") @db.Char(36)
+  /// STATUS_CHANGED (a real transition) or a same-status lifecycle event: ORDER_COMPLETED, EXPECTED_DELIVERY_UPDATED,
+  /// SHIPMENT_CREATED, SHIPMENT_UPDATE, SHIPMENT_EXCEPTION, AFTER_SALES_REQUESTED, ...
+  eventType  String       @default("STATUS_CHANGED") @map("event_type") @db.VarChar(40)
+  /// ADMIN | CUSTOMER | INBUCO | LOGESTECHS | SCHEDULER | SYSTEM
+  source     String?      @db.VarChar(20)
+  /// ADMIN | CUSTOMER | PROVIDER | SYSTEM
+  actorType  String?      @map("actor_type") @db.VarChar(20)
+  reasonCode String?      @map("reason_code") @db.VarChar(40)
+  providerEventId String? @map("provider_event_id") @db.VarChar(191)
+  correlationId String?   @map("correlation_id") @db.VarChar(64)
+  relatedRequestId String? @map("related_request_id") @db.Char(36)
+  /// false: operational event shown to administrators only.
+  customerVisible Boolean @default(true) @map("customer_visible")
+  /// Internal references (ERP invoice number, shipment ids, job ids). Never serialized to customers.
+  metadata   Json?
+  /// Logical-event key: a webhook retry or an idempotent request cannot write the same event twice (NULLs never collide).
+  dedupeKey  String?      @unique(map: "uq_osh_dedupe_key") @map("dedupe_key") @db.VarChar(191)
   createdAt  DateTime     @default(now()) @map("created_at")
 
   order         Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
@@ -1945,4 +2030,111 @@ model ErpWebhookEvent {
   @@index([eventType, receivedAt], map: "idx_erp_webhook_events_type_received")
   @@index([status, receivedAt], map: "idx_erp_webhook_events_status_received")
   @@map("erp_webhook_events")
+}
+
+// =============================================================================
+// 10. DURABLE BACKGROUND JOBS, SHIPMENT EVENTS, AFTER-SALES EVIDENCE
+// =============================================================================
+
+/// PENDING (waiting for run_at, including scheduled retries) -> PROCESSING (claimed with a lease) -> SUCCEEDED | DEAD
+/// (retries exhausted or a non-retryable failure: the dead-letter state, retried only by an administrator) | CANCELLED.
+enum BackgroundJobStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  DEAD
+  CANCELLED
+}
+
+/// Database-backed job queue, scheduler and transactional outbox. Rows are written in the same transaction as the business
+/// change that requires them, so a committed change always has its follow-up work recorded; `dedupe_key` makes enqueueing
+/// idempotent (a duplicate webhook cannot schedule twice or move a deadline). Workers claim rows with a compare-and-swap and a
+/// lease, so several processes never run the same job concurrently, and an expired lease (crashed worker) is reclaimed.
+model BackgroundJob {
+  id          String              @id @db.Char(36)
+  type        String              @db.VarChar(60)
+  dedupeKey   String              @unique(map: "uq_background_jobs_dedupe") @map("dedupe_key") @db.VarChar(191)
+  payload     Json
+  status      BackgroundJobStatus @default(PENDING)
+  runAt       DateTime            @map("run_at")
+  attempts    Int                 @default(0)
+  maxAttempts Int                 @default(8) @map("max_attempts")
+  lockedBy    String?             @map("locked_by") @db.VarChar(64)
+  lockedUntil DateTime?           @map("locked_until")
+  /// Sanitized; never holds credentials or provider bodies.
+  lastError   String?             @map("last_error") @db.VarChar(1000)
+  /// Small structured outcome (e.g. SKIPPED reasons).
+  result      Json?
+  completedAt DateTime?           @map("completed_at")
+  createdAt   DateTime            @default(now()) @map("created_at")
+  updatedAt   DateTime            @updatedAt @map("updated_at")
+
+  @@index([status, runAt], map: "idx_background_jobs_due")
+  @@index([type, status], map: "idx_background_jobs_type")
+  @@map("background_jobs")
+}
+
+/// Append-only log of observed carrier status changes (webhook-triggered, polled, created, linked).
+model ShipmentEvent {
+  id               String    @id @db.Char(36)
+  shipmentId       String    @map("shipment_id") @db.Char(36)
+  orderId          String    @map("order_id") @db.Char(36)
+  /// CREATE | WEBHOOK | POLL | LINK | MANUAL
+  source           String    @db.VarChar(20)
+  rawStatus        String?   @map("raw_status") @db.VarChar(100)
+  normalizedStatus String?   @map("normalized_status") @db.VarChar(40)
+  providerEventId  String?   @map("provider_event_id") @db.VarChar(191)
+  webhookEventId   String?   @map("webhook_event_id") @db.Char(36)
+  occurredAt       DateTime? @map("occurred_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  shipment         Shipment  @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, createdAt], map: "idx_shipment_events_order")
+  @@index([shipmentId, createdAt], map: "idx_shipment_events_shipment")
+  @@map("shipment_events")
+}
+
+/// Every authenticated Logestechs webhook delivery, persisted BEFORE it is acknowledged. The payload contract is not
+/// documented, so a delivery is a trigger: identifiers are read from it and the authoritative status is fetched from the
+/// documented GET /packages/status. The SHA-256 of the raw body identifies a delivery (no documented event id).
+model LogestechsWebhookEvent {
+  id          String    @id @db.Char(36)
+  bodyHash    String    @unique(map: "uq_logestechs_webhook_body_hash") @map("body_hash") @db.Char(64)
+  /// RECEIVED | PROCESSED | UNRESOLVED | IGNORED | FAILED
+  status      String    @default("RECEIVED") @db.VarChar(20)
+  attempts    Int       @default(1)
+  /// { id, barcode, invoice } found in the body (top-level documented identifier names only).
+  identifiers Json?
+  /// Top-level `status` string of the body, when present (recorded for audit; never trusted over GET /packages/status).
+  rawStatus   String?   @map("raw_status") @db.VarChar(100)
+  shipmentId  String?   @map("shipment_id") @db.Char(36)
+  orderId     String?   @map("order_id") @db.Char(36)
+  /// Body with credential-like members removed. Administrators only.
+  payload     Json?
+  error       String?   @db.VarChar(1000)
+  receivedAt  DateTime  @default(now()) @map("received_at")
+  processedAt DateTime? @map("processed_at")
+
+  @@index([status, receivedAt], map: "idx_logestechs_webhook_status")
+  @@index([orderId], map: "idx_logestechs_webhook_order")
+  @@map("logestechs_webhook_events")
+}
+
+/// Private after-sales evidence (photos). Stored outside the public uploads directory and served only to the order owner and
+/// authorized administrators. Uploaded first, then attached to a request on submission.
+model AfterSalesEvidence {
+  id              String         @id @db.Char(36)
+  orderId         String         @map("order_id") @db.Char(36)
+  userId          String         @map("user_id") @db.Char(36)
+  refundRequestId String?        @map("refund_request_id") @db.Char(36)
+  storageKey      String         @map("storage_key") @db.VarChar(255)
+  mimeType        String         @map("mime_type") @db.VarChar(40)
+  sizeBytes       Int            @map("size_bytes")
+  sha256          String         @db.Char(64)
+  createdAt       DateTime       @default(now()) @map("created_at")
+  refundRequest   RefundRequest? @relation(fields: [refundRequestId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, userId], map: "idx_after_sales_evidence_order")
+  @@index([refundRequestId], map: "idx_after_sales_evidence_request")
+  @@map("after_sales_evidence")
 }

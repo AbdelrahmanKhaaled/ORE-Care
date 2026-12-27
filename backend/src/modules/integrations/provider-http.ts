@@ -22,7 +22,8 @@ export class ProviderHttp {
 
   async request(path: string, method = 'GET', body?: unknown): Promise<unknown> {
     if (!this.baseUrl?.trim() || Object.values(this.headers).some((value) => !value?.trim())) {
-      throw AppError.serviceUnavailable(`${this.provider} credentials/base URL are not configured`);
+      // NOT_SENT: nothing reached the provider, so a creation attempt can be released and retried safely.
+      throw AppError.serviceUnavailable(`${this.provider} credentials/base URL are not configured`, { outcome: 'NOT_SENT', reason: 'PROVIDER_NOT_CONFIGURED' });
     }
     // Only the path is logged: never headers, query secrets or bodies.
     const logPath = path.split('?')[0];

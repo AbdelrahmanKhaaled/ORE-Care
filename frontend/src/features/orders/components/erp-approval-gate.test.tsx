@@ -6,7 +6,10 @@ import { ApiError } from "@/types/api-error";
 import type { OrderDetail } from "@/types/admin";
 
 const updateOrderStatus = vi.fn();
-vi.mock("@/services/api/orders.api", () => ({ updateOrderStatus: (...args: unknown[]) => updateOrderStatus(...args) }));
+vi.mock("@/services/api/orders.api", () => ({
+  updateOrderStatus: (...args: unknown[]) => updateOrderStatus(...args),
+  getCancellationReasons: async () => [{ code: "CUSTOMER_REQUEST", label: { en: "Customer request", ar: "بناءً على طلب العميل" }, policy: "5.1", requiresNote: false }],
+}));
 vi.mock("@/components/shared/can", () => ({ useCan: () => true }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
@@ -84,7 +87,9 @@ describe("ERP approval gate", () => {
   it("keeps the Cancellation reason wording", () => {
     wrap(<OrderStatusActions order={order({ status: "PENDING", erpApproval: null })} />);
     fireEvent.click(screen.getAllByRole("button", { name: /cancel order/i })[0]);
-    expect(screen.getByLabelText("Cancellation reason")).toBeTruthy();
+    // The reason is now a required selector of backend reason codes (the free-text field is the customer note).
+    expect(screen.getByLabelText(/^Cancellation reason/)).toBeTruthy();
+    expect(screen.getByLabelText("Note to the customer")).toBeTruthy();
   });
 });
 

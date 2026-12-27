@@ -102,5 +102,8 @@ export const refundRequestListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   status: z.enum(Object.values(RefundRequestStatus) as [RefundRequestStatus, ...RefundRequestStatus[]]).optional(),
   orderId: uuid('Order ID').optional(),
+  requestType: z.enum(['REFUND', 'EXCHANGE', 'CANCELLATION']).optional(),
+  /** true: the manual-review queue (unresolved / exceptional policy points). */
+  reviewRequired: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
 });
 export type RefundRequestListQuery = z.infer<typeof refundRequestListQuerySchema>;

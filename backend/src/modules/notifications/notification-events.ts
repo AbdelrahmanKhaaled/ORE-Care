@@ -26,6 +26,17 @@ export type NotificationEventName =
   | 'REFUND_REQUEST_REFUNDED'
   | 'REFUND_REQUEST_FAILED'
   | 'REFUND_REQUEST_UNKNOWN'
+  | 'ORDER_EXPECTED_DELIVERY'
+  | 'ORDER_DELIVERY_POSTPONED'
+  | 'ORDER_COMPLETED'
+  | 'EXCHANGE_REQUEST_RECEIVED'
+  | 'EXCHANGE_REQUEST_APPROVED'
+  | 'EXCHANGE_REQUEST_REJECTED'
+  | 'EXCHANGE_COMPLETED'
+  | 'CANCELLATION_REQUEST_RECEIVED'
+  | 'CANCELLATION_REQUEST_APPROVED'
+  | 'CANCELLATION_REQUEST_REJECTED'
+  | 'RETURN_ITEMS_INSPECTED'
   | 'REVIEW_PUBLISHED'
   | 'REVIEW_HIDDEN';
 
@@ -45,4 +56,6 @@ export function notificationIdFromEventKey(eventKey: string): string {
 /** Fire-and-forget notification sink injected into business modules. Must never throw. */
 export interface NotificationPublisher {
   notifySafely(input: CreateNotificationInput): Promise<void>;
+  /** Strict variant (throws on failure): used by durable outbox jobs so a failed notification is retried, never lost. */
+  notify?(input: CreateNotificationInput): Promise<unknown>;
 }

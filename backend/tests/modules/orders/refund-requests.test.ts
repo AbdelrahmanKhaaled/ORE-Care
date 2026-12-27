@@ -57,6 +57,10 @@ describe('Post-delivery refund requests', () => {
     return payload ? req.send(payload) : req;
   };
   const review = (id: string, payload: Record<string, unknown> = { status: 'APPROVED' }) => adm('patch', `/${id}`, payload);
+  /** Every unit of the request received in resellable condition: the inspection a returned-goods payout requires (policy 1.6). */
+  const inspectAll = (id: string) => adm('post', `/${id}/inspection`, {
+    items: db.state.refundRequestItems.filter((i) => i.refundRequestId === id).map((i) => ({ orderItemId: i.orderItemId, receivedQuantity: i.quantity, inspectionOutcome: 'RESELLABLE' })),
+  });
   const payout = (id: string, requestId: string, destination = IBAN) =>
     request(app).put(`/api/orders/${id}/refund-requests/${requestId}/payout`).set(auth(customer.token)).send({ payoutMethod: 'IBAN', destination });
   const row = (id: string) => db.state.refundRequests.find((r) => r.id === id)!;
@@ -310,6 +314,7 @@ describe('Post-delivery refund requests', () => {
     beforeEach(async () => {
       requestId = (await ask([{ orderItemId: serum, quantity: 1 }])).body.data.id as string;
       await review(requestId, { status: 'APPROVED', note: 'Approved' });
+      expect((await inspectAll(requestId)).status).toBe(200);
     });
 
     it('cannot start before the customer gave payout details; the destination is stored but only ever returned masked', async () => {
@@ -353,7 +358,7 @@ describe('Post-delivery refund requests', () => {
       expect(customerView).not.toHaveProperty('lastError');
       expect(customerView).not.toHaveProperty('reviewedBy');
       expect((await adm('post', `/${requestId}/result`, { outcome: 'REFUNDED', payoutReference: 'TRX-2', confirmPayoutCompleted: true })).status).toBe(409); // never recorded twice
-      expect(events(requestId)).toEqual(['REFUND_REQUEST_RECEIVED', 'REFUND_REQUEST_APPROVED', 'REFUND_PAYOUT_DETAILS_NEEDED', 'REFUND_REQUEST_PROCESSING', 'REFUND_REQUEST_REFUNDED']);
+      expect(events(requestId)).toEqual(['REFUND_REQUEST_RECEIVED', 'REFUND_REQUEST_APPROVED', 'REFUND_PAYOUT_DETAILS_NEEDED', 'RETURN_ITEMS_INSPECTED', 'REFUND_REQUEST_PROCESSING', 'REFUND_REQUEST_REFUNDED']);
     });
 
     it('recording a completed payout needs the explicit confirmation, a reference, and is audited without the destination', async () => {
@@ -423,6 +428,7 @@ describe('Post-delivery refund requests', () => {
       const fresh = seedReceived({ paid: '200.00' }); // paid exactly the goods value
       const full = (await ask([{ orderItemId: fresh.a, quantity: 2 }, { orderItemId: fresh.b, quantity: 1 }], {}, fresh.id)).body.data.id;
       expect((await review(full, { status: 'APPROVED', note: 'Full refund' })).status).toBe(200);
+      expect((await inspectAll(full)).status).toBe(200);
       await payout(fresh.id, full);
       await adm('post', `/${full}/process`, {});
       await adm('post', `/${full}/result`, { outcome: 'REFUNDED', payoutReference: 'TRX-FULL', confirmPayoutCompleted: true });

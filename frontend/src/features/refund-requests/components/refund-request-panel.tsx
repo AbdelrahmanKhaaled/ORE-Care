@@ -9,6 +9,8 @@ import { formatDate, formatMoney, formatTime } from "@/lib/format";
 import type { RefundRequest } from "@/types/admin";
 import { RefundActionDialog, type RefundDialogKind } from "./refund-action-dialog";
 import { RevealPayoutDialog } from "./reveal-payout-dialog";
+import { AfterSalesDetails, InspectionDialog } from "./after-sales-details";
+import { useRefundAction } from "../hooks/use-refund-requests";
 
 const when = (iso: string) => `${formatDate(iso)} · ${formatTime(iso)}`;
 
@@ -27,7 +29,13 @@ export function RefundRequestPanel({ request, showOrderLink = false }: { request
   const canReveal = useCan("refunds.reveal_payout");
   const [revealing, setRevealing] = React.useState(false);
   const [dialog, setDialog] = React.useState<RefundDialogKind | null>(null);
+  const [inspecting, setInspecting] = React.useState(false);
+  const action = useRefundAction();
   const { status } = request;
+  const type = request.requestType ?? "REFUND";
+  const hasPayout = type !== "EXCHANGE" && (request.approvedAmount ?? request.requestedAmount) > 0;
+  // A refund of returned goods is paid only after the inspection (the API refuses it with RETURN_NOT_INSPECTED).
+  const awaitingInspection = type === "REFUND" && !request.inspectedAt;
   const payoutBlocked = request.awaitingPayoutDetails;
 
   return (
@@ -35,7 +43,7 @@ export function RefundRequestPanel({ request, showOrderLink = false }: { request
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <RefundStatusBadge status={status} />
-          <span className="text-[11px] text-muted-foreground">{request.isFullRefund ? "Full refund" : "Partial refund"}</span>
+          <span className="text-[11px] text-muted-foreground">{type === "REFUND" ? (request.isFullRefund ? "Full refund" : "Partial refund") : type === "EXCHANGE" ? "Exchange" : "Delay cancellation"}</span>
           {showOrderLink && request.order ? (
             <Link href={`/orders/${request.orderId}`} className="font-mono text-xs font-semibold underline">
               {request.order.orderNumber}
@@ -64,6 +72,8 @@ export function RefundRequestPanel({ request, showOrderLink = false }: { request
           </li>
         ))}
       </ul>
+
+      <AfterSalesDetails request={request} />
 
       <dl className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
         <Row label="Requested amount">{formatMoney(request.requestedAmount, request.currency)}</Row>
@@ -110,7 +120,13 @@ export function RefundRequestPanel({ request, showOrderLink = false }: { request
                 <BrandButton size="sm" variant="dangerOutline" onClick={() => setDialog("reject")}>Reject</BrandButton>
               </>
             ) : null}
-            {status === "APPROVED" || status === "FAILED" ? (
+            {status === "APPROVED" && type !== "CANCELLATION" && !request.inspectedAt ? (
+              <BrandButton size="sm" variant="outline" onClick={() => setInspecting(true)}>Record return inspection</BrandButton>
+            ) : null}
+            {status === "APPROVED" && type === "EXCHANGE" && request.inspectedAt ? (
+              <BrandButton size="sm" isLoading={action.isPending} onClick={() => action.mutate({ kind: "completeExchange", id: request.id })}>Complete exchange</BrandButton>
+            ) : null}
+            {(status === "APPROVED" || status === "FAILED") && hasPayout && !awaitingInspection ? (
               <BrandButton size="sm" disabled={payoutBlocked} onClick={() => setDialog("process")}>
                 {status === "FAILED" ? "Retry payout" : "Start payout"}
               </BrandButton>
@@ -119,6 +135,9 @@ export function RefundRequestPanel({ request, showOrderLink = false }: { request
               <BrandButton size="sm" variant="outline" onClick={() => setDialog("result")}>Record result</BrandButton>
             ) : null}
           </div>
+          {(status === "APPROVED" || status === "FAILED") && hasPayout && awaitingInspection ? (
+            <p className="text-[11px] text-muted-foreground">Record the return inspection before the payout: the refund is capped to the units actually received.</p>
+          ) : null}
           {(status === "APPROVED" || status === "FAILED") && payoutBlocked ? (
             <p className="text-[11px] text-muted-foreground">
               The customer has not provided payout details (IBAN or e-wallet) yet, so the payout can&apos;t start. They have been asked to provide them.
@@ -142,6 +161,7 @@ export function RefundRequestPanel({ request, showOrderLink = false }: { request
       {revealing ? <RevealPayoutDialog requestId={request.id} onClose={() => setRevealing(false)} /> : null}
 
       {dialog ? <RefundActionDialog key={dialog} request={request} kind={dialog} onClose={() => setDialog(null)} /> : null}
+      {inspecting ? <InspectionDialog request={request} onClose={() => setInspecting(false)} /> : null}
     </article>
   );
 }

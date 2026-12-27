@@ -1,5 +1,13 @@
 # Logestechs Shipment Gateway
 
+> **Update (2026-12-26, order lifecycle automation):** creation no longer requires a quote (the create description: "Missing
+> ids are filled in automatically", the cost comes from the account's rates). After INBUCO's `order.confirmed` the order moves
+> to PREPARING automatically and a durable `SHIPMENT_CREATE` job creates the package (city name + SPL short address in the
+> address text, outstanding COD amount). Status mapping, the inbound webhook (disabled until the token transport is confirmed),
+> handover / delivery / exception handling and expected delivery: see `docs/order-lifecycle/LOGESTECHS_STATUS_MAPPING.md` and
+> `LOGESTECHS_WEBHOOK_SETUP.md`. Statements below about "approval never moves the order", "only DELIVERED_TO_RECIPIENT is
+> mapped" and "no webhook" are superseded.
+
 Source of truth: [`Logestechs API copy.postman.json`](./Logestechs%20API%20copy.postman.json). It documents **request shapes only**: no response schemas, no status values, an empty *Webhooks* folder, and `shipmentType` appears only as `"COD"`. Everything below marks what is documented, what was observed with a read-only call, and what is unverified.
 
 > **Status (2026-12-16): optional, disconnected from pricing and confirmation.** The customer shipping fee comes only from the admin

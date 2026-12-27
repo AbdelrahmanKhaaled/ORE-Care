@@ -3,6 +3,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
+  completeExchange,
+  recordInspection,
+  type InspectionInput,
   decideRefundRequest,
   getRefundRequests,
   processRefundRequest,
@@ -28,24 +31,31 @@ export function useRefundRequests(query: RefundRequestListQuery, options: { enab
 export type RefundAction =
   | { kind: "decide"; id: string; input: RefundDecisionInput }
   | { kind: "process"; id: string; note?: string }
-  | { kind: "result"; id: string; input: RefundResultInput };
+  | { kind: "result"; id: string; input: RefundResultInput }
+  | { kind: "inspect"; id: string; input: InspectionInput }
+  | { kind: "completeExchange"; id: string; note?: string };
 
 const SUCCESS_COPY = {
   decide: "Refund request updated. No money has been sent yet.",
   process: "Payout started.",
   result: "Payout result recorded.",
+  inspect: "Return inspection recorded.",
+  completeExchange: "Exchange completed.",
 } as const;
 
 /** One mutation for every refund workflow step; refund state changes also touch the order's own queries. */
 export function useRefundAction() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (action: RefundAction) =>
-      action.kind === "decide"
-        ? decideRefundRequest(action.id, action.input)
-        : action.kind === "process"
-          ? processRefundRequest(action.id, action.note)
-          : recordRefundResult(action.id, action.input),
+    mutationFn: (action: RefundAction) => {
+      switch (action.kind) {
+        case "decide": return decideRefundRequest(action.id, action.input);
+        case "process": return processRefundRequest(action.id, action.note);
+        case "result": return recordRefundResult(action.id, action.input);
+        case "inspect": return recordInspection(action.id, action.input);
+        case "completeExchange": return completeExchange(action.id, action.note);
+      }
+    },
     onSuccess: (_data, action) => {
       queryClient.invalidateQueries({ queryKey: adminKeys.refundRequests.all });
       queryClient.invalidateQueries({ queryKey: adminKeys.orders.all });

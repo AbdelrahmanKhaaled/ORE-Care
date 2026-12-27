@@ -28,6 +28,8 @@ export interface OrderNotificationSubject {
   deliveryFee?: { toString(): string } | number;
   totalAmount?: { toString(): string } | number;
   currency?: string;
+  /** Carrier expected delivery (calendar date YYYY-MM-DD), only when the provider returned one. */
+  expectedDeliveryDate?: string | null;
 }
 
 /**
@@ -48,6 +50,7 @@ export function buildOrderStatusNotification(
   const params: NotificationTemplateParams = { orderNumber: order.orderNumber };
   const customerNote = normalizeCustomerNote(note);
   if (customerNote) params.note = customerNote;
+  if (status === OrderStatus.PREPARING && order.expectedDeliveryDate) params.expectedDeliveryDate = order.expectedDeliveryDate;
   if (status === OrderStatus.CONFIRMED) {
     if (order.pickup) {
       key = 'ORDER_CONFIRMED_PICKUP';
@@ -72,7 +75,9 @@ export function buildOrderStatusNotification(
       orderId: order.id,
       orderNumber: order.orderNumber,
       status,
+      event: entry.event,
       ...(customerNote && { note: customerNote }),
+      ...(params.expectedDeliveryDate && { expectedDeliveryDate: params.expectedDeliveryDate }),
       deepLink: `/orders/${order.id}`,
       ...(order.pickup && { pickup: {
         branchName: order.pickup.branchName, branchAddress: order.pickup.branchAddress,
@@ -80,6 +85,51 @@ export function buildOrderStatusNotification(
       } }),
     },
     eventKey: notificationEventKey(entry.event, order.id, order.userId),
+    template,
+  };
+}
+
+/** Same-status lifecycle events that also reach the customer (localized, deduplicated per logical event). */
+export type OrderLifecycleEvent =
+  | { kind: 'EXPECTED_DELIVERY'; expectedDeliveryDate: string }
+  | { kind: 'DELIVERY_POSTPONED'; eventId: string }
+  | { kind: 'COMPLETED' };
+
+const LIFECYCLE: Record<OrderLifecycleEvent['kind'], { event: NotificationEventName; template: NotificationTemplateKey }> = {
+  EXPECTED_DELIVERY: { event: 'ORDER_EXPECTED_DELIVERY', template: 'ORDER_EXPECTED_DELIVERY' },
+  DELIVERY_POSTPONED: { event: 'ORDER_DELIVERY_POSTPONED', template: 'ORDER_DELIVERY_POSTPONED' },
+  COMPLETED: { event: 'ORDER_COMPLETED', template: 'ORDER_COMPLETED' },
+};
+
+/**
+ * Notification of a lifecycle event that does not change the order status. Deduplication: one completion per order, one
+ * expected-delivery message per (order, date) so a changed date is announced again, one postponement per carrier event.
+ */
+export function buildOrderLifecycleNotification(
+  order: Pick<OrderNotificationSubject, 'id' | 'orderNumber' | 'userId'> & { status: OrderStatus },
+  lifecycle: OrderLifecycleEvent,
+): CreateNotificationInput {
+  const entry = LIFECYCLE[lifecycle.kind];
+  const params: NotificationTemplateParams = { orderNumber: order.orderNumber };
+  if (lifecycle.kind === 'EXPECTED_DELIVERY') params.expectedDeliveryDate = lifecycle.expectedDeliveryDate;
+  const template = { key: entry.template, params };
+  const english = renderNotificationTemplate(template);
+  const entityId = lifecycle.kind === 'EXPECTED_DELIVERY' ? `${order.id}#${lifecycle.expectedDeliveryDate}`
+    : lifecycle.kind === 'DELIVERY_POSTPONED' ? `${order.id}#${lifecycle.eventId}` : order.id;
+  return {
+    userId: order.userId,
+    type: NotificationType.ORDER_STATUS,
+    title: english.title,
+    message: english.body.slice(0, 500),
+    data: {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      status: order.status,
+      event: entry.event,
+      ...(lifecycle.kind === 'EXPECTED_DELIVERY' && { expectedDeliveryDate: lifecycle.expectedDeliveryDate }),
+      deepLink: `/orders/${order.id}`,
+    },
+    eventKey: notificationEventKey(entry.event, entityId, order.userId),
     template,
   };
 }

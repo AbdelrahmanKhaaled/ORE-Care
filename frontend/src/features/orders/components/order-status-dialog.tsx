@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertTriangleIcon, ArrowRightIcon } from "lucide-react";
@@ -11,8 +12,9 @@ import { applyApiFieldErrors } from "@/lib/form-errors";
 import { apiErrorReason } from "@/types/api-error";
 import { cn } from "@/lib/utils";
 import type { OrderStatus } from "@/types/admin";
+import { useCancellationReasons } from "../hooks/use-cancellation-reasons";
 import { useUpdateOrderStatus } from "../hooks/use-update-order-status";
-import { ORDER_NOTE_MAX, orderStatusNoteSchema, type OrderStatusNoteValues } from "../schemas/order.schema";
+import { cancellationSchema, ORDER_NOTE_MAX, orderStatusNoteSchema, type OrderStatusNoteValues } from "../schemas/order.schema";
 import type { OrderStatusAction } from "../types/order.types";
 
 interface OrderStatusDialogProps {
@@ -24,10 +26,22 @@ interface OrderStatusDialogProps {
   onErpApprovalRequired?: () => void;
 }
 
+/**
+ * Status change / cancellation dialog, shared by the orders list (compact actions) and the order details page.
+ * Cancelling requires one of the backend's supported reason codes (GET /admin/orders/cancellation-reasons); the optional note
+ * is customer-visible (tracking + notification). The request body is exactly { status, reasonCode, note? }.
+ */
 export function OrderStatusDialog({ order, action, onClose, onUpdated, onErpApprovalRequired }: OrderStatusDialogProps) {
   const mutation = useUpdateOrderStatus();
   const isCancel = action.target === "CANCELLED";
+  const reasons = useCancellationReasons(isCancel);
   const noteId = `order-status-note-${order.id}`;
+  const reasonId = `order-cancel-reason-${order.id}`;
+
+  const schema = useMemo(
+    () => (isCancel ? cancellationSchema((code) => reasons.data?.find((reason) => reason.code === code)?.requiresNote ?? false) : orderStatusNoteSchema),
+    [isCancel, reasons.data]
+  );
 
   const {
     register,
@@ -36,18 +50,21 @@ export function OrderStatusDialog({ order, action, onClose, onUpdated, onErpAppr
     control,
     formState: { errors },
   } = useForm<OrderStatusNoteValues>({
-    resolver: zodResolver(orderStatusNoteSchema),
-    defaultValues: { note: "" },
+    resolver: zodResolver(schema),
+    defaultValues: { note: "", reasonCode: "" },
   });
   const noteLength = useWatch({ control, name: "note" })?.length ?? 0;
+  const selectedCode = useWatch({ control, name: "reasonCode" });
+  const selectedReason = reasons.data?.find((reason) => reason.code === selectedCode);
 
   function close() {
     if (!mutation.isPending) onClose();
   }
 
   const onSubmit = handleSubmit((values) => {
+    const note = values.note.trim() || undefined;
     mutation.mutate(
-      { id: order.id, input: { status: action.target, note: values.note || undefined } },
+      { id: order.id, input: isCancel ? { status: "CANCELLED", reasonCode: values.reasonCode, note } : { status: action.target, note } },
       {
         onSuccess: () => {
           onUpdated?.();
@@ -58,15 +75,18 @@ export function OrderStatusDialog({ order, action, onClose, onUpdated, onErpAppr
             onErpApprovalRequired();
             return;
           }
-          applyApiFieldErrors(error, setError, ["note"]);
+          applyApiFieldErrors(error, setError, ["note", "reasonCode"]);
         },
       }
     );
   });
 
   const noteHint = isCancel
-    ? "Saved as the cancellation reason. Shown in the customer's order tracking and sent in their notification."
+    ? selectedReason?.requiresNote
+      ? "Required for this reason. Shown in the customer's order tracking and sent in their notification."
+      : "Optional. Shown in the customer's order tracking and sent in their notification."
     : "Optional. Shown in the customer's order tracking and sent in their notification.";
+  const reasonsUnavailable = isCancel && (reasons.isError || (!reasons.isPending && (reasons.data?.length ?? 0) === 0));
 
   return (
     <ModalDialog
@@ -85,6 +105,7 @@ export function OrderStatusDialog({ order, action, onClose, onUpdated, onErpAppr
             variant={action.tone === "danger" ? "destructive" : action.tone}
             size="sm"
             isLoading={mutation.isPending}
+            disabled={isCancel && (reasons.isPending || reasonsUnavailable)}
           >
             {action.confirmLabel}
           </BrandButton>
@@ -110,12 +131,41 @@ export function OrderStatusDialog({ order, action, onClose, onUpdated, onErpAppr
           {action.confirmDescription}
         </p>
 
-        <FormField id={noteId} label={isCancel ? "Cancellation reason" : "Note (visible to the customer)"} hint={noteHint} error={errors.note?.message}>
+        {isCancel ? (
+          <FormField
+            id={reasonId}
+            label="Cancellation reason"
+            required
+            error={errors.reasonCode?.message ?? (reasonsUnavailable ? "Cancellation reasons could not be loaded. Close and try again." : undefined)}
+          >
+            <select
+              {...register("reasonCode")}
+              {...describedBy(reasonId, errors.reasonCode?.message)}
+              disabled={reasons.isPending || reasonsUnavailable}
+              className={fieldClass}
+            >
+              <option value="">{reasons.isPending ? "Loading reasons…" : "Select a reason"}</option>
+              {reasons.data?.map((reason) => (
+                <option key={reason.code} value={reason.code}>
+                  {reason.label.en} — {reason.label.ar}
+                </option>
+              ))}
+            </select>
+          </FormField>
+        ) : null}
+
+        <FormField
+          id={noteId}
+          label={isCancel ? "Note to the customer" : "Note (visible to the customer)"}
+          required={isCancel && !!selectedReason?.requiresNote}
+          hint={noteHint}
+          error={errors.note?.message}
+        >
           <textarea
             {...register("note")}
             {...describedBy(noteId, errors.note?.message, noteHint)}
             rows={3}
-            placeholder={isCancel ? "e.g. Customer asked to cancel by phone" : "e.g. Courier picked up at 3 PM"}
+            placeholder={isCancel ? "e.g. Cancelled at your request by phone" : "e.g. Courier picked up at 3 PM"}
             className={cn(fieldClass, "resize-none")}
           />
         </FormField>

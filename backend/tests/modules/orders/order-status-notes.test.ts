@@ -119,11 +119,11 @@ describe('Order status notes, notifications and tracking history', () => {
     const order = { id: 'o1', orderNumber: 'ORE-1', userId: 'u1' };
     const withNote = buildOrderStatusNotification(order, 'PREPARING' as never, '  Packing\r\n\n\n\n  now   please  ')!;
     expect(withNote.template).toMatchObject({ key: 'ORDER_PREPARING', params: { note: 'Packing\n\nnow please' } }); // line breaks kept (max one blank line)
-    expect(renderNotificationTemplate(withNote.template!, 'ar').body).toBe('نقوم الآن بتجهيز طلبك رقم ORE-1. ملاحظة من ORE Care: Packing\n\nnow please');
-    expect(renderNotificationTemplate(withNote.template!, 'en').body).toBe('We are preparing your order ORE-1. Note from ORE Care: Packing\n\nnow please');
+    expect(renderNotificationTemplate(withNote.template!, 'ar').body).toBe('تم تأكيد طلبك رقم ORE-1 وجارٍ تجهيزه. ملاحظة من ORE Care: Packing\n\nnow please');
+    expect(renderNotificationTemplate(withNote.template!, 'en').body).toBe('Your order ORE-1 has been confirmed and is being prepared. Note from ORE Care: Packing\n\nnow please');
     const blank = buildOrderStatusNotification(order, 'PREPARING' as never, '   ')!;
     expect(blank.template!.params).not.toHaveProperty('note');
-    expect(renderNotificationTemplate(blank.template!, 'en').body).toBe('We are preparing your order ORE-1.');
+    expect(renderNotificationTemplate(blank.template!, 'en').body).toBe('Your order ORE-1 has been confirmed and is being prepared.');
     expect(buildOrderStatusNotification(order, 'PREPARING' as never)!.data).not.toHaveProperty('note');
   });
 

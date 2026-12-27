@@ -44,7 +44,12 @@ export interface CreatePackageRequest {
   /** Only "COD" appears in the collection; no other value is documented. */
   shipmentType: 'COD';
   cod: number;
-  destinationAddress: { addressLine1: string; cityId: number; villageId: number };
+  /**
+   * The create description: "identify the location with any one of villageId, cityId, village (name) or city (name), or send
+   * several. Missing ids are filled in automatically." ORE CARE sends the stored city NAME (the collection's own minimal
+   * example) and the provider ids only when an earlier (optional) quote persisted verified ones.
+   */
+  destinationAddress: { addressLine1: string; city?: string; cityId?: number; villageId?: number };
   pkg?: { parcelTypeId?: number; vehicleTypeId?: number; serviceTypeId?: number };
 }
 

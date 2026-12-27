@@ -33,9 +33,23 @@ import {
   notCancellableReason,
 } from './orders.cancellation.js';
 import { normalizeCustomerNote } from '../../common/utils/customer-note.js';
-import { isLegacySystemNote } from './legacy-notes.js';
 import { buildOrderStatusNotification } from './orders.notifications.js';
 import type { OrderEventBus } from './order-events.js';
+import { JobType, type JobQueue, type JobRecord } from '../jobs/job-queue.js';
+import { expectedDeliveryDateOf } from '../integrations/logestechs-status-mapping.js';
+import { buildOrderLifecycleNotification, type OrderLifecycleEvent } from './orders.notifications.js';
+import {
+  ActorType,
+  autoCompleteWindowMs,
+  buildCustomerTimeline,
+  buildOperationalTimeline,
+  CompletionSource,
+  EventSource,
+  legacyStatusHistory,
+  ORDER_STATUS_LABELS,
+  OrderEventType,
+  type OperationalTimelineEntry,
+} from './order-timeline.js';
 import { RefundRequestStatus } from '../../generated/prisma/enums.js';
 import { isQuoteUsable, quoteExpiresAt } from '../integrations/shipping-quote.service.js';
 import type {
@@ -167,6 +181,30 @@ export const PAST_ORDER_STATUSES: OrderStatus[] = [OrderStatus.DELIVERED, OrderS
 /** Orders the customer received and may therefore rate. */
 const REVIEWABLE_ORDER_STATUSES: OrderStatus[] = [OrderStatus.DELIVERED, OrderStatus.PICKED_UP];
 
+interface CancelHistory {
+  note: string | null;
+  internalNote: string | null;
+  source?: EventSource;
+  actorType?: ActorType;
+}
+
+/** One order history row (id, event type and visibility are filled in). */
+type HistoryInput = Omit<Prisma.OrderStatusHistoryUncheckedCreateInput, 'id'> & { id?: string };
+
+/** Where a status change comes from; drives history attribution and the few source-specific rules. */
+export interface TransitionContext {
+  source?: EventSource;
+  actorType?: ActorType;
+  providerEventId?: string | null;
+  /** Provider time of the event (e.g. carrier delivery time); defaults to now. */
+  occurredAt?: Date;
+  /** Carrier-driven transitions skip the admin dispatch gate (the carrier itself reported the possession). */
+  fromCarrier?: boolean;
+  /** Customer confirmation of receipt (completes the order in the same transaction). */
+  customerConfirmation?: boolean;
+  metadata?: Prisma.InputJsonValue;
+}
+
 interface CancelArgs {
   orderId: string;
   ownerId?: string;
@@ -223,6 +261,8 @@ export class OrdersService {
     private readonly shipping?: ShippingPricer,
     /** Receives `order.preparing` after an administrator moves an order to PREPARING (the Shipment Gateway hand-off). */
     private readonly events?: OrderEventBus,
+    /** Durable outbox / scheduler: notification recovery, automatic PREPARING, shipment creation, 24-hour completion. */
+    private readonly jobs?: JobQueue,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -396,8 +436,8 @@ export class OrdersService {
           tx,
         );
 
-        await this.ordersRepository.createStatusHistory(
-          { id: generateUuidV7(), orderId, fromStatus: null, toStatus: OrderStatus.PENDING, changedBy: userId },
+        await this.recordHistory(
+          { orderId, fromStatus: null, toStatus: OrderStatus.PENDING, changedBy: userId, source: EventSource.CUSTOMER, actorType: ActorType.CUSTOMER },
           tx,
         );
       });
@@ -410,7 +450,7 @@ export class OrdersService {
     }
 
     // Notifications run only for the request that created the order, never for a replay.
-    return { order: await this.respondAndNotify(orderId, OrderStatus.PENDING), replayed: false };
+    return { order: await this.respondAndNotify(orderId, OrderStatus.PENDING, null, 'customer'), replayed: false };
   }
 
   /** The order a committed record points to; 409 when the key was used with a different payload; null when unused. */
@@ -420,7 +460,7 @@ export class OrdersService {
     if (record.requestHash !== idempotency.requestHash) throw idempotencyKeyConflict();
     const order = await this.ordersRepository.getOrderById(record.resourceId);
     if (!order || order.userId !== userId) throw AppError.internal('Order could not be loaded');
-    return this.toOrderDetailResponse(order);
+    return this.toOrderDetailResponse(order, 'customer');
   }
 
   /**
@@ -508,7 +548,7 @@ export class OrdersService {
       throw AppError.notFound('Order not found');
     }
 
-    return this.toOrderDetailResponse(order);
+    return this.toOrderDetailResponse(order, isAdmin(actor) ? 'admin' : 'customer');
   }
 
   /**
@@ -533,14 +573,109 @@ export class OrdersService {
     });
   }
 
+  /**
+   * Customer receipt confirmation (POST /orders/:id/received), idempotent:
+   *  - OUT_FOR_DELIVERY delivery order: the customer declares receipt -> DELIVERED and completed at once (the existing flow). No
+   *    carrier delivery event is fabricated: the shipment's own status and delivery time are left untouched.
+   *  - DELIVERED, inside the 24-hour window: completes the order now (the automatic completion job becomes moot).
+   *  - already completed: returns the order unchanged (200).
+   */
   async confirmReceipt(userId: string, orderId: string): Promise<OrderDetailResponse> {
     const order = await this.ordersRepository.getOrderById(orderId);
     if (!order || order.userId !== userId) throw AppError.notFound('Order not found');
-    if (order.fulfillmentType !== FulfillmentType.DELIVERY || order.status !== OrderStatus.OUT_FOR_DELIVERY) {
-      throw AppError.conflict('Only delivery orders currently out for delivery can be confirmed as received');
+    if (order.fulfillmentType !== FulfillmentType.DELIVERY) {
+      throw AppError.conflict('Pickup orders are completed when the branch records the collection', { reason: 'RECEIPT_NOT_APPLICABLE' });
     }
-    // A customer confirms receipt; they are not recorded as the cash collector.
-    return this.updateOrderStatus(userId, orderId, { status: OrderStatus.DELIVERED, internalNote: 'Customer confirmed receipt' }, null);
+    if (order.status === OrderStatus.OUT_FOR_DELIVERY) {
+      // A customer confirms receipt; they are not recorded as the cash collector.
+      const updated = await this.updateOrderStatus(userId, orderId, { status: OrderStatus.DELIVERED, internalNote: 'Customer confirmed receipt' }, null,
+        { source: EventSource.CUSTOMER, actorType: ActorType.CUSTOMER, customerConfirmation: true });
+      return this.toOrderDetailResponse(await this.getOrderOrFail(updated.id), 'customer');
+    }
+    if (order.status === OrderStatus.DELIVERED) {
+      if (!order.finalizedAt) await this.completeOrder(orderId, CompletionSource.CUSTOMER_CONFIRMATION, new Date(), userId);
+      return this.toOrderDetailResponse(await this.getOrderOrFail(orderId), 'customer');
+    }
+    throw AppError.conflict('Only delivery orders that are out for delivery or delivered can be confirmed as received', {
+      reason: 'RECEIPT_NOT_ALLOWED', currentStatus: order.status,
+    });
+  }
+
+  /**
+   * Completes a DELIVERED delivery order exactly once (conditional update on finalized_at IS NULL + a deduplicated history row and
+   * notification). Sources: the customer's confirmation, or the automatic completion 24 hours after the verified delivery.
+   * Returns false when another writer completed it first or the order is no longer eligible.
+   */
+  async completeOrder(orderId: string, source: CompletionSource, now: Date, actorId: string | null = null): Promise<boolean> {
+    return (await this.completeOrderDecision(orderId, source, now, actorId)) === 'COMPLETED';
+  }
+
+  /**
+   * The single serialized completion decision. Under the order row lock (taken by every competing writer: receipt confirmation,
+   * after-sales requests, cancellations, other workers) and the shipment row lock, an AUTOMATIC completion re-checks delivery type,
+   * verified-delivery due time, open disputes and carrier exceptions, so nothing committed concurrently can be missed.
+   */
+  private async completeOrderDecision(orderId: string, source: CompletionSource, now: Date, actorId: string | null):
+    Promise<'COMPLETED' | 'NOT_ELIGIBLE' | 'ALREADY_COMPLETED' | 'BLOCKED' | 'NOT_DUE'> {
+    const decision = await this.ordersRepository.runInTransaction(async (tx) => {
+      await this.ordersRepository.lockOrder(orderId, tx);
+      await this.ordersRepository.lockShipment(orderId, tx);
+      const order = await this.ordersRepository.getOrderById(orderId, tx);
+      if (!order || order.status !== OrderStatus.DELIVERED) return 'NOT_ELIGIBLE' as const;
+      if (order.finalizedAt) return 'ALREADY_COMPLETED' as const;
+      if (source === CompletionSource.AUTO_TIMEOUT) {
+        if (order.fulfillmentType !== FulfillmentType.DELIVERY || !order.autoCompleteDueAt) return 'NOT_ELIGIBLE' as const;
+        if (order.autoCompleteDueAt.getTime() > now.getTime()) return 'NOT_DUE' as const;
+        const disputes = await this.ordersRepository.countOpenAfterSales(orderId, tx);
+        if (disputes > 0 || order.shipment?.exceptionReason) return 'BLOCKED' as const;
+      }
+      const affected = await this.ordersRepository.updateOrderWhere({ id: orderId, status: OrderStatus.DELIVERED, finalizedAt: null }, {
+        finalizedAt: now, completionSource: source,
+        ...(source === CompletionSource.CUSTOMER_CONFIRMATION && { receiptConfirmedAt: now }),
+      }, tx);
+      if (affected !== 1) return 'ALREADY_COMPLETED' as const;
+      await this.recordHistory({
+        orderId, fromStatus: OrderStatus.DELIVERED, toStatus: OrderStatus.DELIVERED, eventType: OrderEventType.ORDER_COMPLETED,
+        changedBy: actorId, dedupeKey: `order-completed:${orderId}`,
+        source: source === CompletionSource.CUSTOMER_CONFIRMATION ? EventSource.CUSTOMER : EventSource.SCHEDULER,
+        actorType: source === CompletionSource.CUSTOMER_CONFIRMATION ? ActorType.CUSTOMER : ActorType.SYSTEM,
+        internalNote: source === CompletionSource.CUSTOMER_CONFIRMATION ? 'Customer confirmed receipt' : 'Completed automatically 24 hours after the verified delivery',
+        metadata: { completionSource: source },
+      }, tx, { kind: 'COMPLETED' });
+      if (source === CompletionSource.CUSTOMER_CONFIRMATION) await this.jobs?.cancel(`order-complete:${orderId}`, 'Customer confirmed receipt', tx);
+      return 'COMPLETED' as const;
+    });
+    if (decision === 'COMPLETED') {
+      const order = await this.getOrderOrFail(orderId);
+      await this.notifyLifecycle(order, { kind: 'COMPLETED' });
+    }
+    return decision;
+  }
+
+  /**
+   * ORDER_AUTO_COMPLETE job: re-checks everything at run time. Not yet due -> rescheduled to the due time; disputed (an open
+   * after-sales request or a carrier exception) -> checked again in 24 hours without completing; otherwise completed once.
+   */
+  async runAutoCompletion(orderId: string, now: Date): Promise<{ outcome: 'COMPLETED' | 'NOT_ELIGIBLE' | 'ALREADY_COMPLETED' | 'BLOCKED' | 'NOT_DUE'; dueAt?: Date | null }> {
+    const order = await this.ordersRepository.getOrderById(orderId);
+    if (!order || order.status !== OrderStatus.DELIVERED || order.fulfillmentType !== FulfillmentType.DELIVERY) return { outcome: 'NOT_ELIGIBLE' };
+    if (order.finalizedAt) return { outcome: 'ALREADY_COMPLETED' };
+    if (!order.autoCompleteDueAt) return { outcome: 'NOT_ELIGIBLE' };
+    if (order.autoCompleteDueAt.getTime() > now.getTime()) return { outcome: 'NOT_DUE', dueAt: order.autoCompleteDueAt };
+    const disputes = await this.ordersRepository.countOpenAfterSales(orderId);
+    const blocked = disputes > 0 || !!order.shipment?.exceptionReason
+      // The pre-check is only a fast path: the authoritative decision is re-taken under the locks.
+      || (await this.completeOrderDecision(orderId, CompletionSource.AUTO_TIMEOUT, now, null)) === 'BLOCKED';
+    if (!blocked) {
+      const latest = await this.ordersRepository.getOrderById(orderId);
+      return { outcome: latest?.finalizedAt ? (latest.completionSource === CompletionSource.AUTO_TIMEOUT ? 'COMPLETED' : 'ALREADY_COMPLETED') : 'NOT_ELIGIBLE' };
+    }
+    await this.ordersRepository.runInTransaction((tx) => this.recordHistory({
+      orderId, fromStatus: order.status, toStatus: order.status, eventType: OrderEventType.COMPLETION_BLOCKED, customerVisible: false,
+      source: EventSource.SCHEDULER, actorType: ActorType.SYSTEM, dedupeKey: `completion-blocked:${orderId}:${now.toISOString().slice(0, 10)}`,
+      internalNote: disputes > 0 ? `Automatic completion suspended: ${disputes} open after-sales request(s)` : 'Automatic completion suspended: open dispute or shipment exception',
+    }, tx));
+    return { outcome: 'BLOCKED' };
   }
 
   /**
@@ -605,7 +740,7 @@ export class OrdersService {
       throw error;
     }
 
-    return this.toOrderDetailResponse(await this.getOrderOrFail(orderId));
+    return this.toOrderDetailResponse(await this.getOrderOrFail(orderId), 'customer');
   }
 
   /**
@@ -710,7 +845,7 @@ export class OrdersService {
         branchAddress: (branch.addressLine ?? '').slice(0, 255), pickupCode: order.pickup?.pickupCode ?? randomBytes(4).toString('hex').toUpperCase(),
         estimatedReadyAt: input.estimatedReadyAt ?? null }, tx);
     });
-    return this.toOrderDetailResponse(await this.getOrderOrFail(orderId));
+    return this.toOrderDetailResponse(await this.getOrderOrFail(orderId), 'admin');
   }
 
   listPickupBranches() { return this.ordersRepository.listBranches(); }
@@ -755,15 +890,9 @@ export class OrdersService {
         await this.transitionOrThrow(orderId, OrderStatus.PENDING, { status: OrderStatus.CONFIRMED }, tx);
 
         await this.ordersRepository.clearErpError(orderId, tx);
-        await this.ordersRepository.createStatusHistory(
-          {
-            id: generateUuidV7(),
-            orderId,
-            fromStatus: OrderStatus.PENDING,
-            toStatus: OrderStatus.CONFIRMED,
-            note: customerNote,
-            changedBy: adminId,
-          },
+        await this.recordHistory(
+          { orderId, fromStatus: OrderStatus.PENDING, toStatus: OrderStatus.CONFIRMED, note: customerNote, changedBy: adminId,
+            source: EventSource.ADMIN, actorType: ActorType.ADMIN },
           tx,
         );
         // INBUCO's approval may have arrived before this commit (it is only recorded while PENDING): the reservation it
@@ -784,7 +913,13 @@ export class OrdersService {
       throw error;
     }
 
-    return this.respondAndNotify(orderId, OrderStatus.CONFIRMED, customerNote);
+    const confirmed = await this.respondAndNotify(orderId, OrderStatus.CONFIRMED, customerNote);
+    // INBUCO approved the invoice before this confirmation committed (deferred approval): continue to PREPARING now.
+    if (confirmed.erpApproval?.status === 'APPROVED') {
+      await this.autoPrepare(orderId);
+      return this.toOrderDetailResponse(await this.getOrderOrFail(orderId), 'admin');
+    }
+    return confirmed;
   }
 
   /**
@@ -823,6 +958,7 @@ export class OrdersService {
     const order = await this.ordersRepository.getOrderById(orderId);
     if (!order || (ownerId !== undefined && order.userId !== ownerId)) throw AppError.notFound('Order not found');
     this.assertCancellable(order.status);
+    this.assertNotHandedOver(order);
 
     try {
       // INBUCO already has the order: it must cancel it first (documented outgoing order.cancelled).
@@ -834,7 +970,17 @@ export class OrdersService {
       if (replay) return { order: replay, replayed: true };
       throw error;
     }
-    return { order: await this.respondAndNotify(orderId, OrderStatus.CANCELLED, args.customerNote ?? null), replayed: false };
+    return { order: await this.respondAndNotify(orderId, OrderStatus.CANCELLED, args.customerNote ?? null, ownerId ? 'customer' : 'admin'), replayed: false };
+  }
+
+  /**
+   * Policy 5.1 / 5.2: free cancellation ends when the goods are physically handed to the carrier. A created (registered)
+   * shipment is NOT a handover; the first verified carrier-possession status is (shipments.handed_over_at).
+   */
+  private assertNotHandedOver(order: Pick<OrderDetail, 'shipment'>): void {
+    if (!order.shipment?.handedOverAt) return;
+    throw AppError.conflict('The order was already handed over to the shipping company and can no longer be cancelled directly. '
+      + 'A return can be requested after delivery.', { reason: 'ORDER_HANDED_TO_CARRIER', handedOverAt: order.shipment.handedOverAt });
   }
 
   private assertCancellable(status: OrderStatus): void {
@@ -854,12 +1000,66 @@ export class OrdersService {
     if (record.requestHash !== idempotency.requestHash) throw idempotencyKeyConflict('cancellation');
     const order = await this.ordersRepository.getOrderById(record.resourceId);
     if (!order || order.userId !== userId) throw AppError.internal('Order could not be loaded');
-    return this.toOrderDetailResponse(order);
+    return this.toOrderDetailResponse(order, 'customer');
   }
 
-  /** Logestechs reported DELIVERED_TO_RECIPIENT for an order the admin dispatched: the existing OUT_FOR_DELIVERY -> DELIVERED step. */
-  async applyProviderDelivery(orderId: string): Promise<OrderDetailResponse> {
-    return this.updateOrderStatus(null, orderId, { status: OrderStatus.DELIVERED, internalNote: 'Delivered (Logestechs: DELIVERED_TO_RECIPIENT)' }, null);
+  /**
+   * Logestechs reported DELIVERED_TO_RECIPIENT (verified carrier delivery): PREPARING or OUT_FOR_DELIVERY -> DELIVERED, which
+   * opens the 24-hour completion window. Idempotent: an order that is already DELIVERED (or further) is left untouched, so a
+   * duplicate or late delivery event never restarts the window. Cancelled orders are never reopened.
+   */
+  async applyProviderDelivery(orderId: string, event: { providerEventId?: string | null; occurredAt?: Date } = {}): Promise<OrderDetailResponse | null> {
+    const order = await this.getOrderOrFail(orderId);
+    if (order.fulfillmentType !== FulfillmentType.DELIVERY) return null;
+    if (order.status !== OrderStatus.OUT_FOR_DELIVERY && order.status !== OrderStatus.PREPARING) return null;
+    return this.updateOrderStatus(null, orderId, { status: OrderStatus.DELIVERED, internalNote: 'Delivered (Logestechs: DELIVERED_TO_RECIPIENT)' }, null,
+      { source: EventSource.LOGESTECHS, actorType: ActorType.PROVIDER, fromCarrier: true, providerEventId: event.providerEventId ?? null, occurredAt: event.occurredAt });
+  }
+
+  /** First verified carrier possession: PREPARING -> OUT_FOR_DELIVERY (the goods left the store). Idempotent and forward-only. */
+  async applyProviderHandover(orderId: string, event: { providerEventId?: string | null; rawStatus: string }): Promise<OrderDetailResponse | null> {
+    const order = await this.getOrderOrFail(orderId);
+    if (order.fulfillmentType !== FulfillmentType.DELIVERY || order.status !== OrderStatus.PREPARING) return null;
+    return this.updateOrderStatus(null, orderId, { status: OrderStatus.OUT_FOR_DELIVERY, internalNote: `Handed over to Logestechs (${event.rawStatus})` }, null,
+      { source: EventSource.LOGESTECHS, actorType: ActorType.PROVIDER, fromCarrier: true, providerEventId: event.providerEventId ?? null });
+  }
+
+  /**
+   * Records a carrier event on the order timeline (deduplicated by `dedupeKey`) and, for customer-relevant events, notifies the
+   * customer. Exceptions are administrator-only and never change the order status.
+   */
+  async recordShipmentEvent(orderId: string, event: {
+    type: 'SHIPMENT_CREATED' | 'SHIPMENT_UPDATE' | 'SHIPMENT_EXCEPTION' | 'SHIPMENT_CREATION_FAILED';
+    dedupeKey: string; rawStatus?: string | null; normalized?: string | null; customerVisible: boolean; internalNote?: string | null;
+    customerNote?: string | null; providerEventId?: string | null; notify?: OrderLifecycleEvent;
+  }): Promise<boolean> {
+    const order = await this.ordersRepository.getOrderById(orderId);
+    if (!order) return false;
+    const written = await this.ordersRepository.runInTransaction((tx) => this.recordHistory({
+      orderId, fromStatus: order.status, toStatus: order.status, eventType: event.type, customerVisible: event.customerVisible,
+      note: event.customerNote ?? null, internalNote: event.internalNote?.slice(0, 500) ?? null, source: EventSource.LOGESTECHS,
+      actorType: ActorType.PROVIDER, providerEventId: event.providerEventId ?? null, dedupeKey: event.dedupeKey.slice(0, 191),
+      metadata: { rawStatus: event.rawStatus ?? null, normalizedStatus: event.normalized ?? null },
+    }, tx, event.notify));
+    if (written && event.notify) await this.notifyLifecycle(order, event.notify);
+    return written;
+  }
+
+  /**
+   * The carrier returned an expected delivery date (after creation or a status read). Recorded once per distinct date on the
+   * timeline and announced to the customer; a repeated value is a no-op. Never invented: only the provider's value is used.
+   */
+  async recordExpectedDelivery(orderId: string, expectedDeliveryDate: string): Promise<boolean> {
+    const order = await this.ordersRepository.getOrderById(orderId);
+    if (!order || order.status === OrderStatus.CANCELLED) return false;
+    const lifecycle: OrderLifecycleEvent = { kind: 'EXPECTED_DELIVERY', expectedDeliveryDate };
+    const written = await this.ordersRepository.runInTransaction((tx) => this.recordHistory({
+      orderId, fromStatus: order.status, toStatus: order.status, eventType: OrderEventType.EXPECTED_DELIVERY_UPDATED,
+      source: EventSource.LOGESTECHS, actorType: ActorType.PROVIDER, dedupeKey: `expected-delivery:${orderId}:${expectedDeliveryDate}`,
+      metadata: { expectedDeliveryDate },
+    }, tx, lifecycle));
+    if (written) await this.notifyLifecycle(order, lifecycle);
+    return written;
   }
 
   /**
@@ -879,6 +1079,7 @@ export class OrdersService {
       if (!current) throw AppError.notFound('Order not found');
       if (current.status === OrderStatus.CANCELLED) return; // INBUCO's own order.cancelled arrived first
       this.assertCancellable(current.status);
+      this.assertNotHandedOver(current);
       await this.cancelWithSideEffects(current, adminId, cancel.reason, `Order ${current.orderNumber} cancelled`, tx, cancel.reasonCode, this.cancelHistory(cancel));
     });
   }
@@ -899,6 +1100,7 @@ export class OrdersService {
       const current = await this.ordersRepository.getOrderById(order.id, tx);
       if (!current) throw AppError.notFound('Order not found');
       this.assertCancellable(current.status);
+      this.assertNotHandedOver(current);
       if (current.erpSubmission && ['PROCESSING', 'SUCCEEDED', 'UNKNOWN'].includes(current.erpSubmission.status)) {
         throw AppError.conflict('ERP submission must be reconciled before cancellation');
       }
@@ -922,15 +1124,16 @@ export class OrdersService {
    * left untouched (see `cancellation.refundRequired`): paying money back belongs to the refund flow, not to cancellation.
    */
   /** History text of a cancellation: the customer's own reason, or the administrator's note; internal otherwise. */
-  private cancelHistory(cancel: CancelArgs): { note: string | null; internalNote: string | null } {
+  private cancelHistory(cancel: CancelArgs): CancelHistory {
     // Customer cancellation: the customer's own reason is theirs to see. Admin: only an explicitly entered note is customer-facing.
-    if (cancel.ownerId !== undefined) return { note: cancel.reason.slice(0, 255), internalNote: null };
-    return { note: cancel.customerNote ?? null, internalNote: null };
+    if (cancel.ownerId !== undefined) return { note: cancel.reason.slice(0, 255), internalNote: null, source: EventSource.CUSTOMER, actorType: ActorType.CUSTOMER };
+    // The administrator's free text that was not marked customer-facing stays internal.
+    return { note: cancel.customerNote ?? null, internalNote: cancel.customerNote ? null : cancel.reason.slice(0, 500), source: EventSource.ADMIN, actorType: ActorType.ADMIN };
   }
 
   private async cancelWithSideEffects(order: OrderDetail, actorId: string | null, note: string, movementNote: string,
     tx: Prisma.TransactionClient, reasonCode: CancelReasonCode | null = null,
-    history: { note: string | null; internalNote: string | null } = { note: note.slice(0, 255), internalNote: null }): Promise<number> {
+    history: CancelHistory = { note: note.slice(0, 255), internalNote: null }): Promise<number> {
     await this.transitionOrThrow(order.id, order.status, {
       status: OrderStatus.CANCELLED, cancelledAt: new Date(), cancelReason: note.slice(0, 255), cancelReasonCode: reasonCode,
     }, tx);
@@ -938,25 +1141,32 @@ export class OrdersService {
     await this.loyaltyService.reverseOrder(order, actorId, tx);
     await this.couponsService.releaseForOrder(order.id, tx);
     const released = await this.inventoryService.releaseOrderReservation(order, InventoryMovementType.ORDER_CANCELLED, actorId, movementNote, tx);
-    await this.ordersRepository.createStatusHistory({
-      id: generateUuidV7(), orderId: order.id, fromStatus: order.status, toStatus: OrderStatus.CANCELLED,
-      note: history.note, internalNote: history.internalNote, changedBy: actorId,
+    await this.recordHistory({
+      orderId: order.id, fromStatus: order.status, toStatus: OrderStatus.CANCELLED, note: history.note, internalNote: history.internalNote,
+      changedBy: actorId, reasonCode, source: history.source ?? EventSource.SYSTEM, actorType: history.actorType ?? ActorType.SYSTEM,
     }, tx);
+    // A cancelled order never auto-completes (defensive: cancellable statuses never have a completion job).
+    await this.jobs?.cancel(`order-complete:${order.id}`, 'Order cancelled', tx);
     return sumOf(released);
   }
 
   /**
-   * Advances a confirmed order along the delivery lifecycle.
-   * Reaching DELIVERED marks the cash-on-delivery payment as PAID.
+   * Advances a confirmed order along its lifecycle (administrator, carrier, customer confirmation, automatic steps).
+   * Reaching DELIVERED / PICKED_UP marks the cash-on-delivery payment as PAID (existing invariant), records the actual receipt
+   * time (the after-sales policy anchor) and either completes the order (pickup collection, customer confirmation) or opens the
+   * 24-hour completion window with a durable ORDER_AUTO_COMPLETE job (verified delivery).
    */
   async updateOrderStatus(
     adminId: string | null,
     orderId: string,
     input: UpdateOrderStatusInput,
     paymentCollectorId: string | null = adminId,
+    context: TransitionContext = {},
   ): Promise<OrderDetailResponse> {
     const customerNote = cleanNote(input.note);
-    if (input.status === OrderStatus.OUT_FOR_DELIVERY) {
+    const source = context.source ?? (adminId ? EventSource.ADMIN : EventSource.SYSTEM);
+    const actorType = context.actorType ?? (adminId ? ActorType.ADMIN : ActorType.SYSTEM);
+    if (input.status === OrderStatus.OUT_FOR_DELIVERY && !context.fromCarrier) {
       const order = await this.getOrderOrFail(orderId);
       if (order.fulfillmentType !== FulfillmentType.DELIVERY || order.status !== OrderStatus.PREPARING) {
         throw AppError.conflict('Only preparing delivery orders can be dispatched');
@@ -964,6 +1174,8 @@ export class OrdersService {
       if (!this.integration) throw AppError.serviceUnavailable('Shipment integration is not configured');
       await this.integration.ensureShipment(order);
     }
+    let autoCompleteDueAt: Date | null = null;
+    let completedNow = false;
     await this.ordersRepository.runInTransaction(async (tx) => {
       const order = await this.ordersRepository.getOrderById(orderId, tx);
 
@@ -975,7 +1187,9 @@ export class OrdersService {
         ? { CONFIRMED: OrderStatus.PREPARING, PREPARING: OrderStatus.READY_FOR_PICKUP, READY_FOR_PICKUP: OrderStatus.PICKED_UP }
         : ADMIN_STATUS_TRANSITIONS;
       const next = (transitions as Partial<Record<OrderStatus, OrderStatus>>)[order.status];
-      if (next !== input.status) {
+      // The carrier may report the delivery of a package whose handover scan was never received: PREPARING -> DELIVERED.
+      const carrierSkip = context.fromCarrier && order.status === OrderStatus.PREPARING && input.status === OrderStatus.DELIVERED;
+      if (next !== input.status && !carrierSkip) {
         const hint =
           order.status === OrderStatus.PENDING && input.status === OrderStatus.CONFIRMED
             ? ' Use PATCH /orders/:id/confirm to confirm an order.'
@@ -988,6 +1202,7 @@ export class OrdersService {
 
       const now = new Date();
       const isDelivered = input.status === OrderStatus.DELIVERED || input.status === OrderStatus.PICKED_UP;
+      const receivedAt = context.occurredAt && context.occurredAt.getTime() <= now.getTime() ? context.occurredAt : now;
 
       // ERP approval gate (Delivery and Pickup alike): CONFIRMED -> PREPARING needs INBUCO's order.confirmed first.
       // The same-status write takes the row lock, so an approval webhook and this transition serialize; the approval is
@@ -998,12 +1213,25 @@ export class OrdersService {
         if (!locked?.erpSubmission?.erpConfirmedAt) throw erpApprovalRequired(order.status);
       }
 
-      await this.transitionOrThrow(
-        orderId,
-        order.status,
-        { status: input.status, ...(isDelivered && { completedAt: now }) },
-        tx,
-      );
+      const lifecycle: Prisma.OrderUncheckedUpdateManyInput = {};
+      if (isDelivered) {
+        lifecycle.completedAt = now;
+        lifecycle.receivedAt = receivedAt;
+        if (input.status === OrderStatus.PICKED_UP) {
+          // Verified collection at the branch completes a pickup order; there is no carrier window.
+          Object.assign(lifecycle, { finalizedAt: now, completionSource: CompletionSource.PICKUP_COLLECTION });
+          completedNow = true;
+        } else if (context.customerConfirmation) {
+          Object.assign(lifecycle, { finalizedAt: now, completionSource: CompletionSource.CUSTOMER_CONFIRMATION, receiptConfirmedAt: now });
+          completedNow = true;
+        } else {
+          autoCompleteDueAt = new Date(receivedAt.getTime() + autoCompleteWindowMs());
+          lifecycle.autoCompleteDueAt = autoCompleteDueAt;
+          if (context.providerEventId) lifecycle.deliveryEventRef = context.providerEventId.slice(0, 191);
+        }
+      }
+
+      await this.transitionOrThrow(orderId, order.status, { status: input.status, ...lifecycle }, tx);
 
       if (input.status === OrderStatus.READY_FOR_PICKUP) {
         await this.ordersRepository.updatePickup(orderId, { readyAt: now }, tx);
@@ -1016,7 +1244,7 @@ export class OrdersService {
       }
 
       if (isDelivered) {
-        await this.ordersRepository.updateOrderDelivery(orderId, { deliveredAt: now }, tx);
+        await this.ordersRepository.updateOrderDelivery(orderId, { deliveredAt: receivedAt }, tx);
         await this.ordersRepository.updateOrderPayments(
           orderId,
           PaymentStatus.PENDING,
@@ -1026,21 +1254,36 @@ export class OrdersService {
         await this.loyaltyService.awardForDeliveredOrder(order, adminId, tx);
       }
 
-      await this.ordersRepository.createStatusHistory(
+      await this.recordHistory(
         {
-          id: generateUuidV7(),
           orderId,
           fromStatus: order.status,
           toStatus: input.status,
           note: customerNote,
           internalNote: input.internalNote?.slice(0, 500) ?? null,
           changedBy: adminId,
+          source,
+          actorType,
+          providerEventId: context.providerEventId ?? null,
+          ...(context.metadata !== undefined && { metadata: context.metadata }),
         },
         tx,
       );
+      if (completedNow && input.status === OrderStatus.DELIVERED) {
+        // Customer-declared receipt completes the order in the same step: one timeline entry, no second notification.
+        await this.recordHistory({
+          orderId, fromStatus: OrderStatus.DELIVERED, toStatus: OrderStatus.DELIVERED, eventType: OrderEventType.ORDER_COMPLETED,
+          changedBy: adminId, source, actorType, dedupeKey: `order-completed:${orderId}`, internalNote: 'Customer confirmed receipt',
+          metadata: { completionSource: CompletionSource.CUSTOMER_CONFIRMATION },
+        }, tx);
+      }
+      if (autoCompleteDueAt && this.jobs) {
+        // Deduplicated: a duplicate delivery event can never schedule a second job or move this deadline.
+        await this.jobs.enqueue(JobType.ORDER_AUTO_COMPLETE, `order-complete:${orderId}`, { orderId }, { runAt: autoCompleteDueAt, maxAttempts: 10 }, tx);
+      }
     });
 
-    const response = await this.respondAndNotify(orderId, input.status, customerNote);
+    const response = await this.respondAndNotify(orderId, input.status, customerNote, context.customerConfirmation ? 'customer' : 'admin');
     if (input.status === OrderStatus.PREPARING) await this.publishPreparing(response, adminId);
     return response;
   }
@@ -1058,21 +1301,68 @@ export class OrdersService {
     }
   }
 
+  /**
+   * Automatic CONFIRMED -> PREPARING after INBUCO approved the invoice (order.confirmed). Runs in one transaction with the
+   * outbox rows it needs (customer notification, Logestechs shipment creation for DELIVERY orders). Idempotent and forward-only:
+   *  - CONFIRMED with an approval   -> APPLIED
+   *  - PENDING (approval arrived before the local confirmation committed) -> WAITING (the deferred job retries)
+   *  - PREPARING or later / CANCELLED -> NOT_APPLICABLE (never regressed, never reopened)
+   */
+  async autoPrepare(orderId: string): Promise<'APPLIED' | 'WAITING' | 'NOT_APPLICABLE'> {
+    const outcome = await this.ordersRepository.runInTransaction(async (tx) => {
+      await this.ordersRepository.lockOrder(orderId, tx);
+      const order = await this.ordersRepository.getOrderById(orderId, tx);
+      if (!order) return 'NOT_APPLICABLE' as const;
+      if (order.status === OrderStatus.PENDING) return order.erpSubmission?.erpConfirmedAt ? 'WAITING' as const : 'NOT_APPLICABLE' as const;
+      if (order.status !== OrderStatus.CONFIRMED || !order.erpSubmission?.erpConfirmedAt) return 'NOT_APPLICABLE' as const;
+      await this.prepareAfterErpApproval(order, tx);
+      return 'APPLIED' as const;
+    });
+    if (outcome === 'APPLIED') await this.afterAutoPrepare(orderId);
+    return outcome;
+  }
+
+  /** The in-transaction part of the automatic PREPARING step (row already locked by the caller). */
+  private async prepareAfterErpApproval(order: OrderDetail, tx: Prisma.TransactionClient): Promise<void> {
+    const invoice = order.erpSubmission?.erpInvoice as { number?: unknown; id?: unknown } | null | undefined;
+    const invoiceNumber = typeof invoice?.number === 'string' ? invoice.number : null;
+    await this.transitionOrThrow(order.id, OrderStatus.CONFIRMED, { status: OrderStatus.PREPARING }, tx);
+    await this.recordHistory({
+      orderId: order.id, fromStatus: OrderStatus.CONFIRMED, toStatus: OrderStatus.PREPARING, source: EventSource.INBUCO,
+      actorType: ActorType.PROVIDER, internalNote: `INBUCO approved the invoice${invoiceNumber ? ` ${invoiceNumber}` : ''}; moved to PREPARING automatically`,
+      metadata: { erpInvoiceNumber: invoiceNumber, erpInvoiceId: typeof invoice?.id === 'string' ? invoice.id : null },
+      dedupeKey: `auto-preparing:${order.id}`,
+    }, tx);
+    if (order.fulfillmentType === FulfillmentType.DELIVERY && this.jobs) {
+      await this.jobs.enqueue(JobType.SHIPMENT_CREATE, `shipment-create:${order.id}`, { orderId: order.id }, { maxAttempts: 6 }, tx);
+    }
+  }
+
+  /** After the automatic PREPARING commit: notify, hand the shipment job to a worker now, publish order.preparing. */
+  private async afterAutoPrepare(orderId: string): Promise<void> {
+    const response = await this.respondAndNotify(orderId, OrderStatus.PREPARING);
+    this.jobs?.kick(`shipment-create:${orderId}`);
+    await this.publishPreparing(response, null);
+  }
+
   // ---------------------------------------------------------------------------
   // INBUCO notifications (Phase 3)
   // ---------------------------------------------------------------------------
 
   /**
-   * INBUCO order.confirmed = the ERP APPROVAL of an order ORE CARE submitted with order.created. It is only RECORDED
-   * (approval time, invoice, branch): the order status is NOT changed. The order stays CONFIRMED until an administrator
-   * performs CONFIRMED -> PREPARING, which `updateOrderStatus` refuses until this approval exists. Also persisted while the
-   * order is still PENDING (INBUCO can answer before the local confirmation commits), and when it arrives late for an order
-   * that already moved on. The local reservation still held by a confirmed order is released (INBUCO now owns the stock
-   * deduction; local ERP stock is never decremented here). Idempotent: the first approval time and invoice are kept.
+   * INBUCO order.confirmed = the ERP APPROVAL (invoice approval) of an order ORE CARE submitted with order.created.
+   * The approval time, invoice and branch are recorded (first values kept) and, for a CONFIRMED order, the order moves to
+   * PREPARING automatically in the same transaction, together with the durable outbox rows for the customer notification and
+   * (DELIVERY only) the Logestechs shipment creation. Ordering / duplicates:
+   *  - PENDING (the approval arrived before the local confirmation committed): recorded, and a deferred ORDER_AUTO_PREPARE job
+   *    finishes the step once the confirmation commits (the confirmation itself also continues to PREPARING);
+   *  - PREPARING or later: recorded only (never regressed); CANCELLED: ignored (never reopened);
+   *  - a repeated approval changes nothing (ALREADY_APPLIED).
+   * The local reservation still held by a confirmed order is released (INBUCO owns the stock deduction).
    * Throws 404 for an unknown order and 409 when the notification does not match the order or it was never submitted.
    */
   async applyErpConfirmation(input: ErpOrderNotification & { branchId?: string | null; invoice?: Prisma.InputJsonValue | null }): Promise<ErpOrderEventOutcome> {
-    return this.ordersRepository.runInTransaction(async (tx): Promise<ErpOrderEventOutcome> => {
+    const outcome = await this.ordersRepository.runInTransaction(async (tx): Promise<ErpOrderEventOutcome> => {
       const order = await this.lockErpNotifiedOrder(input, tx);
       if (order.status === OrderStatus.CANCELLED) {
         return { outcome: 'IGNORED', status: order.status, orderNumber: order.orderNumber, reason: 'ORDER_ALREADY_CANCELLED' };
@@ -1087,9 +1377,20 @@ export class OrdersService {
         await this.ordersRepository.recordErpConfirmation(order.id,
           { confirmedAt: new Date(), invoice: input.invoice ?? null, branchId: input.branchId ?? null }, tx);
       }
+      if (order.status === OrderStatus.CONFIRMED) {
+        const approved = await this.ordersRepository.getOrderById(order.id, tx);
+        await this.prepareAfterErpApproval(approved ?? order, tx);
+        return { outcome: 'APPLIED', status: OrderStatus.PREPARING, orderNumber: order.orderNumber, released, fulfillmentType: order.fulfillmentType };
+      }
+      if (order.status === OrderStatus.PENDING && this.jobs) {
+        await this.jobs.enqueue(JobType.ORDER_AUTO_PREPARE, `auto-prepare:${order.id}`, { orderId: order.id },
+          { runAt: new Date(Date.now() + 30_000), maxAttempts: 12 }, tx);
+      }
       return { outcome: alreadyApplied ? 'ALREADY_APPLIED' : 'RECORDED', status: order.status, orderNumber: order.orderNumber,
         released, fulfillmentType: order.fulfillmentType };
     });
+    if (outcome.outcome === 'APPLIED') await this.afterAutoPrepare(input.orderId);
+    return outcome;
   }
 
   /**
@@ -1111,7 +1412,7 @@ export class OrdersService {
       const now = new Date();
       const released = await this.cancelWithSideEffects(order, null, `Cancelled by INBUCO${reason ? `: ${reason}` : ''}`,
         `Order ${order.orderNumber} cancelled by INBUCO`, tx, null,
-        { note: null, internalNote: `Cancelled by INBUCO${reason ? `: ${reason}` : ''}`.slice(0, 500) });
+        { note: null, internalNote: `Cancelled by INBUCO${reason ? `: ${reason}` : ''}`.slice(0, 500), source: EventSource.INBUCO, actorType: ActorType.PROVIDER });
       await this.ordersRepository.recordErpCancellation(order.id, { cancelledAt: now, reason }, tx);
       return { outcome: 'APPLIED', status: OrderStatus.CANCELLED, orderNumber: order.orderNumber, released };
     });
@@ -1353,21 +1654,105 @@ export class OrdersService {
   }
 
   /** Called only after the transaction committed; the notification cannot affect the order. */
-  private async respondAndNotify(orderId: string, status: OrderStatus, note: string | null = null): Promise<OrderDetailResponse> {
+  private async respondAndNotify(orderId: string, status: OrderStatus, note: string | null = null, audience: 'customer' | 'admin' = 'admin'): Promise<OrderDetailResponse> {
     const order = await this.getOrderOrFail(orderId);
     await this.notifyOrderStatus(order, status, note);
-    return this.toOrderDetailResponse(order);
+    return this.toOrderDetailResponse(order, audience);
   }
 
   /** `note` is the customer-facing note stored with this transition's history row. One notification per (order, status). */
   private async notifyOrderStatus(order: OrderDetail, status: OrderStatus, note: string | null = null): Promise<void> {
     if (!this.notifications) return;
     try {
-      const notification = buildOrderStatusNotification(order, status, note);
+      const notification = buildOrderStatusNotification(this.notificationSubject(order), status, note);
       if (notification) await this.notifications.notifySafely(notification);
     } catch (error) {
       logger.error(`Failed to notify order ${order.id} status ${status}`, error);
     }
+  }
+
+  private async notifyLifecycle(order: OrderDetail, lifecycle: OrderLifecycleEvent): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      await this.notifications.notifySafely(buildOrderLifecycleNotification(order, lifecycle));
+    } catch (error) {
+      logger.error(`Failed to notify order ${order.id} ${lifecycle.kind}`, error);
+    }
+  }
+
+  private notificationSubject(order: OrderDetail) {
+    return { ...order, expectedDeliveryDate: expectedDeliveryDateOf(order.shipment?.expectedDeliveryKind, order.shipment?.expectedDeliveryAt) };
+  }
+
+  /**
+   * One order history row plus, for customer-notified events, its durable ORDER_NOTIFICATION outbox job in the SAME
+   * transaction. The notification sent right after the commit is the fast path; the job guarantees the customer is notified
+   * even if the process stops between the commit and that call (the job then finds the notification by its event key, or
+   * creates it). Rows with a `dedupeKey` are written once per logical event. Returns false for a duplicate.
+   */
+  private async recordHistory(data: HistoryInput, tx: Prisma.TransactionClient, lifecycle?: OrderLifecycleEvent): Promise<boolean> {
+    const row = { eventType: OrderEventType.STATUS_CHANGED, customerVisible: true, ...data, id: data.id ?? generateUuidV7() };
+    const written = row.dedupeKey
+      ? await this.ordersRepository.createStatusHistoryOnce(row as typeof row & { dedupeKey: string }, tx)
+      : (await this.ordersRepository.createStatusHistory(row, tx), true);
+    if (!written || !this.jobs || !this.notifications) return written;
+    const isStatusChange = row.eventType === OrderEventType.STATUS_CHANGED;
+    if (isStatusChange && row.customerVisible) {
+      const status = row.toStatus as OrderStatus;
+      await this.jobs.enqueue(JobType.ORDER_NOTIFICATION, `order-notify:${row.orderId}:${status}`,
+        { orderId: row.orderId, kind: 'STATUS', status, note: (row.note as string | null | undefined) ?? null }, { maxAttempts: 8 }, tx);
+    } else if (lifecycle) {
+      const suffix = lifecycle.kind === 'EXPECTED_DELIVERY' ? lifecycle.expectedDeliveryDate : lifecycle.kind === 'DELIVERY_POSTPONED' ? lifecycle.eventId : '';
+      await this.jobs.enqueue(JobType.ORDER_NOTIFICATION, `order-notify:${row.orderId}:${lifecycle.kind}${suffix ? `:${suffix}` : ''}`.slice(0, 191),
+        { orderId: row.orderId, kind: 'LIFECYCLE', lifecycle } as unknown as Prisma.InputJsonValue, { maxAttempts: 8 }, tx);
+    }
+    return written;
+  }
+
+  /**
+   * ORDER_NOTIFICATION outbox job: (re)creates the customer notification. Idempotent through the notification event key: if the
+   * fast path already stored it, nothing is sent twice. Uses the strict publisher so a failure is retried.
+   */
+  async processOrderNotificationJob(job: JobRecord): Promise<void> {
+    const payload = job.payload as { orderId: string; kind: 'STATUS' | 'LIFECYCLE'; status?: OrderStatus; note?: string | null; lifecycle?: OrderLifecycleEvent };
+    if (!this.notifications) return;
+    const order = await this.ordersRepository.getOrderById(payload.orderId);
+    if (!order) return;
+    const input = payload.kind === 'LIFECYCLE' && payload.lifecycle
+      ? buildOrderLifecycleNotification(order, payload.lifecycle)
+      : buildOrderStatusNotification(this.notificationSubject(order), payload.status!, payload.note ?? null);
+    if (!input) return;
+    if (this.notifications.notify) await this.notifications.notify(input);
+    else await this.notifications.notifySafely(input);
+  }
+
+  /** Administrator operational timeline: order events, carrier status events, webhook deliveries and background jobs. */
+  async getOperationalTimeline(orderId: string): Promise<{ orderId: string; orderNumber: string; entries: OperationalTimelineEntry[] }> {
+    const order = await this.ordersRepository.getOrderById(orderId);
+    if (!order) throw AppError.notFound('Order not found');
+    const { shipmentEvents, webhooks, jobs } = await this.ordersRepository.getOperationalRecords(orderId);
+    const entries: OperationalTimelineEntry[] = [
+      ...buildOperationalTimeline(order.statusHistory),
+      ...shipmentEvents.map((e) => ({ kind: 'SHIPMENT_EVENT' as const, type: e.normalizedStatus ?? 'UNKNOWN', occurredAt: e.occurredAt ?? e.createdAt,
+        status: e.rawStatus, source: e.source, providerEventId: e.providerEventId, details: { webhookEventId: e.webhookEventId } })),
+      ...webhooks.map((w) => ({ kind: 'WEBHOOK' as const, type: `LOGESTECHS_WEBHOOK_${w.status}`, occurredAt: w.receivedAt, status: w.rawStatus,
+        source: EventSource.LOGESTECHS, details: { id: w.id, attempts: w.attempts, error: w.error, processedAt: w.processedAt } })),
+      ...jobs.map((j) => ({ kind: 'JOB' as const, type: `${j.type}_${j.status}`, occurredAt: j.completedAt ?? j.createdAt, status: j.status,
+        source: EventSource.SYSTEM, details: { id: j.id, attempts: j.attempts, maxAttempts: j.maxAttempts, lastError: j.lastError, runAt: j.runAt, result: j.result } })),
+    ].sort((a, b) => new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime());
+    return { orderId, orderNumber: order.orderNumber, entries };
+  }
+
+  /** Customer tracking view (owner only): sanitized timeline, carrier tracking and completion state. */
+  async getTracking(userId: string, orderId: string) {
+    const order = await this.ordersRepository.getOrderById(orderId);
+    if (!order || order.userId !== userId) throw AppError.notFound('Order not found');
+    const detail = this.toOrderDetailResponse(order, 'customer');
+    return {
+      orderId: detail.id, orderNumber: detail.orderNumber, status: detail.status, fulfillmentType: detail.fulfillmentType,
+      statusLabel: detail.statusLabel, timeline: detail.timeline, tracking: detail.tracking, expectedDeliveryDate: detail.expectedDeliveryDate,
+      completion: detail.completion, canConfirmReceipt: detail.canConfirmReceipt, canCancel: detail.canCancel, pickup: detail.pickup,
+    };
   }
 
   private toPaginatedResponse(
@@ -1404,10 +1789,45 @@ export class OrdersService {
     };
   }
 
-  private toOrderDetailResponse(order: OrderDetail): OrderDetailResponse {
+  /**
+   * `audience` decides what operational data is serialized: administrators see integration errors, carrier costs and the
+   * operational timeline; customers get the same keys with internal values nulled (backward-compatible shape) and only
+   * customer-visible notes.
+   */
+  private toOrderDetailResponse(order: OrderDetail, audience: 'customer' | 'admin' = 'customer'): OrderDetailResponse {
     const payment = order.payments[0];
+    const admin = audience === 'admin';
+    const internal = <T>(value: T): T | null => (admin ? value : null);
+    const shipment = order.shipment;
+    const expectedDeliveryDate = expectedDeliveryDateOf(shipment?.expectedDeliveryKind, shipment?.expectedDeliveryAt);
+    const handedOver = !!shipment?.handedOverAt;
 
     return {
+      statusLabel: ORDER_STATUS_LABELS[order.status],
+      timeline: buildCustomerTimeline(order.statusHistory),
+      ...(admin && { operationalTimeline: buildOperationalTimeline(order.statusHistory) }),
+      expectedDeliveryDate,
+      tracking: shipment && order.fulfillmentType === FulfillmentType.DELIVERY ? {
+        carrier: shipment.provider,
+        status: shipment.normalizedStatus ?? null,
+        rawStatus: internal(shipment.providerStatus),
+        trackingNumber: shipment.barcode ?? null,
+        trackingUrl: shipment.trackingUrl,
+        expectedDelivery: expectedDeliveryDate ? { date: expectedDeliveryDate, kind: shipment.expectedDeliveryKind } : null,
+        expectedDeliveryRaw: internal(shipment.expectedDeliveryRaw),
+        handedOverAt: shipment.handedOverAt,
+        deliveredAt: shipment.deliveredAt,
+        lastEventAt: shipment.lastEventAt,
+        exception: internal(shipment.exceptionReason ? { reason: shipment.exceptionReason, at: shipment.exceptionAt } : null),
+      } : null,
+      completion: {
+        state: order.finalizedAt ? 'COMPLETED' : order.status === OrderStatus.DELIVERED && order.autoCompleteDueAt ? 'AWAITING_CONFIRMATION'
+          : order.status === OrderStatus.DELIVERED ? 'DELIVERED_LEGACY' : 'NOT_RECEIVED',
+        receivedAt: order.receivedAt, receiptConfirmedAt: order.receiptConfirmedAt, autoCompleteDueAt: order.autoCompleteDueAt,
+        completedAt: order.finalizedAt, source: order.completionSource,
+      },
+      canConfirmReceipt: order.fulfillmentType === FulfillmentType.DELIVERY && !order.finalizedAt
+        && (order.status === OrderStatus.OUT_FOR_DELIVERY || (order.status === OrderStatus.DELIVERED && !!order.autoCompleteDueAt)),
       id: order.id,
       orderNumber: order.orderNumber,
       status: order.status,
@@ -1415,20 +1835,24 @@ export class OrdersService {
       pickup: order.pickup ? toPickupResponse(order.pickup) : null,
       erpApproval: toErpApproval(order),
       erpStatus: order.erpSubmission ? { status: order.erpSubmission.status, attempts: order.erpSubmission.attempts,
-        lastError: order.erpSubmission.lastError, acceptedAt: order.erpSubmission.acceptedAt,
+        lastError: internal(order.erpSubmission.lastError), acceptedAt: order.erpSubmission.acceptedAt,
         providerStatus: order.erpSubmission.providerStatus, cancelStatus: order.erpSubmission.cancelStatus,
-        cancelLastError: order.erpSubmission.cancelLastError } : null,
+        cancelLastError: internal(order.erpSubmission.cancelLastError) } : null,
       shipment: order.shipment ? { id: order.shipment.id, provider: order.shipment.provider,
         externalId: order.shipment.externalId, barcode: order.shipment.barcode, invoice: order.shipment.invoice,
         trackingUrl: order.shipment.trackingUrl, providerStatus: order.shipment.providerStatus,
         operationStatus: order.shipment.operationStatus, statusSyncedAt: order.shipment.statusSyncedAt,
-        providerCreatedAt: order.shipment.providerCreatedAt, createAttempts: order.shipment.createAttempts, lastError: order.shipment.lastError,
-        cancelStatus: order.shipment.cancelStatus, cancelledAt: order.shipment.cancelledAt, cancelLastError: order.shipment.cancelLastError,
-        cost: order.shipment.cost === null ? null : Number(order.shipment.cost),
+        providerCreatedAt: order.shipment.providerCreatedAt, createAttempts: order.shipment.createAttempts, lastError: internal(order.shipment.lastError),
+        cancelStatus: order.shipment.cancelStatus, cancelledAt: order.shipment.cancelledAt, cancelLastError: internal(order.shipment.cancelLastError),
+        // Carrier cost is the store's operational cost, never a customer charge: administrators only.
+        cost: admin && order.shipment.cost !== null ? Number(order.shipment.cost) : null,
         cod: order.shipment.cod === null ? null : Number(order.shipment.cod), reference: order.shipment.reference,
+        normalizedStatus: order.shipment.normalizedStatus ?? null, handedOverAt: order.shipment.handedOverAt ?? null,
+        deliveredAt: order.shipment.deliveredAt ?? null, expectedDeliveryDate,
+        exceptionReason: internal(order.shipment.exceptionReason ?? null),
         quote: order.shipment.quoteStatus ? { status: order.shipment.quoteStatus, usable: isQuoteUsable(order.shipment, order.id),
           quotedAt: order.shipment.quotedAt, expiresAt: quoteExpiresAt(order.shipment.quotedAt), currency: order.shipment.quoteCurrency,
-          lastError: order.shipment.lastError, configuration: order.shipment.configuration } : null } : null,
+          lastError: internal(order.shipment.lastError), configuration: internal(order.shipment.configuration) } : null } : null,
       returnRequest: order.returnRequest ? { id: order.returnRequest.id, status: order.returnRequest.status,
         reasonCode: order.returnRequest.reasonCode, resolution: order.returnRequest.resolution, shippingBearer: order.returnRequest.shippingBearer,
         reason: order.returnRequest.reason, reviewNote: order.returnRequest.reviewNote, createdAt: order.returnRequest.createdAt } : null,
@@ -1493,17 +1917,12 @@ export class OrdersService {
           ? { rating: item.productReview.rating, comment: item.productReview.comment, createdAt: item.productReview.createdAt }
           : null,
       })),
-      statusHistory: order.statusHistory.map((entry) => ({
-        fromStatus: entry.fromStatus,
-        toStatus: entry.toStatus,
-        note: isLegacySystemNote(entry.note) ? null : entry.note,
-        createdAt: entry.createdAt,
-      })),
+      statusHistory: legacyStatusHistory(order.statusHistory),
       placedAt: order.placedAt,
       completedAt: order.completedAt,
       cancelledAt: order.cancelledAt,
       cancelReason: order.cancelReason,
-      canCancel: isCancellableStatus(order.status),
+      canCancel: isCancellableStatus(order.status) && !handedOver,
       cancellation:
         order.status === OrderStatus.CANCELLED
           ? {

@@ -16,6 +16,7 @@ import { FulfillmentConfiguration } from "./fulfillment-configuration";
 import { OrderProgress } from "./order-progress";
 import { OrderItemsCard } from "./order-items-card";
 import { OrderTimeline } from "./order-timeline";
+import { OrderLifecycleCard, OrderOperationsCard } from "./order-lifecycle-cards";
 import { RefundRequestsCard } from "@/features/refund-requests/components/refund-requests-card";
 import { ErpApprovalBadge } from "./order-badges";
 import { OrderCustomerCard, OrderErpApprovalCard, OrderDeliveryCard, OrderNotesCard, OrderPaymentCard } from "./order-info-cards";
@@ -112,11 +113,13 @@ export function OrderDetailView({ id }: { id: string }) {
               <FulfillmentConfiguration key={order.id} order={order} />
               <OrderItemsCard order={order} />
               <OrderTimeline history={order.statusHistory} />
+              <OrderOperationsCard orderId={order.id} />
               <RefundRequestsCard orderId={order.id} />
             </div>
             <div className="flex min-w-0 flex-col gap-6">
               <OrderCustomerCard customer={order.customer} />
               <OrderDeliveryCard address={order.deliveryAddress} />
+              <OrderLifecycleCard order={order} />
               {order.erpApproval ? <OrderErpApprovalCard approval={order.erpApproval} /> : null}
               <OrderPaymentCard order={order} />
               <OrderNotesCard order={order} />

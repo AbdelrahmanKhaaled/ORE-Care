@@ -3,6 +3,7 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '@/app.js';
+import type { JobQueue } from '@/modules/jobs/job-queue.js';
 import { logger } from '@/common/utils/logger.js';
 import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
@@ -175,7 +176,7 @@ describe('Order push notifications (FCM)', () => {
       expect(fcm.sent).toHaveLength(3);
       for (const message of fcm.sent) {
         expect(Object.keys(message.data ?? {}).sort()).toEqual(
-          ['deepLink', 'notificationId', 'orderId', 'orderNumber', 'status', 'targetUserId', 'type'],
+          ['deepLink', 'event', 'notificationId', 'orderId', 'orderNumber', 'status', 'targetUserId', 'type'],
         );
         expect(message.data).toMatchObject({ orderId: order.id, orderNumber: order.orderNumber, type: 'ORDER_STATUS', targetUserId: customer.id });
         expect(message.data?.targetUserId).not.toBe(admin.id); // never the actor who changed the status
@@ -215,5 +216,37 @@ describe('Order push notifications (FCM)', () => {
     await placeOrder();
 
     expect(fcm.sent[0]!.tokens).toEqual(['sarah-android']);
+  });
+
+  describe('durable push delivery (PUSH_DELIVERY jobs)', () => {
+    it('retries a transient FCM failure without duplicating the logical notification, then delivers it', async () => {
+      // Every targeted device fails with a transient error: the job keeps the notification and retries later.
+      fcm.outcomes['sarah-android'] = 'messaging/internal-error';
+      fcm.outcomes['sarah-iphone'] = 'messaging/server-unavailable';
+      const order = await placeOrder();
+      const job = db.state.backgroundJobs.find((j) => j.type === 'PUSH_DELIVERY')!;
+      expect(job).toMatchObject({ status: 'PENDING', attempts: 1, lastError: expect.stringContaining('FCM delivery failed') });
+      expect(db.state.notifications.filter((n) => n.data?.orderId === order.id)).toHaveLength(1);
+      delete fcm.outcomes['sarah-android']; delete fcm.outcomes['sarah-iphone'];
+      const jobs = app.locals.jobs as JobQueue;
+      await jobs.runDue(10, new Date(job.runAt.getTime() + 1));
+      expect(db.state.backgroundJobs.find((j) => j.id === job.id)).toMatchObject({ status: 'SUCCEEDED', result: expect.objectContaining({ successCount: 2 }) });
+      expect(db.state.notifications.filter((n) => n.data?.orderId === order.id)).toHaveLength(1);
+      expect(fcm.sent).toHaveLength(2); // one failed attempt + one successful retry, no extra push
+    });
+
+    it('a partial success is never retried (the devices that received it would get a duplicate) and invalid tokens are removed', async () => {
+      fcm.outcomes['sarah-iphone'] = 'messaging/registration-token-not-registered';
+      await placeOrder();
+      expect(db.state.backgroundJobs.find((j) => j.type === 'PUSH_DELIVERY')).toMatchObject({ status: 'SUCCEEDED' });
+      expect(tokens.map((t) => t.token)).not.toContain('sarah-iphone');
+    });
+
+    it('a user without devices is a successful no-op (the inbox remains the source of truth)', async () => {
+      tokens.splice(0, tokens.length);
+      await placeOrder();
+      expect(db.state.backgroundJobs.find((j) => j.type === 'PUSH_DELIVERY')).toMatchObject({ status: 'SUCCEEDED', result: expect.objectContaining({ status: 'NO_TARGETS' }) });
+      expect(db.state.notifications).toHaveLength(1);
+    });
   });
 });

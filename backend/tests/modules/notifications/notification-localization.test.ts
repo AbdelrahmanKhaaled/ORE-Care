@@ -42,8 +42,8 @@ const EXPECTED: Record<string, { en: [string, string]; ar: [string, string] }> =
     ar: ['تم تأكيد طلبك', `تم تأكيد طلبك رقم ${N}. يمكنك استلامه من Olaya Branch، King Fahd Road. الموعد المتوقع لجاهزية الطلب: ${ETA.toISOString()}.`],
   },
   PREPARING: {
-    en: ['Your order is being prepared', `We are preparing your order ${N}.`],
-    ar: ['جارٍ تجهيز طلبك', `نقوم الآن بتجهيز طلبك رقم ${N}.`],
+    en: ['Your order is being prepared', `Your order ${N} has been confirmed and is being prepared.`],
+    ar: ['جارٍ تجهيز طلبك', `تم تأكيد طلبك رقم ${N} وجارٍ تجهيزه.`],
   },
   OUT_FOR_DELIVERY: {
     en: ['Your order is on the way', `Your order ${N} is out for delivery.`],
@@ -330,18 +330,16 @@ describe('Notification localization for INBUCO order.confirmed / order.cancelled
   });
 
   it.each([
-    ['ar', ['جارٍ تجهيز طلبك', (n: string) => `نقوم الآن بتجهيز طلبك رقم ${n}.`]],
-    ['en', ['Your order is being prepared', (n: string) => `We are preparing your order ${n}.`]],
-    [null, ['Your order is being prepared', (n: string) => `We are preparing your order ${n}.`]],
+    ['ar', ['جارٍ تجهيز طلبك', (n: string) => `تم تأكيد طلبك رقم ${n} وجارٍ تجهيزه.`]],
+    ['en', ['Your order is being prepared', (n: string) => `Your order ${n} has been confirmed and is being prepared.`]],
+    [null, ['Your order is being prepared', (n: string) => `Your order ${n} has been confirmed and is being prepared.`]],
   ] as const)('INBUCO confirmation notifies a %s user in their language', async (language, [title, body]) => {
     const { customer, id, orderNumber } = await confirmedOrderOf(language, 'device-1');
 
     const res = await notify('order.confirmed', [{ orderId: id, orderNumber, branchId: 'inbuco-branch-1' }]);
 
-    // The approval alone notifies nobody and moves nothing; the administrator's PREPARING transition notifies the customer.
-    expect(res.body).toMatchObject({ status: 'PROCESSED', results: [{ outcome: 'RECORDED', status: 'CONFIRMED' }] });
-    expect(lastStoredFor(customer.id)).toMatchObject({ title: expect.not.stringMatching(/prepared|تجهيز/) });
-    expect((await request(app).patch(`/api/orders/${id}/status`).set(auth(admin.token)).send({ status: 'PREPARING' })).status).toBe(200);
+    // The invoice approval moves the order to PREPARING automatically and notifies the customer in their language.
+    expect(res.body).toMatchObject({ status: 'PROCESSED', results: [{ outcome: 'APPLIED', status: 'PREPARING' }] });
     expect(lastStoredFor(customer.id)).toMatchObject({ title, body: body(orderNumber) });
     expect(lastPushTo('device-1')).toMatchObject({
       notification: { title, body: body(orderNumber) },

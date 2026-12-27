@@ -5261,6 +5261,261 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "18 - Order Lifecycle & After-sales",
+      "item": [
+        {
+          "name": "Order Tracking",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/tracking",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "tracking"
+              ]
+            },
+            "description": "Owner only. Sanitized timeline (status changes + customer-visible lifecycle events, customer notes only, localized labels), carrier tracking, expectedDeliveryDate (YYYY-MM-DD from the carrier, never estimated), completion state and canConfirmReceipt."
+          },
+          "response": []
+        },
+        {
+          "name": "Confirm Order Receipt (idempotent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/received",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "received"
+              ]
+            },
+            "description": "OUT_FOR_DELIVERY -> DELIVERED + completed, or DELIVERED inside the 24-hour window -> completed now. Repeating it returns 200 with the unchanged order. Pickup orders: 409 RECEIPT_NOT_APPLICABLE."
+          },
+          "response": []
+        },
+        {
+          "name": "After-sales Eligibility",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/eligibility",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "after-sales",
+                "eligibility"
+              ]
+            },
+            "description": "Policy engine result: actions (cancel, delayCancellation, returnForRefund, defectReport, exchange, confirmReceipt, dataCorrection) each ELIGIBLE / INELIGIBLE / REQUIRES_MANUAL_REVIEW / MISSING_INFORMATION / CONFLICTING_REQUEST with localized messages, deadlines and item-level remaining quantities."
+          },
+          "response": []
+        },
+        {
+          "name": "Upload After-sales Evidence (photo)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/evidence",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "after-sales",
+                "evidence"
+              ]
+            },
+            "description": "multipart field `file`: JPG/PNG/WebP/GIF/AVIF up to 5 MB, max 10 per order. Returns { id } to send in evidenceIds. Private: never publicly served."
+          },
+          "response": []
+        },
+        {
+          "name": "Submit Partial Return (defect, with evidence)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"REFUND\",\n  \"reasonCode\": \"DAMAGED\",\n  \"reason\": \"The pump arrived broken\",\n  \"items\": [\n    {\n      \"orderItemId\": \"{{orderItemId}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"evidenceIds\": [\n    \"{{evidenceId}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/requests",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "after-sales",
+                "requests"
+              ]
+            },
+            "description": "Server re-evaluates the policy under the order lock. 201 REQUESTED (underReview=true when a policy point needs an administrator), 409 POLICY_INELIGIBLE / POLICY_CONFLICTING_REQUEST / REFUND_QUANTITY_EXCEEDED, 422 POLICY_MISSING_INFORMATION (e.g. evidence)."
+          },
+          "response": []
+        },
+        {
+          "name": "Submit Exchange (replacement product)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"EXCHANGE\",\n  \"reasonCode\": \"CHANGE_OF_MIND\",\n  \"reason\": \"I prefer the other shade\",\n  \"items\": [\n    {\n      \"orderItemId\": \"{{orderItemId}}\",\n      \"quantity\": 1,\n      \"replacementProductId\": \"{{productId}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/requests",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "after-sales",
+                "requests"
+              ]
+            },
+            "description": "priceDifference (+ customer pays / - store refunds) is recorded for a manual settlement; nothing is charged automatically."
+          },
+          "response": []
+        },
+        {
+          "name": "Submit Delay Cancellation Request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CANCELLATION\",\n  \"reason\": \"Still not delivered after a month\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/requests",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "after-sales",
+                "requests"
+              ]
+            },
+            "description": "Policy 4.3 / 5.3 (> 21 days): always reviewed (force majeure). No items: covers the whole order."
+          },
+          "response": []
+        },
+        {
+          "name": "List After-sales Requests",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/requests",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                "{{orderId}}",
+                "after-sales",
+                "requests"
+              ]
+            },
+            "description": "Request history with requestType, underReview, policyMessage, lines (received / inspection / replacement), priceDifference, evidence and the customer-facing timeline."
+          },
+          "response": []
+        }
+      ]
     }
   ]
 }

@@ -253,7 +253,11 @@ export interface ErpApproval {
   invoiceNumber: string | null;
 }
 
-export type RefundRequestStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'PROCESSING' | 'REFUNDED' | 'FAILED' | 'UNKNOWN';
+export type RefundRequestStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'PROCESSING' | 'REFUNDED' | 'FAILED' | 'UNKNOWN' | 'EXCHANGED';
+
+/** REFUND (return for refund), EXCHANGE, CANCELLATION (delayed-order cancellation for review). */
+export type AfterSalesRequestType = 'REFUND' | 'EXCHANGE' | 'CANCELLATION';
+export type InspectionOutcome = 'RESELLABLE' | 'OPENED' | 'DAMAGED' | 'DEFECTIVE' | 'NOT_RECEIVED';
 
 export interface RefundRequestItem {
   orderItemId: string;
@@ -263,6 +267,12 @@ export interface RefundRequestItem {
   quantity: number;
   unitPrice: number;
   amount: number;
+  receivedQuantity?: number | null;
+  inspectionOutcome?: InspectionOutcome | null;
+  restockQuantity?: number | null;
+  replacementProductId?: string | null;
+  replacementProductName?: string | null;
+  replacementUnitPrice?: number | null;
 }
 
 export interface RefundRequestHistoryEntry {
@@ -301,6 +311,19 @@ export interface RefundRequest {
   lastError: string | null;
   payoutReference: string | null;
   updatedAt?: string;
+  requestType?: AfterSalesRequestType;
+  /** An unresolved / exceptional policy point must be decided by an administrator. */
+  reviewRequired?: boolean;
+  reviewReasons?: string[] | null;
+  policyVersion?: string | null;
+  policyEvaluation?: { action?: string; decision?: { status: string; rules: string[]; reasons: string[]; deadline: string | null;
+    message: { en: string; ar: string } | null }; policyStatus?: string; receipt?: { receivedAt: string | null; source: string | null } } | null;
+  returnReceivedAt?: string | null;
+  inspectedAt?: string | null;
+  refundDueAt?: string | null;
+  priceDifference?: { amount: number; status: string | null; direction: 'CUSTOMER_PAYS' | 'STORE_REFUNDS' | 'NONE' } | null;
+  evidence?: Array<{ id: string; mimeType: string; sizeBytes: number; createdAt: string }>;
+  overrideReason?: string | null;
   order?: { orderNumber: string; status: OrderStatus; fulfillmentType: 'DELIVERY' | 'PICKUP'; customerName: string; customerPhone: string; totalAmount: number };
 }
 
@@ -325,7 +348,17 @@ export interface OrderDetail
     statusSyncedAt?: string | null; providerCreatedAt?: string | null; createAttempts?: number; lastError?: string | null;
     cancelStatus?: string | null; cancelledAt?: string | null; cancelLastError?: string | null;
     /** Admin-entered shipment reference: 4 letters + 4 digits (e.g. ABCD1234). */
-    reference?: string | null; quote?: ShipmentQuote | null } | null;
+    reference?: string | null; quote?: ShipmentQuote | null;
+    normalizedStatus?: string | null; handedOverAt?: string | null; deliveredAt?: string | null; expectedDeliveryDate?: string | null;
+    exceptionReason?: string | null } | null;
+  /** Carrier expected delivery date (YYYY-MM-DD) when Logestechs returned one; never estimated. */
+  expectedDeliveryDate?: string | null;
+  tracking?: { carrier: string; status: string | null; rawStatus: string | null; trackingNumber: string | null; trackingUrl: string | null;
+    expectedDelivery: { date: string; kind: string | null } | null; handedOverAt: string | null; deliveredAt: string | null;
+    lastEventAt: string | null; exception: { reason: string; at: string | null } | null } | null;
+  completion?: { state: 'NOT_RECEIVED' | 'AWAITING_CONFIRMATION' | 'COMPLETED' | 'DELIVERED_LEGACY'; receivedAt: string | null;
+    receiptConfirmedAt: string | null; autoCompleteDueAt: string | null; completedAt: string | null; source: string | null };
+  operationalTimeline?: OperationalTimelineEntry[];
   returnRequest?: { id: string; status: string; reason: string; reviewNote: string | null; createdAt: string } | null;
   canRequestReturn?: boolean;
 
@@ -933,4 +966,22 @@ export interface ShippingSettings {
   isConfigured: boolean;
   updatedAt: string | null;
   updatedBy: { id: string; fullName: string } | null;
+}
+
+/** Administrator timeline entry (order events, carrier events, webhook deliveries, background jobs). */
+export interface OperationalTimelineEntry {
+  kind: 'ORDER_EVENT' | 'SHIPMENT_EVENT' | 'WEBHOOK' | 'JOB';
+  type: string;
+  occurredAt: string;
+  fromStatus?: OrderStatus | null;
+  status?: string | null;
+  source?: string | null;
+  actorType?: string | null;
+  actorId?: string | null;
+  customerNote?: string | null;
+  internalNote?: string | null;
+  reasonCode?: string | null;
+  providerEventId?: string | null;
+  customerVisible?: boolean;
+  details?: Record<string, unknown> | null;
 }

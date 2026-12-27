@@ -16,6 +16,17 @@ import { type NotificationEventName, notificationEventKey, type NotificationPubl
 import type { NotificationTemplateKey } from '../notifications/notification-templates.js';
 import { maskPayoutDestination } from '../returns/returns.policy.js';
 import type { RefundOrder, RefundRequestDetail, RefundRequestsRepository } from './refund-requests.repository.js';
+import { resolveProductPricing } from '../../common/utils/product-pricing.js';
+import type { Prisma } from '../../generated/prisma/client.js';
+import {
+  evaluateOrder,
+  governingAction,
+  netUnitCents,
+  resolvePolicy,
+  type ActionEligibility,
+  type PolicyConfig,
+} from '../after-sales/after-sales-policy.js';
+import { toPolicyOrder } from '../after-sales/after-sales.service.js';
 import type {
   CreateRefundRequestInput,
   RefundRequestListQuery,
@@ -35,7 +46,57 @@ export const RefundRequestConflict = {
   INVALID_STATE: 'REFUND_REQUEST_INVALID_STATE',
   PAYOUT_DETAILS_MISSING: 'REFUND_PAYOUT_DETAILS_MISSING',
   APPROVED_ABOVE_REQUESTED: 'REFUND_APPROVED_ABOVE_REQUESTED',
+  POLICY_INELIGIBLE: 'POLICY_INELIGIBLE',
+  POLICY_CONFLICTING_REQUEST: 'POLICY_CONFLICTING_REQUEST',
+  MISSING_INFORMATION: 'POLICY_MISSING_INFORMATION',
+  INVALID_EVIDENCE: 'INVALID_EVIDENCE',
+  REPLACEMENT_UNAVAILABLE: 'REPLACEMENT_UNAVAILABLE',
+  DECISION_NOTE_REQUIRED: 'POLICY_DECISION_NOTE_REQUIRED',
+  ALREADY_INSPECTED: 'RETURN_ALREADY_INSPECTED',
+  NOT_APPLICABLE: 'AFTER_SALES_NOT_APPLICABLE',
 } as const;
+
+export type AfterSalesRequestType = 'REFUND' | 'EXCHANGE' | 'CANCELLATION';
+
+export interface AfterSalesSubmitOptions {
+  type?: AfterSalesRequestType;
+  evidenceIds?: string[];
+  /** Per line: the replacement product of an exchange (same product when omitted). */
+  replacements?: Map<string, string | null>;
+  /** REQUIRE (new after-sales API): missing evidence is MISSING_INFORMATION. FLAG (legacy refund endpoint): flagged for review. */
+  evidenceMode?: 'REQUIRE' | 'FLAG';
+  policy?: PolicyConfig;
+  now?: Date;
+}
+
+export interface InspectionInput {
+  items: Array<{ orderItemId: string; receivedQuantity: number; inspectionOutcome: 'RESELLABLE' | 'OPENED' | 'DAMAGED' | 'DEFECTIVE' | 'NOT_RECEIVED' }>;
+  note?: string;
+}
+
+const RECEIVED_TEMPLATES: Record<AfterSalesRequestType, NotificationTemplateKey> = {
+  REFUND: 'REFUND_REQUEST_RECEIVED', EXCHANGE: 'EXCHANGE_REQUEST_RECEIVED', CANCELLATION: 'CANCELLATION_REQUEST_RECEIVED',
+};
+const DECISION_TEMPLATES: Record<AfterSalesRequestType, { APPROVED: NotificationTemplateKey; REJECTED: NotificationTemplateKey }> = {
+  REFUND: { APPROVED: 'REFUND_REQUEST_APPROVED', REJECTED: 'REFUND_REQUEST_REJECTED' },
+  EXCHANGE: { APPROVED: 'EXCHANGE_REQUEST_APPROVED', REJECTED: 'EXCHANGE_REQUEST_REJECTED' },
+  CANCELLATION: { APPROVED: 'CANCELLATION_REQUEST_APPROVED', REJECTED: 'CANCELLATION_REQUEST_REJECTED' },
+};
+const typeOf = (request: { requestType?: string | null }): AfterSalesRequestType =>
+  (request.requestType === 'EXCHANGE' || request.requestType === 'CANCELLATION' ? request.requestType : 'REFUND');
+
+/** Turns a non-eligible policy decision into the API error (localized message, policy rules, stable reason). */
+function policyError(decision: ActionEligibility): AppError {
+  const details = { rules: decision.rules, reasons: decision.reasons, deadline: decision.deadline, messages: decision.message };
+  if (decision.status === 'CONFLICTING_REQUEST') {
+    return AppError.conflict(decision.message?.en ?? 'A conflicting request already exists', { reason: RefundRequestConflict.POLICY_CONFLICTING_REQUEST, ...details });
+  }
+  if (decision.status === 'MISSING_INFORMATION') {
+    return AppError.validation([{ location: 'body', path: 'evidenceIds', message: decision.message?.en ?? 'Required information is missing',
+      reason: RefundRequestConflict.MISSING_INFORMATION, ...details }], decision.message?.en ?? 'Required information is missing');
+  }
+  return AppError.conflict(decision.message?.en ?? 'This request is not allowed for this order', { reason: RefundRequestConflict.POLICY_INELIGIBLE, ...details });
+}
 
 /** Requests that still hold part of the order: only a rejection gives the items and the money back. */
 const ACTIVE: RefundRequestStatus[] = [Status.REQUESTED, Status.APPROVED, Status.PROCESSING, Status.REFUNDED, Status.FAILED, Status.UNKNOWN];
@@ -95,6 +156,8 @@ export class RefundRequestsService {
     private readonly notifications?: NotificationPublisher,
     /** Resolved from PAYOUT_ENCRYPTION_KEYS on every use when not injected, so a missing key fails closed per request. */
     private readonly cipher?: PayoutCipher | null,
+    /** Current after-sales policy (versioned defaults + validated app-setting override). */
+    private readonly policyLoader?: () => Promise<PolicyConfig>,
   ) {}
 
   private cipherOrFail(): PayoutCipher {
@@ -121,6 +184,19 @@ export class RefundRequestsService {
         imageUrl: line.orderItem.imageUrl, quantity: line.quantity, unitPrice: Number(line.unitPrice), amount: Number(line.amount) })),
       history: r.history.map((h) => ({ fromStatus: h.fromStatus, toStatus: h.toStatus, note: h.note, createdAt: h.createdAt })),
       createdAt: r.createdAt, reviewedAt: r.reviewedAt, processedAt: r.status === Status.REFUNDED ? r.processedAt : null,
+      requestType: typeOf(r),
+      /** true while an administrator must decide an unresolved or exceptional policy point. */
+      underReview: r.reviewRequired && r.status === Status.REQUESTED,
+      policyVersion: r.policyVersion,
+      policyMessage: (r.policyEvaluation as { decision?: { message?: unknown } } | null)?.decision?.message ?? null,
+      returnReceivedAt: r.returnReceivedAt, inspectedAt: r.inspectedAt,
+      priceDifference: r.priceDifferenceAmount === null ? null : { amount: Number(r.priceDifferenceAmount), status: r.priceDifferenceStatus,
+        /** CUSTOMER_PAYS (>0) / STORE_REFUNDS (<0) / NONE; never charged or refunded automatically. */
+        direction: Number(r.priceDifferenceAmount) > 0 ? 'CUSTOMER_PAYS' : Number(r.priceDifferenceAmount) < 0 ? 'STORE_REFUNDS' : 'NONE' },
+      lines: r.items.map((line) => ({ orderItemId: line.orderItemId, quantity: line.quantity, receivedQuantity: line.receivedQuantity,
+        inspectionOutcome: line.inspectionOutcome, replacement: line.replacementProductId ? { productId: line.replacementProductId,
+          productName: line.replacementProductName, unitPrice: line.replacementUnitPrice === null ? null : Number(line.replacementUnitPrice) } : null })),
+      evidence: r.evidence.map((e) => ({ id: e.id, mimeType: e.mimeType, sizeBytes: e.sizeBytes, createdAt: e.createdAt })),
     };
   }
 
@@ -129,6 +205,13 @@ export class RefundRequestsService {
       ...this.toCustomer(r),
       userId: r.userId, paymentId: r.paymentId, reviewedBy: r.reviewedBy, processedBy: r.processedBy, attempts: r.attempts, lastError: r.lastError,
       payoutReference: r.payoutReference, processedAt: r.processedAt, updatedAt: r.updatedAt,
+      reviewRequired: r.reviewRequired, reviewReasons: r.reviewReasons, policyEvaluation: r.policyEvaluation, inspectedBy: r.inspectedBy,
+      refundDueAt: r.refundDueAt, overrideReason: r.overrideReason, overriddenBy: r.overriddenBy,
+      items: r.items.map((line) => ({ orderItemId: line.orderItemId, productName: line.orderItem.productName, sizeLabel: line.orderItem.sizeLabel,
+        imageUrl: line.orderItem.imageUrl, quantity: line.quantity, unitPrice: Number(line.unitPrice), amount: Number(line.amount),
+        receivedQuantity: line.receivedQuantity, inspectionOutcome: line.inspectionOutcome, restockQuantity: line.restockQuantity,
+        replacementProductId: line.replacementProductId, replacementProductName: line.replacementProductName,
+        replacementUnitPrice: line.replacementUnitPrice === null ? null : Number(line.replacementUnitPrice) })),
       order: { id: r.order.id, orderNumber: r.order.orderNumber, status: r.order.status, fulfillmentType: r.order.fulfillmentType,
         customerName: r.order.customerName, customerPhone: r.order.customerPhone, totalAmount: Number(r.order.totalAmount), currency: r.order.currency },
       history: r.history.map((h) => ({ fromStatus: h.fromStatus, toStatus: h.toStatus, note: h.note, changedBy: h.changedBy, createdAt: h.createdAt })),
@@ -146,20 +229,27 @@ export class RefundRequestsService {
   }
 
   /**
-   * Customer refund request for a DELIVERED / PICKED_UP, paid order (delivery or pickup), full or partial. Everything is
-   * decided under the order's row lock: owner, status, payment, no live return, unit availability and the amount
-   * (computed here from the order's own price snapshots; the client sends only item ids, quantities and a reason).
+   * Customer after-sales request (refund = return for refund, exchange, or delayed-order cancellation for review), full or
+   * partial, item level (orderItemId + quantity). Everything is decided under the order's row lock by the centralized policy
+   * engine (after-sales-policy.ts), never by client flags: owner, receipt, payment, live conflicts, remaining quantities,
+   * evidence, deadlines. Amounts come from the order's own price snapshots (the client sends only ids, quantities, a reason).
+   * Outcomes: ELIGIBLE -> REQUESTED; REQUIRES_MANUAL_REVIEW -> REQUESTED with `reviewRequired` (manual-review queue);
+   * INELIGIBLE / CONFLICTING_REQUEST -> 409 and nothing is stored; MISSING_INFORMATION -> 422. Never moves money.
    */
-  async request(userId: string, orderId: string, input: CreateRefundRequestInput, idempotencyKey?: string): Promise<{ request: CustomerView; replayed: boolean }> {
+  async request(userId: string, orderId: string, input: CreateRefundRequestInput, idempotencyKey?: string,
+    options: AfterSalesSubmitOptions = {}): Promise<{ request: CustomerView; replayed: boolean }> {
+    const type: AfterSalesRequestType = options.type ?? 'REFUND';
+    const evidenceIds = [...new Set((options.evidenceIds ?? []).map((id) => id.toLowerCase()))];
     const idempotency = idempotencyKey
-      ? { key: idempotencyKey, requestHash: hashRequestPayload({ orderId, reasonCode: input.reasonCode ?? null, reason: input.reason,
-        items: [...input.items].map((i) => ({ id: i.orderItemId.toLowerCase(), q: i.quantity })).sort((a, b) => a.id.localeCompare(b.id)) }) }
+      ? { key: idempotencyKey, requestHash: hashRequestPayload({ orderId, type, reasonCode: input.reasonCode ?? null, reason: input.reason, evidenceIds: [...evidenceIds].sort(),
+        items: [...input.items].map((i) => ({ id: i.orderItemId.toLowerCase(), q: i.quantity, r: options.replacements?.get(i.orderItemId) ?? null })).sort((a, b) => a.id.localeCompare(b.id)) }) }
       : undefined;
     if (idempotency) {
       const replay = await this.replay(userId, idempotency);
       if (replay) return { request: this.toCustomer(await this.mustGet(replay)), replayed: true };
     }
     await this.ownedOrder(userId, orderId);
+    const policy = options.policy ?? (this.policyLoader ? await this.policyLoader() : resolvePolicy(null));
 
     const id = generateUuidV7();
     try {
@@ -171,49 +261,115 @@ export class RefundRequestsService {
         await this.repository.lockOrder(orderId, tx);
         const order = await this.repository.getOrder(orderId, tx);
         if (!order || order.userId !== userId) throw AppError.notFound('Order not found');
-        const eligibility = computeEligibility(order);
-        if (!eligibility.eligible) throw this.notEligible(eligibility);
-        const payment = order.payments[0]!;
 
+        // Existing refund rules first, so the established error contract (REFUND_* reasons) is unchanged for refund requests.
+        if (type === 'REFUND') {
+          const legacy = computeEligibility(order);
+          if (!legacy.eligible) throw this.notEligible(legacy);
+        }
+        // ---- policy (server-side revalidation; the same engine as the eligibility endpoint) ----
+        const now = options.now ?? new Date();
+        const evaluation = evaluateOrder(toPolicyOrder(order), policy, now);
+        const governing = governingAction(evaluation, type, input.reasonCode);
+        const decision = governing.action;
+        if (decision.status === 'INELIGIBLE' || decision.status === 'CONFLICTING_REQUEST' || decision.status === 'MISSING_INFORMATION') {
+          throw policyError(decision);
+        }
+        const reviewReasons = [...(decision.status === 'REQUIRES_MANUAL_REVIEW' ? decision.reasons : [])];
+        if (type !== 'CANCELLATION' && !input.reasonCode) reviewReasons.push('REASON_CODE_MISSING');
+        if (decision.requiresEvidence && evidenceIds.length === 0) {
+          if ((options.evidenceMode ?? 'FLAG') === 'REQUIRE') {
+            throw policyError({ ...decision, status: 'MISSING_INFORMATION', reasons: ['EVIDENCE_REQUIRED'],
+              message: { en: 'Please attach photos showing the problem.', ar: 'يرجى إرفاق صور توضح المشكلة.' } });
+          }
+          reviewReasons.push('EVIDENCE_NOT_PROVIDED');
+        }
+
+        const payment = order.payments[0] ?? null;
         const byId = new Map(order.items.map((item) => [item.id, item]));
-        const available = new Map(eligibility.items.map((item) => [item.orderItemId, item.availableQuantity]));
-        const issues: Array<{ location: string; path: string; message: string }> = [];
-        input.items.forEach((line, index) => {
-          if (!byId.has(line.orderItemId)) issues.push({ location: 'body', path: `items.${index}.orderItemId`, message: 'This item is not part of the order' });
-        });
-        if (issues.length) throw AppError.validation(issues, 'Request validation failed');
-        for (const line of input.items) {
-          if (line.quantity > (available.get(line.orderItemId) ?? 0)) {
-            throw AppError.conflict('The requested quantity exceeds what is still refundable for this item', {
-              reason: RefundRequestConflict.QUANTITY_EXCEEDED, orderItemId: line.orderItemId, availableQuantity: available.get(line.orderItemId) ?? 0 });
+        const available = new Map(evaluation.items.map((item) => [item.orderItemId, item.maxReturnableQuantity]));
+        let lines: Array<Record<string, unknown> & { amount: string; quantity: number }>;
+        let requestedCents = 0;
+        let priceDifferenceCents: number | null = null;
+
+        if (type === 'CANCELLATION') {
+          // 4.3 / 5.3: the whole order; a full refund only of money that was actually collected (unpaid COD: nothing).
+          lines = order.items.map((item) => ({ id: generateUuidV7(), refundRequestId: id, orderItemId: item.id, quantity: item.quantity,
+            unitPrice: item.unitPrice, amount: money(0) }));
+          requestedCents = payment?.status === PaymentStatus.PAID ? cents(payment.amount) : 0;
+        } else {
+          const issues: Array<{ location: string; path: string; message: string }> = [];
+          input.items.forEach((line, index) => {
+            if (!byId.has(line.orderItemId)) issues.push({ location: 'body', path: `items.${index}.orderItemId`, message: 'This item is not part of the order' });
+          });
+          if (issues.length) throw AppError.validation(issues, 'Request validation failed');
+          for (const line of input.items) {
+            if (line.quantity > (available.get(line.orderItemId) ?? 0)) {
+              throw AppError.conflict('The requested quantity exceeds what is still eligible for this item', {
+                reason: RefundRequestConflict.QUANTITY_EXCEEDED, orderItemId: line.orderItemId, availableQuantity: available.get(line.orderItemId) ?? 0 });
+            }
+          }
+          if (type === 'REFUND') {
+            const eligibility = computeEligibility(order);
+            if (!eligibility.eligible) throw this.notEligible(eligibility);
+            // Product value actually paid: line prices scaled by the order-level coupon and loyalty discounts (VAT included in the
+            // stored prices, never added again). Delivery and COD fees are not included (refundability of fees is a pending decision).
+            lines = input.items.map((line) => {
+              const item = byId.get(line.orderItemId)!;
+              return { id: generateUuidV7(), refundRequestId: id, orderItemId: item.id, quantity: line.quantity, unitPrice: item.unitPrice,
+                amount: money(Math.round(cents(item.unitPrice) * line.quantity * this.discountRatio(order))) };
+            });
+            requestedCents = lines.reduce((sum, line) => sum + cents(line.amount), 0);
+            if (requestedCents <= 0) throw AppError.conflict('Nothing was paid for the selected items', { reason: RefundRequestConflict.NOTHING_LEFT });
+            if (requestedCents > cents(eligibility.refundableAmount)) {
+              throw AppError.conflict('The refund would exceed the amount paid for this order', {
+                reason: RefundRequestConflict.EXCEEDS_PAID, refundableAmount: eligibility.refundableAmount });
+            }
+          } else {
+            // EXCHANGE: the returned value (paid net value) against the replacement's current price. The difference is shown and
+            // recorded for a manual settlement; it is never charged or refunded automatically (no authorized payment workflow).
+            let returnedCents = 0; let replacementCents = 0;
+            lines = [];
+            for (const line of input.items) {
+              const item = byId.get(line.orderItemId)!;
+              const productId = options.replacements?.get(line.orderItemId) ?? item.productId;
+              if (!productId) throw AppError.conflict('The original product no longer exists; choose a replacement product', { reason: RefundRequestConflict.REPLACEMENT_UNAVAILABLE, orderItemId: item.id });
+              const product = await this.repository.getReplacementProduct(productId, tx);
+              const price = product ? resolveProductPricing(product as never).price : 0;
+              const sellable = product?.inventory ? product.inventory.erpAvailable - product.inventory.reservedQuantity : 0;
+              if (!product || product.deletedAt || product.status !== 'ACTIVE' || price <= 0 || sellable < line.quantity) {
+                throw AppError.conflict('The replacement product is not available in the requested quantity', {
+                  reason: RefundRequestConflict.REPLACEMENT_UNAVAILABLE, orderItemId: item.id, productId, available: Math.max(0, sellable) });
+              }
+              const unitCents = Math.round(price * 100);
+              returnedCents += netUnitCents({ subtotalAmount: Number(order.subtotalAmount), discountAmount: Number(order.discountAmount),
+                loyaltyDiscountAmount: Number(order.loyaltyDiscountAmount) }, Number(item.unitPrice)) * line.quantity;
+              replacementCents += unitCents * line.quantity;
+              lines.push({ id: generateUuidV7(), refundRequestId: id, orderItemId: item.id, quantity: line.quantity, unitPrice: item.unitPrice,
+                amount: money(0), replacementProductId: product.id, replacementProductName: product.name.slice(0, 200), replacementUnitPrice: money(unitCents) });
+            }
+            priceDifferenceCents = replacementCents - returnedCents;
           }
         }
-
-        // Product value actually paid: line prices scaled by the order-level coupon and loyalty discounts. Delivery and COD
-        // fees are NOT included (no refund policy defines them; an administrator may approve a higher amount).
-        const subtotal = cents(order.subtotalAmount);
-        const netProducts = Math.max(0, subtotal - cents(order.discountAmount) - cents(order.loyaltyDiscountAmount));
-        const ratio = subtotal > 0 ? netProducts / subtotal : 0;
-        const lines = input.items.map((line) => {
-          const item = byId.get(line.orderItemId)!;
-          return { id: generateUuidV7(), refundRequestId: id, orderItemId: item.id, quantity: line.quantity, unitPrice: item.unitPrice,
-            amount: money(Math.round(cents(item.unitPrice) * line.quantity * ratio)) };
-        });
-        const requestedCents = lines.reduce((sum, line) => sum + cents(line.amount), 0);
-        if (requestedCents <= 0) throw AppError.conflict('Nothing was paid for the selected items', { reason: RefundRequestConflict.NOTHING_LEFT });
-        if (requestedCents > cents(eligibility.refundableAmount)) {
-          throw AppError.conflict('The refund would exceed the amount paid for this order', {
-            reason: RefundRequestConflict.EXCEEDS_PAID, refundableAmount: eligibility.refundableAmount });
-        }
-        const isFull = order.refundRequests.every((r) => !ACTIVE.includes(r.status))
-          && order.items.every((item) => input.items.find((line) => line.orderItemId === item.id)?.quantity === item.quantity);
+        const isFull = type !== 'EXCHANGE' && order.refundRequests.every((r) => !ACTIVE.includes(r.status))
+          && order.items.every((item) => lines.find((line) => line.orderItemId === item.id)?.quantity === item.quantity);
 
         await this.repository.create({
           id, orderId, userId, status: Status.REQUESTED, reasonCode: input.reasonCode ?? null, reason: input.reason, isFullRefund: isFull,
-          requestedAmount: money(requestedCents), currency: order.currency, paymentId: payment.id, method: payment.method,
+          requestedAmount: money(requestedCents), currency: order.currency, paymentId: payment?.id ?? null, method: payment?.method ?? PaymentMethod.CASH_ON_DELIVERY,
+          requestType: type, policyVersion: evaluation.policyVersion, reviewRequired: reviewReasons.length > 0,
+          reviewReasons: reviewReasons as unknown as Prisma.InputJsonValue,
+          policyEvaluation: { action: governing.key, decision, policyStatus: evaluation.policyStatus, receipt: evaluation.receipt, evaluatedAt: evaluation.evaluatedAt } as unknown as Prisma.InputJsonValue,
+          ...(priceDifferenceCents !== null && { priceDifferenceAmount: money(priceDifferenceCents), priceDifferenceStatus: priceDifferenceCents === 0 ? 'NONE' : 'PENDING_MANUAL_SETTLEMENT' }),
         }, tx);
-        await this.repository.createItems(lines, tx);
+        await this.repository.createItems(lines as unknown as Prisma.RefundRequestItemUncheckedCreateInput[], tx);
+        const attached = await this.repository.attachEvidence(evidenceIds, { orderId, userId, refundRequestId: id }, tx);
+        if (attached !== evidenceIds.length) {
+          throw AppError.validation([{ location: 'body', path: 'evidenceIds', message: 'Evidence must be your own, unused photos of this order', reason: RefundRequestConflict.INVALID_EVIDENCE }]);
+        }
         await this.repository.createHistory({ id: generateUuidV7(), refundRequestId: id, fromStatus: null, toStatus: Status.REQUESTED, note: null, changedBy: userId }, tx);
+        await this.repository.createOrderEvent({ orderId, status: order.status, eventType: 'AFTER_SALES_REQUESTED', changedBy: userId, source: 'CUSTOMER',
+          actorType: 'CUSTOMER', relatedRequestId: id, dedupeKey: `after-sales:${id}:REQUESTED`, internalNote: `${type} request${reviewReasons.length ? ` (manual review: ${reviewReasons.join(', ')})` : ''}` }, tx);
       });
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -223,8 +379,14 @@ export class RefundRequestsService {
       throw error;
     }
     const created = await this.mustGet(id);
-    await this.notify(created, 'REFUND_REQUEST_RECEIVED');
+    await this.notify(created, RECEIVED_TEMPLATES[type]);
     return { request: this.toCustomer(created), replayed: false };
+  }
+
+  private discountRatio(order: RefundOrder): number {
+    const subtotal = cents(order.subtotalAmount);
+    const netProducts = Math.max(0, subtotal - cents(order.discountAmount) - cents(order.loyaltyDiscountAmount));
+    return subtotal > 0 ? netProducts / subtotal : 0;
   }
 
   private async replay(userId: string, idempotency: { key: string; requestHash: string }): Promise<string | null> {
@@ -279,6 +441,7 @@ export class RefundRequestsService {
   async review(actorId: string, id: string, input: RefundRequestReviewInput): Promise<{ result: ReturnType<RefundRequestsService['toAdmin']>; changed: boolean }> {
     const current = await this.mustGet(id);
     if (current.status === input.status) return { result: this.toAdmin(current), changed: false };
+    const type = typeOf(current);
     const now = new Date();
     const note = input.note ?? null;
     const changed = await this.repository.runInTransaction(async (tx) => {
@@ -286,7 +449,11 @@ export class RefundRequestsService {
       const order = await this.repository.getOrder(current.orderId, tx);
       if (!order) throw AppError.notFound('Order not found');
       let approved: string | null = null;
-      if (input.status === 'APPROVED') {
+      if (input.status === 'APPROVED' && type !== 'REFUND') {
+        // Exchange: no money is refunded by approval. Delay cancellation: the full amount actually collected (none for unpaid COD).
+        const payment = order.payments[0];
+        approved = money(type === 'CANCELLATION' && payment?.status === PaymentStatus.PAID ? cents(current.requestedAmount) : 0);
+      } else if (input.status === 'APPROVED') {
         const payment = order.payments[0];
         if (!payment || payment.status !== PaymentStatus.PAID) throw AppError.conflict('The order payment is not in a refundable state', { reason: RefundRequestConflict.PAYMENT_NOT_PAID });
         const others = order.refundRequests.filter((r) => r.id !== id && ACTIVE.includes(r.status)).reduce((sum, r) => sum + amountOf(r), 0);
@@ -300,7 +467,9 @@ export class RefundRequestsService {
         approved = money(wanted);
       }
       const ok = await this.repository.transition(id, [Status.REQUESTED], {
-        status: input.status, reviewedBy: actorId, reviewedAt: now, reviewNote: note, ...(approved !== null && { approvedAmount: approved }) }, tx);
+        status: input.status, reviewedBy: actorId, reviewedAt: now, reviewNote: note, ...(approved !== null && { approvedAmount: approved }),
+        // The manual-review decision is recorded with its author (the route writes the audit row).
+        ...(current.reviewRequired && { overrideReason: note, overriddenBy: actorId }) }, tx);
       if (ok) await this.repository.createHistory({ id: generateUuidV7(), refundRequestId: id, fromStatus: Status.REQUESTED, toStatus: input.status, note, changedBy: actorId }, tx);
       return ok;
     });
@@ -310,8 +479,9 @@ export class RefundRequestsService {
       throw this.invalidState(latest.status, input.status);
     }
     const after = await this.mustGet(id);
-    await this.notify(after, input.status === 'APPROVED' ? 'REFUND_REQUEST_APPROVED' : 'REFUND_REQUEST_REJECTED', note);
-    if (input.status === 'APPROVED' && after.method === PaymentMethod.CASH_ON_DELIVERY && !after.payoutMask) {
+    await this.notify(after, DECISION_TEMPLATES[type][input.status], note);
+    if (input.status === 'APPROVED' && type !== 'EXCHANGE' && cents(after.approvedAmount ?? 0) > 0
+      && after.method === PaymentMethod.CASH_ON_DELIVERY && !after.payoutMask) {
       await this.notify(after, 'REFUND_PAYOUT_DETAILS_NEEDED');
     }
     return { result: this.toAdmin(after), changed: true };
@@ -320,12 +490,23 @@ export class RefundRequestsService {
   /** APPROVED | FAILED -> PROCESSING: claims one payout attempt. Only one caller can claim it; UNKNOWN is reconciled, never retried. */
   async startProcessing(actorId: string, id: string, note?: string) {
     const current = await this.mustGet(id);
+    if (typeOf(current) === 'EXCHANGE' || cents(current.approvedAmount ?? current.requestedAmount) <= 0) {
+      throw AppError.conflict('There is no money to pay out for this request', { reason: RefundRequestConflict.NOT_APPLICABLE, requestType: typeOf(current) });
+    }
+    // A refund of returned goods is paid only after the goods were received and inspected (policy 1.6). Retries (FAILED) too.
+    const inspectionRequired = typeOf(current) === 'REFUND';
+    if (current.status !== Status.APPROVED && current.status !== Status.FAILED) throw this.invalidState(current.status, Status.PROCESSING);
+    if (inspectionRequired && !current.inspectedAt) {
+      throw AppError.conflict('Inspect the returned items before starting the payout', { reason: 'RETURN_NOT_INSPECTED', status: current.status });
+    }
     if (current.method === PaymentMethod.CASH_ON_DELIVERY && !current.payoutMask) {
       throw AppError.conflict('The customer has not provided payout details yet', { reason: RefundRequestConflict.PAYOUT_DETAILS_MISSING, status: current.status });
     }
     const changed = await this.repository.runInTransaction(async (tx) => {
+      // The guard repeats the inspection requirement atomically (an inspection racing this call cannot be skipped).
       const ok = await this.repository.transition(id, [Status.APPROVED, Status.FAILED],
-        { status: Status.PROCESSING, attempts: { increment: 1 }, lastError: null, processedBy: actorId }, tx);
+        { status: Status.PROCESSING, attempts: { increment: 1 }, lastError: null, processedBy: actorId }, tx,
+        inspectionRequired ? { inspectedAt: { not: null } } : {});
       if (ok) await this.repository.createHistory({ id: generateUuidV7(), refundRequestId: id, fromStatus: current.status, toStatus: Status.PROCESSING, note: note ?? null, changedBy: actorId }, tx);
       return ok;
     });
@@ -366,6 +547,131 @@ export class RefundRequestsService {
     const after = await this.mustGet(id);
     await this.notify(after, input.outcome === 'REFUNDED' ? 'REFUND_REQUEST_REFUNDED' : input.outcome === 'FAILED' ? 'REFUND_REQUEST_FAILED' : 'REFUND_REQUEST_UNKNOWN', note);
     return this.toAdmin(after);
+  }
+
+  /**
+   * Return receipt and inspection (REFUND / EXCHANGE, APPROVED, once): item-level received quantities and outcomes.
+   * Integrity: the submitted lines must be EXACTLY the request's lines (each once; no unknown, omitted or extra line), with
+   * quantities within the requested ones and outcomes consistent with them (NOT_RECEIVED <=> 0 units). Under the order row lock
+   * the request is re-read and atomically CLAIMED (APPROVED and not yet inspected) before any line is written; a lost claim
+   * throws, so the transaction rolls back and the loser writes nothing (one history row, one timeline event, one notification).
+   * Money comes from the server's line snapshots (allocated paid amount x received / requested, rounded to cents), never
+   * increases the approved amount and never exceeds what remains of the paid amount. Only RESELLABLE units are recorded as
+   * restockable; the stock itself belongs to INBUCO (recorded, never moved locally). Nothing received -> 0.00 and manual review.
+   */
+  async recordInspection(actorId: string, id: string, input: InspectionInput, policy: PolicyConfig = resolvePolicy(null)) {
+    const current = await this.mustGet(id);
+    this.assertInspectable(current);
+    const issues = inspectionIssues(current.items, input);
+    if (issues.length) throw AppError.validation(issues, 'Request validation failed');
+    const now = new Date();
+    const note = input.note ?? null;
+    await this.repository.runInTransaction(async (tx) => {
+      await this.repository.lockOrder(current.orderId, tx);
+      const locked = await this.repository.get(id, tx);
+      if (!locked) throw AppError.notFound('Refund request not found');
+      this.assertInspectable(locked);
+      const lockedIssues = inspectionIssues(locked.items, input);
+      if (lockedIssues.length) throw AppError.validation(lockedIssues, 'Request validation failed');
+      const type = typeOf(locked);
+      const lines = new Map(locked.items.map((line) => [line.orderItemId, line]));
+      let receivedValue = 0; let receivedUnits = 0;
+      for (const entry of input.items) {
+        const line = lines.get(entry.orderItemId)!;
+        receivedUnits += entry.receivedQuantity;
+        receivedValue += Math.round(cents(line.amount) * entry.receivedQuantity / line.quantity);
+      }
+      let approvedCents: number | null = null;
+      if (type === 'REFUND') {
+        const order = await this.repository.getOrder(locked.orderId, tx);
+        const paid = order?.payments[0] ? cents(order.payments[0].amount) : 0;
+        const others = (order?.refundRequests ?? []).filter((r) => r.id !== id && ACTIVE.includes(r.status)).reduce((sum, r) => sum + amountOf(r), 0);
+        approvedCents = Math.max(0, Math.min(cents(locked.approvedAmount ?? locked.requestedAmount), receivedValue, paid - others));
+      }
+      const reasons = Array.isArray(locked.reviewReasons) ? [...(locked.reviewReasons as string[])] : [];
+      if (receivedUnits === 0 && !reasons.includes('NO_UNITS_RECEIVED')) reasons.push('NO_UNITS_RECEIVED');
+      // Claim first: exactly one inspection can move "approved, not inspected" to "inspected".
+      const claimed = await this.repository.transition(id, [Status.APPROVED], {
+        returnReceivedAt: now, inspectedAt: now, inspectedBy: actorId,
+        ...(receivedUnits === 0 && { reviewRequired: true, reviewReasons: reasons as unknown as Prisma.InputJsonValue }),
+        ...(approvedCents !== null && { refundDueAt: new Date(now.getTime() + policy.refundSlaDays * 86_400_000), approvedAmount: money(approvedCents) }),
+      }, tx, { inspectedAt: null });
+      if (!claimed) throw AppError.conflict('The returned items of this request were already inspected', { reason: RefundRequestConflict.ALREADY_INSPECTED });
+      for (const entry of input.items) {
+        const line = lines.get(entry.orderItemId)!;
+        await this.repository.updateItem(line.id, { receivedQuantity: entry.receivedQuantity, inspectionOutcome: entry.inspectionOutcome,
+          restockQuantity: entry.inspectionOutcome === 'RESELLABLE' ? entry.receivedQuantity : 0 }, tx);
+      }
+      await this.repository.createHistory({ id: generateUuidV7(), refundRequestId: id, fromStatus: Status.APPROVED, toStatus: Status.APPROVED, note, changedBy: actorId }, tx);
+      await this.repository.createOrderEvent({ orderId: locked.orderId, status: locked.order.status, eventType: 'AFTER_SALES_UPDATED', note, changedBy: actorId,
+        source: 'ADMIN', actorType: 'ADMIN', relatedRequestId: id, dedupeKey: `after-sales:${id}:INSPECTED`, internalNote: 'Returned items received and inspected' }, tx);
+    });
+    const after = await this.mustGet(id);
+    await this.notify(after, 'RETURN_ITEMS_INSPECTED', note);
+    return this.toAdmin(after);
+  }
+
+  private assertInspectable(request: RefundRequestDetail): void {
+    if (typeOf(request) === 'CANCELLATION') throw AppError.conflict('A cancellation request has no returned items to inspect', { reason: RefundRequestConflict.NOT_APPLICABLE });
+    if (request.inspectedAt) throw AppError.conflict('The returned items of this request were already inspected', { reason: RefundRequestConflict.ALREADY_INSPECTED });
+    if (request.status !== Status.APPROVED) throw this.invalidState(request.status, 'INSPECTED');
+  }
+
+  /**
+   * APPROVED + inspected EXCHANGE -> EXCHANGED (replacement handed over). Refused when nothing was received (manual review),
+   * while a price difference is pending settlement (recorded by an administrator, never settled automatically), and when a
+   * partial receipt makes a recorded price difference stale. Replacement availability is checked per replacement product with
+   * the quantities of every line aggregated. Moves no stock or money. Claimed atomically (one effective completion).
+   */
+  async completeExchange(actorId: string, id: string, note?: string) {
+    const current = await this.mustGet(id);
+    if (typeOf(current) !== 'EXCHANGE') throw AppError.conflict('Only exchange requests can be completed as exchanged', { reason: RefundRequestConflict.NOT_APPLICABLE });
+    if (!current.inspectedAt) throw AppError.conflict('Inspect the returned items before completing the exchange', { reason: 'RETURN_NOT_INSPECTED' });
+    const received = current.items.reduce((sum, line) => sum + (line.receivedQuantity ?? 0), 0);
+    if (received === 0) {
+      throw AppError.conflict('Nothing was received for this exchange; it needs a manual decision', { reason: 'NOTHING_RECEIVED' });
+    }
+    if (current.priceDifferenceStatus === 'PENDING_MANUAL_SETTLEMENT') {
+      throw AppError.conflict('Record the settlement of the price difference before completing the exchange', { reason: 'PRICE_DIFFERENCE_NOT_SETTLED' });
+    }
+    const partial = current.items.some((line) => (line.receivedQuantity ?? 0) < line.quantity);
+    if (partial && current.priceDifferenceAmount !== null && cents(current.priceDifferenceAmount) !== 0) {
+      throw AppError.conflict('Only part of the items was received, so the recorded price difference no longer applies; decide manually', { reason: 'PARTIAL_RECEIPT_NEEDS_REVIEW' });
+    }
+    const needed = new Map<string, number>();
+    for (const line of current.items) {
+      if (!line.replacementProductId || (line.receivedQuantity ?? 0) === 0) continue;
+      needed.set(line.replacementProductId, (needed.get(line.replacementProductId) ?? 0) + (line.receivedQuantity ?? 0));
+    }
+    for (const [productId, quantity] of needed) {
+      const product = await this.repository.getReplacementProduct(productId);
+      const sellable = product?.inventory ? product.inventory.erpAvailable - product.inventory.reservedQuantity : 0;
+      if (!product || product.status !== 'ACTIVE' || product.deletedAt || sellable < quantity) {
+        throw AppError.conflict('A replacement product is no longer available in the needed quantity', { reason: RefundRequestConflict.REPLACEMENT_UNAVAILABLE, productId, needed: quantity, available: Math.max(0, sellable) });
+      }
+    }
+    await this.repository.runInTransaction(async (tx) => {
+      const ok = await this.repository.transition(id, [Status.APPROVED], { status: Status.EXCHANGED, processedBy: actorId, processedAt: new Date(), reviewNote: note ?? current.reviewNote }, tx,
+        { inspectedAt: { not: null }, NOT: { priceDifferenceStatus: 'PENDING_MANUAL_SETTLEMENT' } });
+      if (!ok) throw this.invalidState((await this.repository.get(id, tx))?.status ?? current.status, Status.EXCHANGED);
+      await this.repository.createHistory({ id: generateUuidV7(), refundRequestId: id, fromStatus: Status.APPROVED, toStatus: Status.EXCHANGED, note: note ?? null, changedBy: actorId }, tx);
+      await this.repository.createOrderEvent({ orderId: current.orderId, status: current.order.status, eventType: 'AFTER_SALES_UPDATED', note: note ?? null, changedBy: actorId,
+        source: 'ADMIN', actorType: 'ADMIN', relatedRequestId: id, dedupeKey: `after-sales:${id}:EXCHANGED`, internalNote: 'Exchange completed' }, tx);
+    });
+    const after = await this.mustGet(id);
+    await this.notify(after, 'EXCHANGE_COMPLETED', note ?? null);
+    return this.toAdmin(after);
+  }
+
+  /** Records that an exchange price difference was settled outside the system (reference mandatory, audited by the route). */
+  async settlePriceDifference(actorId: string, id: string, reference: string) {
+    const current = await this.mustGet(id);
+    if (current.priceDifferenceStatus !== 'PENDING_MANUAL_SETTLEMENT') {
+      throw AppError.conflict('There is no pending price difference on this request', { reason: RefundRequestConflict.NOT_APPLICABLE });
+    }
+    const ok = await this.repository.transition(id, [current.status], { priceDifferenceStatus: 'SETTLED', payoutReference: reference, processedBy: actorId });
+    if (!ok) throw this.invalidState((await this.mustGet(id)).status, 'SETTLED');
+    return this.toAdmin(await this.mustGet(id));
   }
 
   // -------------------------------------------------------------------------------------------------------------
@@ -411,7 +717,7 @@ export class RefundRequestsService {
       await this.notifications.notifySafely({
         userId: request.userId, type: NotificationType.ORDER_STATUS, title: template, message: template,
         data: { orderId: request.orderId, orderNumber: request.order.orderNumber, refundRequestId: request.id, event: template, refundStatus: request.status,
-          note: customerNote, deepLink: `/orders/${request.orderId}` },
+          requestType: typeOf(request), note: customerNote, deepLink: `/orders/${request.orderId}` },
         eventKey: notificationEventKey(template as NotificationEventName, entityId, request.userId),
         template: { key: template, params: { orderNumber: request.order.orderNumber, amount, currency: request.currency, ...(customerNote && { note: customerNote }) } },
       });
@@ -419,4 +725,26 @@ export class RefundRequestsService {
       logger.error(`Failed to notify ${template} for refund request ${request.id}`, error);
     }
   }
+}
+
+/** Exact-set validation of an inspection against the request lines (each line once; quantities and outcomes consistent). */
+export function inspectionIssues(lines: Array<{ orderItemId: string; quantity: number }>, input: InspectionInput): Array<{ location: string; path: string; message: string }> {
+  const byId = new Map(lines.map((line) => [line.orderItemId.toLowerCase(), line]));
+  const seen = new Set<string>();
+  const issues: Array<{ location: string; path: string; message: string }> = [];
+  input.items.forEach((entry, index) => {
+    const key = entry.orderItemId.toLowerCase();
+    const line = byId.get(key);
+    if (seen.has(key)) issues.push({ location: 'body', path: `items.${index}.orderItemId`, message: 'Each line can only be inspected once' });
+    else if (!line) issues.push({ location: 'body', path: `items.${index}.orderItemId`, message: 'This item is not part of the request' });
+    else if (!Number.isInteger(entry.receivedQuantity) || entry.receivedQuantity < 0 || entry.receivedQuantity > line.quantity) {
+      issues.push({ location: 'body', path: `items.${index}.receivedQuantity`, message: 'Received quantity must be between 0 and the requested quantity' });
+    } else if (entry.inspectionOutcome === 'NOT_RECEIVED' ? entry.receivedQuantity !== 0 : entry.receivedQuantity === 0) {
+      issues.push({ location: 'body', path: `items.${index}.inspectionOutcome`, message: 'NOT_RECEIVED means 0 units; any other outcome needs at least 1 received unit' });
+    }
+    seen.add(key);
+  });
+  const missing = [...byId.keys()].filter((key) => !seen.has(key));
+  if (missing.length > 0) issues.push({ location: 'body', path: 'items', message: 'Inspect every line of the request exactly once' });
+  return issues;
 }

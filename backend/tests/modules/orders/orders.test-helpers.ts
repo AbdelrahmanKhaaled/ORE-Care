@@ -44,6 +44,10 @@ interface State {
   couponRedemptions: Row[];
   idempotencyRecords: Row[];
   appSettings: Row[];
+  backgroundJobs: Row[];
+  shipmentEvents: Row[];
+  logestechsWebhookEvents: Row[];
+  afterSalesEvidence: Row[];
 }
 
 const WHERE_OPERATORS = new Set(['lt', 'lte', 'gt', 'gte', 'not', 'contains', 'in', 'equals']);
@@ -156,6 +160,10 @@ export function createInMemoryOrdersPrisma() {
     couponRedemptions: [],
     idempotencyRecords: [],
     appSettings: [],
+    backgroundJobs: [],
+    shipmentEvents: [],
+    logestechsWebhookEvents: [],
+    afterSalesEvidence: [],
   };
   let clock = 0;
   const tick = () => new Date(Date.UTC(2026, 8, 28, 12, 0, 0) + clock++ * 1000);
@@ -232,6 +240,7 @@ export function createInMemoryOrdersPrisma() {
       }));
 
   const toOrderDetail = (order: Row) => ({
+    receivedAt: null, receiptConfirmedAt: null, autoCompleteDueAt: null, finalizedAt: null, completionSource: null, deliveryEventRef: null,
     codFee: '0.00',
     loyaltyPointsRedeemed: 0,
     loyaltyDiscountAmount: '0.00',
@@ -246,7 +255,7 @@ export function createInMemoryOrdersPrisma() {
         city: branch.city ?? null, phone: branch.phone ?? null } : null };
     })(),
     refundRequests: state.refundRequests.filter((r) => r.orderId === order.id).map((r) => ({
-      id: r.id, status: r.status, requestedAmount: r.requestedAmount, approvedAmount: r.approvedAmount ?? null,
+      id: r.id, status: r.status, requestType: r.requestType ?? 'REFUND', requestedAmount: r.requestedAmount, approvedAmount: r.approvedAmount ?? null,
       items: state.refundRequestItems.filter((i) => i.refundRequestId === r.id).map((i) => ({ orderItemId: i.orderItemId, quantity: i.quantity })) })),
     erpSubmission: state.erpSubmissions.find((entry) => entry.orderId === order.id) ?? null,
     shipment: state.shipments.find((entry) => entry.orderId === order.id) ?? null,
@@ -280,7 +289,8 @@ export function createInMemoryOrdersPrisma() {
     statusHistory: state.statusHistory
       .filter((h) => h.orderId === order.id)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((h) => ({ fromStatus: h.fromStatus, toStatus: h.toStatus, note: h.note ?? null, createdAt: h.createdAt })),
+      .map((h) => ({ eventType: 'STATUS_CHANGED', customerVisible: true, internalNote: null, source: null, actorType: null, reasonCode: null,
+        providerEventId: null, correlationId: null, relatedRequestId: null, metadata: null, changedBy: null, ...h, note: h.note ?? null })),
     orderReview: (() => {
       const review = state.orderReviews.find((r) => r.orderId === order.id);
       return review ? { rating: review.rating, comment: review.comment, createdAt: review.createdAt } : null;
@@ -415,6 +425,7 @@ export function createInMemoryOrdersPrisma() {
       }),
       history: state.refundRequestHistory.filter((h) => h.refundRequestId === r.id).sort((a, b) => a.createdAt - b.createdAt)
         .map((h) => ({ fromStatus: h.fromStatus, toStatus: h.toStatus, note: h.note, changedBy: h.changedBy, createdAt: h.createdAt })),
+      evidence: state.afterSalesEvidence.filter((e) => e.refundRequestId === r.id).map((e) => ({ id: e.id, mimeType: e.mimeType, sizeBytes: e.sizeBytes, createdAt: e.createdAt })),
     };
   };
   const refundDetail = (f: Row) => {
@@ -438,8 +449,48 @@ export function createInMemoryOrdersPrisma() {
   const transactionContext = new AsyncLocalStorage<boolean>();
   let transactionQueue: Promise<void> = Promise.resolve();
 
+  /** Store without a unique order_id (event logs), with optional unique columns. */
+  const logStore = (rows: Row[], defaults: Row = {}, unique: string[] = []) => ({
+    findFirst: vi.fn(async ({ where } = {}) => rows.find((row) => matchesWhere(row, where)) ?? null),
+    findUnique: vi.fn(async ({ where }) => rows.find((row) => matchesWhere(row, where)) ?? null),
+    // Honors `select` like Prisma (a selected subset never leaks other columns).
+    findMany: vi.fn(async ({ where, skip = 0, take = 100, select }: { where?: Row; skip?: number; take?: number; select?: Record<string, boolean> } = {}) =>
+      rows.filter((row) => matchesWhere(row, where)).slice(skip, skip + take)
+        .map((row) => (select ? Object.fromEntries(Object.keys(select).map((key) => [key, row[key] ?? null])) : row))),
+    count: vi.fn(async ({ where } = {}) => rows.filter((row) => matchesWhere(row, where)).length),
+    create: vi.fn(async ({ data }) => {
+      for (const key of unique) if (data[key] !== null && data[key] !== undefined && rows.some((row) => row[key] === data[key])) throw uniqueViolation(key);
+      const now = tick();
+      const row = { createdAt: now, updatedAt: now, ...defaults, ...data }; rows.push(row); return row;
+    }),
+    update: vi.fn(async ({ where, data }) => {
+      const row = rows.find((entry) => matchesWhere(entry, where));
+      if (!row) throw new Error('Not found'); applyUpdate(row, data); row.updatedAt = tick(); return row;
+    }),
+    updateMany: vi.fn(async ({ where, data }) => {
+      const found = rows.filter((row) => matchesWhere(row, where)); found.forEach((row) => { applyUpdate(row, data); row.updatedAt = tick(); });
+      return { count: found.length };
+    }),
+  });
+  const jobStore = logStore(state.backgroundJobs, { result: null, lastError: null, lockedBy: null, lockedUntil: null, completedAt: null }, ['dedupeKey', 'id']);
+
   const mockPrisma = {
     grants,
+    backgroundJob: {
+      ...jobStore,
+      /** INSERT ... ON DUPLICATE KEY: an existing dedupe key is returned untouched (`update: {}`). */
+      upsert: vi.fn(async ({ where, create }) => {
+        const found = state.backgroundJobs.find((row) => row.dedupeKey === where.dedupeKey);
+        if (found) return found;
+        return jobStore.create({ data: create });
+      }),
+      findMany: vi.fn(async ({ where, skip = 0, take = 100 } = {}) =>
+        state.backgroundJobs.filter((row) => matchesWhere(row, where)).sort((a, b) => a.runAt - b.runAt).slice(skip, skip + take).map((row) => ({ ...row }))),
+      findUnique: vi.fn(async ({ where }) => { const row = state.backgroundJobs.find((r) => matchesWhere(r, where)); return row ? { ...row } : null; }),
+    },
+    shipmentEvent: logStore(state.shipmentEvents, { providerEventId: null, webhookEventId: null, occurredAt: null }),
+    logestechsWebhookEvent: logStore(state.logestechsWebhookEvents, { status: 'RECEIVED', attempts: 1, shipmentId: null, orderId: null, error: null, processedAt: null }, ['bodyHash']),
+    afterSalesEvidence: logStore(state.afterSalesEvidence, { refundRequestId: null }),
     branch: simpleStore(state.branches),
     orderPickup: simpleStore(state.pickups, { estimatedReadyAt: null, readyAt: null, pickedUpAt: null }),
     erpOrderSubmission: simpleStore(state.erpSubmissions, { status: "PENDING", attempts: 0, lastError: null, acceptedAt: null }),
@@ -696,7 +747,7 @@ export function createInMemoryOrdersPrisma() {
       ),
       count: vi.fn(async ({ where }) => filterOrders(where).length),
       updateMany: vi.fn(async ({ where, data }) => {
-        const order = state.orders.find((o) => o.id === where.id && o.status === where.status);
+        const order = state.orders.find((o) => matchesWhere({ receivedAt: null, finalizedAt: null, autoCompleteDueAt: null, ...o }, where));
         if (!order) return { count: 0 };
         Object.assign(order, data);
         return { count: 1 };
@@ -749,7 +800,10 @@ export function createInMemoryOrdersPrisma() {
       findUnique: vi.fn(async ({ where }) => {
         const product = byId(state.products, where.id);
         if (!product) return null;
-        return { id: product.id, status: product.status, deletedAt: product.deletedAt };
+        const inventory = state.inventories.find((inv) => inv.productId === product.id);
+        return { id: product.id, name: product.name, status: product.status, deletedAt: product.deletedAt, regularPrice: product.regularPrice,
+          salePrice: product.salePrice ?? null, compareAtPrice: product.compareAtPrice ?? null,
+          inventory: inventory ? { erpAvailable: inventory.erpAvailable, reservedQuantity: inventory.reservedQuantity } : null };
       }),
       update: vi.fn(async ({ where, data }) => {
         const product = byId(state.products, where.id) as Row;
@@ -781,9 +835,12 @@ export function createInMemoryOrdersPrisma() {
     },
     orderStatusHistory: {
       create: vi.fn(async ({ data }) => {
+        if (data.dedupeKey && state.statusHistory.some((h) => h.dedupeKey === data.dedupeKey)) throw uniqueViolation('uq_osh_dedupe_key');
         state.statusHistory.push({ note: null, changedBy: null, createdAt: tick(), ...data });
         return { id: data.id };
       }),
+      findFirst: vi.fn(async ({ where }) => state.statusHistory.find((h) => matchesWhere(h, where)) ?? null),
+      findMany: vi.fn(async ({ where } = {}) => state.statusHistory.filter((h) => matchesWhere(h, where))),
     },
     notification: {
       create: vi.fn(async ({ data }) => {
@@ -1011,7 +1068,9 @@ export function createInMemoryOrdersPrisma() {
     },
     refundRequest: {
       create: vi.fn(async ({ data }) => {
-        const row = { reasonCode: null, approvedAmount: null, reviewNote: null, reviewedBy: null, reviewedAt: null, payoutMethod: null, payoutDestination: null,
+        const row = { requestType: 'REFUND', policyVersion: null, policyEvaluation: null, reviewRequired: false, reviewReasons: null, returnReceivedAt: null,
+          inspectedAt: null, inspectedBy: null, refundDueAt: null, priceDifferenceAmount: null, priceDifferenceStatus: null, overrideReason: null, overriddenBy: null,
+          reasonCode: null, approvedAmount: null, reviewNote: null, reviewedBy: null, reviewedAt: null, payoutMethod: null, payoutDestination: null,
           payoutMask: null, payoutReference: null, attempts: 0, lastError: null, processedBy: null, processedAt: null, createdAt: tick(), updatedAt: tick(), status: 'REQUESTED', ...data };
         state.refundRequests.push(row);
         return { id: row.id };
@@ -1027,7 +1086,12 @@ export function createInMemoryOrdersPrisma() {
       }),
     },
     refundRequestItem: {
-      createMany: vi.fn(async ({ data }) => { state.refundRequestItems.push(...data.map((d: Row) => ({ ...d }))); return { count: data.length }; }),
+      createMany: vi.fn(async ({ data }) => { state.refundRequestItems.push(...data.map((d: Row) => ({ receivedQuantity: null, inspectionOutcome: null,
+        restockQuantity: null, replacementProductId: null, replacementProductName: null, replacementUnitPrice: null, ...d }))); return { count: data.length }; }),
+      update: vi.fn(async ({ where, data }) => {
+        const row = state.refundRequestItems.find((i) => i.id === where.id);
+        if (!row) throw new Error('Not found'); applyUpdate(row, data); return { id: row.id };
+      }),
     },
     refundRequestHistory: {
       create: vi.fn(async ({ data }) => { state.refundRequestHistory.push({ note: null, fromStatus: null, createdAt: tick(), ...data }); return { id: data.id }; }),

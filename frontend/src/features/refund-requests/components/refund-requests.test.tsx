@@ -88,7 +88,7 @@ describe("Refund requests card", () => {
 
   it("starts the payout for an APPROVED request", async () => {
     api.processRefundRequest.mockResolvedValue(request({ status: "PROCESSING" }));
-    show(request({ status: "APPROVED", approvedAmount: 50 }));
+    show(request({ status: "APPROVED", approvedAmount: 50, inspectedAt: "2026-12-27T10:00:00Z" }));
     expect(await screen.findByText(/no money has been returned/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Start payout" }));
     const dialog = screen.getByRole("dialog");
@@ -97,7 +97,7 @@ describe("Refund requests card", () => {
   });
 
   it("disables Start payout with an explanation while payout details are missing", async () => {
-    show(request({ status: "APPROVED", awaitingPayoutDetails: true, payoutMask: null, payoutMethod: null }));
+    show(request({ status: "APPROVED", awaitingPayoutDetails: true, payoutMask: null, payoutMethod: null, inspectedAt: "2026-12-27T10:00:00Z" }));
     const button = await screen.findByRole("button", { name: "Start payout" });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/has not provided payout details/i)).toBeTruthy();

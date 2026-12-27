@@ -100,6 +100,12 @@ export const orderDetailSelect = {
   cancelledAt: true,
   cancelReason: true,
   cancelReasonCode: true,
+  receivedAt: true,
+  receiptConfirmedAt: true,
+  autoCompleteDueAt: true,
+  finalizedAt: true,
+  completionSource: true,
+  deliveryEventRef: true,
   items: {
     orderBy: { id: 'asc' },
     select: {
@@ -119,6 +125,8 @@ export const orderDetailSelect = {
   },
   delivery: {
     select: {
+      dispatchedAt: true,
+      deliveredAt: true,
       recipientName: true,
       recipientPhone: true,
       cityName: true,
@@ -138,7 +146,11 @@ export const orderDetailSelect = {
   },
   statusHistory: {
     orderBy: { createdAt: 'asc' },
-    select: { fromStatus: true, toStatus: true, note: true, createdAt: true },
+    select: {
+      id: true, fromStatus: true, toStatus: true, note: true, internalNote: true, eventType: true, source: true, actorType: true,
+      reasonCode: true, providerEventId: true, correlationId: true, relatedRequestId: true, customerVisible: true, metadata: true,
+      changedBy: true, createdAt: true,
+    },
   },
   orderReview: { select: { rating: true, comment: true, createdAt: true } },
   /** The live branch row supplies the address when the stored snapshot is empty or outdated (no data is invented). */
@@ -146,7 +158,7 @@ export const orderDetailSelect = {
   erpSubmission: true,
   shipment: true,
   returnRequest: true,
-  refundRequests: { select: { status: true, items: { select: { orderItemId: true, quantity: true } } } },
+  refundRequests: { select: { status: true, requestType: true, items: { select: { orderItemId: true, quantity: true } } } },
 } satisfies Prisma.OrderSelect;
 
 export type OrderDetail = Prisma.OrderGetPayload<{ select: typeof orderDetailSelect }>;
@@ -297,6 +309,46 @@ export class OrdersRepository {
     db: OrdersDbClient = this.prisma,
   ): Promise<void> {
     await db.orderStatusHistory.create({ data, select: { id: true } });
+  }
+
+  /** History row guarded by its logical-event key: false when that event was already recorded (webhook retry, duplicate job). */
+  async createStatusHistoryOnce(data: Prisma.OrderStatusHistoryUncheckedCreateInput & { dedupeKey: string }, db: OrdersDbClient = this.prisma): Promise<boolean> {
+    const existing = await db.orderStatusHistory.findFirst({ where: { dedupeKey: data.dedupeKey }, select: { id: true } });
+    if (existing) return false;
+    await db.orderStatusHistory.create({ data, select: { id: true } });
+    return true;
+  }
+
+  /** Row lock (InnoDB FOR UPDATE) so lifecycle steps of one order serialize with every other order writer. */
+  async lockOrder(orderId: string, db: Prisma.TransactionClient): Promise<void> {
+    await db.$queryRaw`SELECT id FROM orders WHERE id = ${orderId} FOR UPDATE`;
+  }
+
+  /** Shipment row lock (if any): serializes completion decisions with carrier exception writes. */
+  async lockShipment(orderId: string, db: Prisma.TransactionClient): Promise<void> {
+    await db.$queryRaw`SELECT id FROM shipments WHERE order_id = ${orderId} FOR UPDATE`;
+  }
+
+  /** Conditional lifecycle update (status + extra guards): returns the affected rows (0 = another writer got there first). */
+  async updateOrderWhere(where: Prisma.OrderWhereInput & { id: string }, data: Prisma.OrderUncheckedUpdateManyInput, db: OrdersDbClient = this.prisma): Promise<number> {
+    return (await db.order.updateMany({ where, data })).count;
+  }
+
+  /** Open after-sales requests: a dispute that suspends the automatic completion. */
+  async countOpenAfterSales(orderId: string, db: OrdersDbClient = this.prisma): Promise<number> {
+    return db.refundRequest.count({ where: { orderId, status: { in: ['REQUESTED', 'APPROVED', 'PROCESSING', 'FAILED', 'UNKNOWN'] } } });
+  }
+
+  /** Operational data merged into the administrator timeline. */
+  async getOperationalRecords(orderId: string) {
+    const [shipmentEvents, webhooks, jobs] = await Promise.all([
+      this.prisma.shipmentEvent.findMany({ where: { orderId }, orderBy: { createdAt: 'asc' }, take: 200 }),
+      this.prisma.logestechsWebhookEvent.findMany({ where: { orderId }, orderBy: { receivedAt: 'asc' }, take: 200,
+        select: { id: true, status: true, rawStatus: true, attempts: true, error: true, receivedAt: true, processedAt: true } }),
+      this.prisma.backgroundJob.findMany({ where: { dedupeKey: { contains: orderId } }, orderBy: { createdAt: 'asc' }, take: 200,
+        select: { id: true, type: true, status: true, attempts: true, maxAttempts: true, lastError: true, runAt: true, createdAt: true, completedAt: true, result: true } }),
+    ]);
+    return { shipmentEvents, webhooks, jobs };
   }
 
   async getOrderById(id: string, db: OrdersDbClient = this.prisma): Promise<OrderDetail | null> {

@@ -85,7 +85,55 @@ export interface OrderCouponSnapshot {
   discountAmount: number;
 }
 
+export interface OrderTimelineEntryResponse {
+  type: string;
+  status: OrderStatus;
+  fromStatus: OrderStatus | null;
+  label: { en: string; ar: string };
+  note: string | null;
+  occurredAt: Date | string;
+  expectedDeliveryDate?: string | null;
+}
+
+export interface OrderTrackingResponse {
+  carrier: string;
+  status: string | null;
+  /** Administrators only (null for customers). */
+  rawStatus: string | null;
+  trackingNumber: string | null;
+  trackingUrl: string | null;
+  expectedDelivery: { date: string; kind: string | null } | null;
+  expectedDeliveryRaw: string | null;
+  handedOverAt: Date | string | null;
+  deliveredAt: Date | string | null;
+  lastEventAt: Date | string | null;
+  exception: { reason: string; at: Date | string | null } | null;
+}
+
+export interface OrderCompletionResponse {
+  /** NOT_RECEIVED | AWAITING_CONFIRMATION (24-hour window open) | COMPLETED | DELIVERED_LEGACY (delivered before automatic completion existed). */
+  state: 'NOT_RECEIVED' | 'AWAITING_CONFIRMATION' | 'COMPLETED' | 'DELIVERED_LEGACY';
+  receivedAt: Date | string | null;
+  receiptConfirmedAt: Date | string | null;
+  autoCompleteDueAt: Date | string | null;
+  completedAt: Date | string | null;
+  source: string | null;
+}
+
 export interface OrderDetailResponse {
+  /** Localized label of the current status. */
+  statusLabel: { en: string; ar: string };
+  /** Sanitized chronological timeline: status changes and customer-facing lifecycle events (customer notes only). */
+  timeline: OrderTimelineEntryResponse[];
+  /** Administrators only: every order event with source, actor, internal note, reason code and references. */
+  operationalTimeline?: unknown[];
+  /** Calendar date (YYYY-MM-DD) announced by the carrier; null when the carrier returned none (never estimated locally). */
+  expectedDeliveryDate: string | null;
+  /** Carrier tracking (delivery orders with a shipment record). */
+  tracking: OrderTrackingResponse | null;
+  completion: OrderCompletionResponse;
+  /** Whether POST /orders/:id/received is available now. */
+  canConfirmReceipt: boolean;
   pickup: {
     branchId: string; branchName: string;
     /** Address of the collection branch ('' only when the branch has none; never invented). Kept for existing clients. */
@@ -115,6 +163,10 @@ export interface OrderDetailResponse {
     cost: number | null; cod: number | null;
     /** Admin-entered shipment reference (4 letters + 4 digits). */
     reference: string | null;
+    /** Semantic carrier status (logestechs-status-mapping.ts), first carrier possession, carrier delivery, expected delivery date. */
+    normalizedStatus?: string | null; handedOverAt?: Date | string | null; deliveredAt?: Date | string | null; expectedDeliveryDate?: string | null;
+    /** Administrators only (null for customers): operational exception needing action. */
+    exceptionReason?: string | null;
     quote: ShipmentQuoteSummary | null } | null;
   returnRequest: { id: string; status: string; reasonCode: string | null; resolution: string; shippingBearer: string | null; reason: string; reviewNote: string | null; createdAt: Date | string } | null;
   canRequestReturn: boolean;

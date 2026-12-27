@@ -24,6 +24,7 @@
     "prisma:seed": "prisma db seed",
     "create:super-admin": "tsx scripts/create-super-admin.ts",
     "erp:sync": "tsx scripts/erp-sync.ts",
+    "logestechs:register-webhook": "tsx scripts/register-logestechs-webhook.ts",
     "payout:encrypt": "tsx scripts/encrypt-payout-destinations.ts",
     "permissions:sync": "tsx scripts/sync-permissions.ts",
     "erp:approval-audit": "tsx scripts/erp-approval-backfill.ts",

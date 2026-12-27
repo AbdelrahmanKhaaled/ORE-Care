@@ -127,6 +127,8 @@ describe('real MySQL: concurrency and financial integrity', () => {
       const o = await seedReceived(customer.id, { paid: '200.00' });
       const id = (await ask(o.id, [{ orderItemId: o.a, quantity: 2 }, { orderItemId: o.b, quantity: 1 }])).body.data.id as string;
       await adm('patch', `/${id}`, { status: 'APPROVED', note: 'ok' });
+      // Returned-goods refunds are paid only after the inspection (policy 1.6).
+      expect((await adm('post', `/${id}/inspection`, { items: [{ orderItemId: o.a, receivedQuantity: 2, inspectionOutcome: 'RESELLABLE' }, { orderItemId: o.b, receivedQuantity: 1, inspectionOutcome: 'RESELLABLE' }] })).status).toBe(200);
       await request(app).put(`/api/orders/${o.id}/refund-requests/${id}/payout`).set(auth(customer.token)).send({ payoutMethod: 'IBAN', destination: 'SA0380000000608010167519' });
       const proc = await Promise.all(Array.from({ length: 6 }, () => adm('post', `/${id}/process`, {})));
       expect(proc.filter((r) => r.status === 200)).toHaveLength(1);
@@ -158,14 +160,15 @@ describe('real MySQL: concurrency and financial integrity', () => {
   });
 
   describe('ERP approval gate with real row locks', () => {
-    it.each(['DELIVERY', 'PICKUP'] as const)('%s: blocked before approval, approval does not move the order, then manual transition works', async (kind) => {
+    it.each(['DELIVERY', 'PICKUP'] as const)('%s: blocked before approval; the approval moves the order to PREPARING automatically', async (kind) => {
       const o = await seedConfirmed(customer.id, kind);
       const blocked = await status(o.id, { status: 'PREPARING' });
       expect(blocked.status).toBe(409); expect(blocked.body.error.details.reason).toBe('ERP_ORDER_APPROVAL_REQUIRED');
       expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe('CONFIRMED');
-      expect((await notify([{ orderId: o.id, orderNumber: o.orderNumber, branchId: 'b1' }])).body.results[0].outcome).toBe('RECORDED');
-      expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe('CONFIRMED');
-      expect((await status(o.id, { status: 'PREPARING' }, 'admin')).status).toBe(200);
+      expect((await notify([{ orderId: o.id, orderNumber: o.orderNumber, branchId: 'b1' }])).body.results[0]).toMatchObject({ outcome: 'APPLIED', status: 'PREPARING' });
+      expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe('PREPARING');
+      expect(await prisma.backgroundJob.count({ where: { type: 'SHIPMENT_CREATE', dedupeKey: `shipment-create:${o.id}` } })).toBe(kind === 'DELIVERY' ? 1 : 0);
+      expect((await status(o.id, { status: 'PREPARING' }, 'admin')).status).toBe(409);
     });
 
     it('webhook racing the admin transition (30 trials): never PREPARING without a persisted approval, never twice', async () => {
@@ -176,8 +179,10 @@ describe('real MySQL: concurrency and financial integrity', () => {
         expect(w.status).toBe(200); expect(['PROCESSED']).toContain(w.body.status);
         const order = await prisma.order.findUniqueOrThrow({ where: { id: o.id }, include: { erpSubmission: true } });
         expect(order.erpSubmission?.erpConfirmedAt).toBeTruthy();
-        if (s.status === 200) { applied++; expect(order.status).toBe('PREPARING'); } else { refused++; expect(s.status).toBe(409); expect(order.status).toBe('CONFIRMED'); }
-        expect(await prisma.orderStatusHistory.count({ where: { orderId: o.id, toStatus: 'PREPARING' } })).toBe(order.status === 'PREPARING' ? 1 : 0);
+        // Whoever wins (admin after the approval, or the automatic step), the order is PREPARING exactly once.
+        if (s.status === 200) applied++; else { refused++; expect(s.status).toBe(409); }
+        expect(order.status).toBe('PREPARING');
+        expect(await prisma.orderStatusHistory.count({ where: { orderId: o.id, toStatus: 'PREPARING', eventType: 'STATUS_CHANGED' } })).toBe(1);
       }
       console.info(`race trials: applied=${applied} refused=${refused}`);
     });
@@ -186,8 +191,8 @@ describe('real MySQL: concurrency and financial integrity', () => {
       const o = await seedConfirmed(customer.id, 'DELIVERY');
       await notify([{ orderId: o.id, orderNumber: o.orderNumber }]);
       const res = await Promise.all([status(o.id, { status: 'PREPARING' }), status(o.id, { status: 'PREPARING' }, 'admin'), status(o.id, { status: 'PREPARING' })]);
-      expect(res.filter((r) => r.status === 200)).toHaveLength(1);
-      expect(await prisma.orderStatusHistory.count({ where: { orderId: o.id, toStatus: 'PREPARING' } })).toBe(1);
+      expect(res.filter((r) => r.status === 200)).toHaveLength(0); // already PREPARING automatically
+      expect(await prisma.orderStatusHistory.count({ where: { orderId: o.id, toStatus: 'PREPARING', eventType: 'STATUS_CHANGED' } })).toBe(1);
       const notes = await prisma.notification.findMany({ where: { userId: customer.id } });
       expect(notes.filter((n) => (n.data as { orderId?: string; status?: string } | null)?.orderId === o.id && (n.data as { status?: string }).status === 'PREPARING')).toHaveLength(1);
     });
@@ -201,7 +206,8 @@ describe('real MySQL: concurrency and financial integrity', () => {
       expect(await prisma.erpWebhookEvent.count({ where: { eventType: 'order.confirmed', status: 'PROCESSED', entityIds: { equals: [o.id] } } })).toBeLessThanOrEqual(1);
       const sub = await prisma.erpOrderSubmission.findUniqueOrThrow({ where: { orderId: o.id } });
       expect(sub.erpConfirmedAt).toBeTruthy(); expect(sub.erpApprovalBranchId).toBe('b1');
-      expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe('CONFIRMED');
+      expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe('PREPARING');
+      expect(await prisma.orderStatusHistory.count({ where: { orderId: o.id, toStatus: 'PREPARING', eventType: 'STATUS_CHANGED' } })).toBe(1);
     });
 
     it('bad signature and key are rejected on the real stack', async () => {

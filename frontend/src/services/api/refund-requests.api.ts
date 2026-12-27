@@ -1,9 +1,13 @@
 import { get, patch, post } from "./client";
-import type { RefundRequest, RefundRequestStatus, RefundRequestsResponse } from "@/types/admin";
+import { api } from "@/services/api";
+import type { AfterSalesRequestType, InspectionOutcome, RefundRequest, RefundRequestStatus, RefundRequestsResponse } from "@/types/admin";
 
 export interface RefundRequestListQuery {
   status?: RefundRequestStatus;
   orderId?: string;
+  requestType?: AfterSalesRequestType;
+  /** "true": the manual-review queue. */
+  reviewRequired?: "true" | "false";
   page?: number;
   limit?: number;
 }
@@ -40,4 +44,25 @@ export function revealPayoutDestination(id: string) {
 
 export function recordRefundResult(id: string, input: RefundResultInput) {
   return post<RefundRequest>(`${BASE}/${id}/result`, input);
+}
+
+export interface InspectionInput {
+  items: Array<{ orderItemId: string; receivedQuantity: number; inspectionOutcome: InspectionOutcome }>;
+  note?: string;
+}
+
+/** Records the item-level receipt and inspection of returned goods (once). Resellable units are recorded for the ERP restock. */
+export function recordInspection(id: string, input: InspectionInput) {
+  return post<RefundRequest>(`${BASE}/${id}/inspection`, input);
+}
+
+/** APPROVED + inspected exchange -> EXCHANGED. Moves no money and no stock. */
+export function completeExchange(id: string, note?: string) {
+  return post<RefundRequest>(`${BASE}/${id}/exchange/complete`, note ? { note } : {});
+}
+
+/** Private evidence photo (admin, audited) as an object URL for viewing. */
+export async function fetchEvidenceUrl(requestId: string, evidenceId: string): Promise<string> {
+  const response = await api.get<Blob>(`${BASE}/${requestId}/evidence/${evidenceId}`, { responseType: "blob" });
+  return URL.createObjectURL(response.data);
 }

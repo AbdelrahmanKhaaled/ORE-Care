@@ -1,6 +1,7 @@
 /**
  * INBUCO ERP approval gate: CONFIRMED -> PREPARING (delivery AND pickup) requires INBUCO's order.confirmed approval.
- * Receiving the approval only records it; an administrator performs the transition. Enforced in OrdersService, so every
+ * Receiving the approval (invoice approval) records it AND moves a CONFIRMED order to PREPARING automatically (order
+ * lifecycle automation); an administrator can never move it before the approval. Enforced in OrdersService, so every
  * status endpoint is covered.
  */
 import { createHmac } from 'node:crypto';
@@ -121,24 +122,27 @@ describe('INBUCO ERP approval gate (CONFIRMED -> PREPARING)', () => {
       expect(orderOf(id).status).toBe('CONFIRMED');
     });
 
-    it('receiving the approval records it WITHOUT changing the status, then the admin moves the order manually', async () => {
+    it('receiving the approval records it AND moves the order to PREPARING automatically, attributed to INBUCO', async () => {
       const id = await confirmedOrder(kind);
       const detail = (await request(app).get(`/api/orders/${id}`).set(auth(admin.token))).body.data;
       expect(detail.erpApproval).toMatchObject({ status: 'PENDING', approvedAt: null });
 
       const hook = await notify('order.confirmed', [payload(id)]);
-      expect(hook.body).toMatchObject({ status: 'PROCESSED', results: [{ id, outcome: 'RECORDED', status: 'CONFIRMED' }] });
-      expect(orderOf(id).status).toBe('CONFIRMED'); // never automatic
+      expect(hook.body).toMatchObject({ status: 'PROCESSED', results: [{ id, outcome: 'APPLIED', status: 'PREPARING' }] });
+      expect(orderOf(id).status).toBe('PREPARING');
       expect(submissionOf(id)).toMatchObject({ erpConfirmedAt: expect.any(Date), erpApprovalBranchId: 'inbuco-branch-1', erpInvoice: expect.objectContaining({ number: 'INV-00001' }) });
       const approved = (await request(app).get(`/api/orders/${id}`).set(auth(admin.token))).body.data;
-      expect(approved.status).toBe('CONFIRMED');
+      expect(approved.status).toBe('PREPARING');
       expect(approved.erpApproval).toMatchObject({ status: 'APPROVED', approvedAt: expect.any(String), invoiceNumber: 'INV-00001' });
-
-      const moved = await viaAdmin(id, { status: 'PREPARING', note: 'Packing now' });
-      expect(moved.status).toBe(200);
-      expect(moved.body.data.status).toBe('PREPARING');
-      expect(historyOf(id).at(-1)).toMatchObject({ fromStatus: 'CONFIRMED', toStatus: 'PREPARING', note: 'Packing now', changedBy: admin.id });
-      expect(events).toEqual([expect.objectContaining({ type: 'order.preparing', orderId: id, fulfillmentType: kind, source: 'ADMIN_STATUS_UPDATE', erpInvoiceNumber: 'INV-00001' })]);
+      expect(historyOf(id).at(-1)).toMatchObject({ fromStatus: 'CONFIRMED', toStatus: 'PREPARING', source: 'INBUCO', actorType: 'PROVIDER',
+        changedBy: null, note: null, internalNote: expect.stringContaining('INV-00001'), metadata: expect.objectContaining({ erpInvoiceNumber: 'INV-00001' }) });
+      expect(events).toEqual([expect.objectContaining({ type: 'order.preparing', orderId: id, fulfillmentType: kind, source: 'SYSTEM', erpInvoiceNumber: 'INV-00001' })]);
+      expect(db.state.notifications.filter((n) => n.data?.status === 'PREPARING')).toHaveLength(1);
+      // Durable follow-ups were written in the same transaction: the notification outbox and (delivery only) the shipment job.
+      expect(db.state.backgroundJobs.filter((j) => j.type === 'ORDER_NOTIFICATION' && j.dedupeKey === `order-notify:${id}:PREPARING`)).toHaveLength(1);
+      expect(db.state.backgroundJobs.filter((j) => j.type === 'SHIPMENT_CREATE')).toHaveLength(kind === 'DELIVERY' ? 1 : 0);
+      // The administrator cannot apply it a second time.
+      expect((await viaAdmin(id, { status: 'PREPARING', note: 'Packing now' })).status).toBe(409);
     });
   });
 
@@ -161,7 +165,9 @@ describe('INBUCO ERP approval gate (CONFIRMED -> PREPARING)', () => {
       expect(again.body.results[0]).toMatchObject({ outcome: 'ALREADY_APPLIED' });
       expect(submissionOf(id).erpConfirmedAt).toBe(firstAt); // the first approval time is kept
       expect(submissionOf(id).erpInvoice).toMatchObject({ number: 'INV-00001' });
-      expect(orderOf(id).status).toBe('CONFIRMED');
+      expect(orderOf(id).status).toBe('PREPARING');
+      expect(historyOf(id).filter((h) => h.toStatus === 'PREPARING')).toHaveLength(1);
+      expect(db.state.notifications.filter((n) => n.data?.status === 'PREPARING')).toHaveLength(1);
       expect(db.state.movements.filter((m) => m.type === 'ERP_CONFIRMED')).toHaveLength(1);
     });
 
@@ -188,7 +194,7 @@ describe('INBUCO ERP approval gate (CONFIRMED -> PREPARING)', () => {
       expect((await viaOrders(id, { status: 'PREPARING' })).status).toBe(409);
     });
 
-    it('persists a delayed/out-of-order approval that arrives before the local confirmation, then allows the transition', async () => {
+    it('persists an approval that arrives before the local confirmation, then continues to PREPARING when the confirmation commits', async () => {
       addToCart(db, customer.id, productId, 1);
       const placed = await request(app).post('/api/orders').set(auth(customer.token)).send({ fulfillmentType: 'DELIVERY', addressId });
       const id = placed.body.data.id as string;
@@ -198,9 +204,14 @@ describe('INBUCO ERP approval gate (CONFIRMED -> PREPARING)', () => {
       expect(early.body.results[0]).toMatchObject({ outcome: 'RECORDED', status: 'PENDING' });
       expect(orderOf(id).status).toBe('PENDING');
       expect((await viaOrders(id, { status: 'PREPARING' })).status).toBe(409); // still not a valid transition from PENDING
-      expect((await request(app).patch(`/api/orders/${id}/confirm`).set(auth(admin.token))).status).toBe(200);
+      // A deferred job is recorded in case the confirmation never runs the continuation (crash): it retries until CONFIRMED.
+      expect(db.state.backgroundJobs.filter((j) => j.type === 'ORDER_AUTO_PREPARE')).toHaveLength(1);
+      const confirmed = await request(app).patch(`/api/orders/${id}/confirm`).set(auth(admin.token));
+      expect(confirmed.status).toBe(200);
+      expect(confirmed.body.data.status).toBe('PREPARING');
       expect(db.state.movements.filter((m) => m.type === 'ERP_CONFIRMED')).toHaveLength(1); // reservation released at local confirmation
-      expect((await viaOrders(id, { status: 'PREPARING' })).status).toBe(200);
+      expect(historyOf(id).map((h) => h.toStatus)).toEqual(['PENDING', 'CONFIRMED', 'PREPARING']);
+      expect((await viaOrders(id, { status: 'PREPARING' })).status).toBe(409);
     });
 
     it('an approval for an order cancelled meanwhile is ignored and a cancelled order cannot be moved', async () => {
@@ -227,21 +238,18 @@ describe('INBUCO ERP approval gate (CONFIRMED -> PREPARING)', () => {
       const [status, hook] = await Promise.all([viaOrders(id, { status: 'PREPARING' }), notify('order.confirmed', [payload(id)])]);
       expect(hook.status).toBe(200);
       expect(submissionOf(id).erpConfirmedAt).toEqual(expect.any(Date));
-      if (status.status === 200) {
-        expect(orderOf(id).status).toBe('PREPARING');
-        expect(historyOf(id).filter((h) => h.toStatus === 'PREPARING')).toHaveLength(1);
-      } else {
-        expect(status.status).toBe(409);
-        expect(orderOf(id).status).toBe('CONFIRMED');
-        expect((await viaOrders(id, { status: 'PREPARING' })).status).toBe(200); // retry after the approval is recorded
-      }
+      // Whoever wins, the order ends PREPARING exactly once (the admin call is refused before the approval or after the
+      // automatic step), never half-applied.
+      expect([200, 409]).toContain(status.status);
+      expect(orderOf(id).status).toBe('PREPARING');
+      expect(historyOf(id).filter((h) => h.toStatus === 'PREPARING')).toHaveLength(1);
     });
 
-    it('two simultaneous admin transitions create exactly one PREPARING history row and one notification', async () => {
+    it('admin transitions racing the automatic step create exactly one PREPARING history row and one notification', async () => {
       const id = await confirmedOrder('PICKUP');
       await notify('order.confirmed', [payload(id)]);
       const results = await Promise.all([viaOrders(id, { status: 'PREPARING' }), viaAdmin(id, { status: 'PREPARING' })]);
-      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(results.map((r) => r.status).sort()).toEqual([409, 409]);
       expect(historyOf(id).filter((h) => h.toStatus === 'PREPARING')).toHaveLength(1);
       expect(db.state.notifications.filter((n) => n.data?.status === 'PREPARING')).toHaveLength(1);
     });

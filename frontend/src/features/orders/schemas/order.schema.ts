@@ -24,6 +24,21 @@ export const orderFiltersSchema = z
 
 export const orderStatusNoteSchema = z.object({
   note: z.string().trim().max(ORDER_NOTE_MAX, `Note cannot exceed ${ORDER_NOTE_MAX} characters`),
+  /** Only used (and then required) when cancelling: the backend refuses a cancellation without a supported reason code. */
+  reasonCode: z.string().optional(),
 });
 
 export type OrderStatusNoteValues = z.infer<typeof orderStatusNoteSchema>;
+
+/** Cancellation: a supported reason is mandatory; a reason flagged `requiresNote` also needs a meaningful note. */
+export function cancellationSchema(requiresNote: (code: string) => boolean) {
+  return orderStatusNoteSchema.superRefine((values, ctx) => {
+    if (!values.reasonCode) {
+      ctx.addIssue({ code: "custom", path: ["reasonCode"], message: "Select a cancellation reason" });
+      return;
+    }
+    if (requiresNote(values.reasonCode) && values.note.trim().length < 5) {
+      ctx.addIssue({ code: "custom", path: ["note"], message: "Describe the reason (at least 5 characters)" });
+    }
+  });
+}

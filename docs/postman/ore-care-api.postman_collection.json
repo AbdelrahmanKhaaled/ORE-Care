@@ -4738,6 +4738,261 @@
               "response": []
             }
           ]
+        },
+        {
+          "name": "Order Lifecycle & After-sales",
+          "item": [
+            {
+              "name": "Order Tracking",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/tracking",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "tracking"
+                  ]
+                },
+                "description": "Owner only. Sanitized timeline (status changes + customer-visible lifecycle events, customer notes only, localized labels), carrier tracking, expectedDeliveryDate (YYYY-MM-DD from the carrier, never estimated), completion state and canConfirmReceipt."
+              },
+              "response": []
+            },
+            {
+              "name": "Confirm Order Receipt (idempotent)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/received",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "received"
+                  ]
+                },
+                "description": "OUT_FOR_DELIVERY -> DELIVERED + completed, or DELIVERED inside the 24-hour window -> completed now. Repeating it returns 200 with the unchanged order. Pickup orders: 409 RECEIPT_NOT_APPLICABLE."
+              },
+              "response": []
+            },
+            {
+              "name": "After-sales Eligibility",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/eligibility",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "after-sales",
+                    "eligibility"
+                  ]
+                },
+                "description": "Policy engine result: actions (cancel, delayCancellation, returnForRefund, defectReport, exchange, confirmReceipt, dataCorrection) each ELIGIBLE / INELIGIBLE / REQUIRES_MANUAL_REVIEW / MISSING_INFORMATION / CONFLICTING_REQUEST with localized messages, deadlines and item-level remaining quantities."
+              },
+              "response": []
+            },
+            {
+              "name": "Upload After-sales Evidence (photo)",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": ""
+                    }
+                  ]
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/evidence",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "after-sales",
+                    "evidence"
+                  ]
+                },
+                "description": "multipart field `file`: JPG/PNG/WebP/GIF/AVIF up to 5 MB, max 10 per order. Returns { id } to send in evidenceIds. Private: never publicly served."
+              },
+              "response": []
+            },
+            {
+              "name": "Submit Partial Return (defect, with evidence)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"type\": \"REFUND\",\n  \"reasonCode\": \"DAMAGED\",\n  \"reason\": \"The pump arrived broken\",\n  \"items\": [\n    {\n      \"orderItemId\": \"{{orderItemId}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"evidenceIds\": [\n    \"{{evidenceId}}\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/requests",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "after-sales",
+                    "requests"
+                  ]
+                },
+                "description": "Server re-evaluates the policy under the order lock. 201 REQUESTED (underReview=true when a policy point needs an administrator), 409 POLICY_INELIGIBLE / POLICY_CONFLICTING_REQUEST / REFUND_QUANTITY_EXCEEDED, 422 POLICY_MISSING_INFORMATION (e.g. evidence)."
+              },
+              "response": []
+            },
+            {
+              "name": "Submit Exchange (replacement product)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"type\": \"EXCHANGE\",\n  \"reasonCode\": \"CHANGE_OF_MIND\",\n  \"reason\": \"I prefer the other shade\",\n  \"items\": [\n    {\n      \"orderItemId\": \"{{orderItemId}}\",\n      \"quantity\": 1,\n      \"replacementProductId\": \"{{productId}}\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/requests",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "after-sales",
+                    "requests"
+                  ]
+                },
+                "description": "priceDifference (+ customer pays / - store refunds) is recorded for a manual settlement; nothing is charged automatically."
+              },
+              "response": []
+            },
+            {
+              "name": "Submit Delay Cancellation Request",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"type\": \"CANCELLATION\",\n  \"reason\": \"Still not delivered after a month\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/requests",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "after-sales",
+                    "requests"
+                  ]
+                },
+                "description": "Policy 4.3 / 5.3 (> 21 days): always reviewed (force majeure). No items: covers the whole order."
+              },
+              "response": []
+            },
+            {
+              "name": "List After-sales Requests",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/after-sales/requests",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "after-sales",
+                    "requests"
+                  ]
+                },
+                "description": "Request history with requestType, underReview, policyMessage, lines (received / inspection / replacement), priceDifference, evidence and the customer-facing timeline."
+              },
+              "response": []
+            }
+          ]
         }
       ]
     },
@@ -6078,7 +6333,7 @@
                     "status"
                   ]
                 },
-                "description": "Purpose\n-------\nMoves an order to its next status, confirms or cancels it.\n\nAuthentication\n--------------\nAdmin — `Authorization: Bearer {{adminAccessToken}}`; role ADMIN or SUPER_ADMIN; permission: `ORDERS_UPDATE_STATUS`. SUPER_ADMIN always passes the permission check.\n\nRequest\n-------\nMethod: `PATCH`\nEndpoint: `/admin/orders/:id/status`\n\nPath Parameters:\n- `id` — uses `{{orderId}}`.\n\nQuery Parameters:\nNone\n\nHeaders:\n- `Authorization: Bearer {{adminAccessToken}}`\n- `Content-Type: application/json`\n\nBody:\n- `status` (required): `CONFIRMED` | `PREPARING` | `OUT_FOR_DELIVERY` | `DELIVERED` | `CANCELLED`.\n- `note` (string ≤ 255, optional) — the cancel reason when cancelling.\n\nBusiness Rules\n--------------\n- CONFIRMED and CANCELLED only from PENDING; stock is reserved at placement and released on cancel.\n- DELIVERED marks the payment PAID and awards loyalty points.\n- The customer receives an order notification.\n\nSuccess Response\n----------------\n- 200 — `data`: the order.\n\nErrors\n------\n- 401 `UNAUTHORIZED` — missing, malformed or expired access token, or the user no longer exists.\n- 403 `FORBIDDEN` — not ADMIN/SUPER_ADMIN, or the admin lacks the required permission (or is suspended).\n- 404 `NOT_FOUND` — order not found.\n- 409 `CONFLICT` — invalid transition, insufficient stock or concurrent change.\n- 422 `VALIDATION_ERROR` — invalid input; see `errors[]` (`{ location, path, message }`).",
+                "description": "CONFIRMED / PREPARING / READY_FOR_PICKUP / PICKED_UP / OUT_FOR_DELIVERY / DELIVERED, or CANCELLED with the REQUIRED reasonCode (see Cancellation Reasons). Without reasonCode a cancellation is 422 VALIDATION_ERROR path reasonCode.",
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"status\": \"CONFIRMED\",\n  \"note\": \"Confirmed by phone\"\n}",
@@ -8343,6 +8598,462 @@
               "response": []
             }
           ]
+        },
+        {
+          "name": "Order Lifecycle Operations",
+          "item": [
+            {
+              "name": "Cancellation Reasons",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/admin/orders/cancellation-reasons",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "orders",
+                    "cancellation-reasons"
+                  ]
+                },
+                "description": "Supported reasonCode values for PATCH /admin/orders/{id}/status with status CANCELLED (localized labels)."
+              },
+              "response": []
+            },
+            {
+              "name": "Cancel Order (valid example)",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"CANCELLED\",\n  \"reasonCode\": \"CUSTOMER_REQUEST\",\n  \"note\": \"Cancelled at your request by phone.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/admin/orders/{{orderId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "orders",
+                    "{{orderId}}",
+                    "status"
+                  ]
+                },
+                "description": "reasonCode is REQUIRED with CANCELLED (422 VALIDATION_ERROR path reasonCode otherwise); `note` is customer-visible. Refused after the physical carrier handover (409 ORDER_HANDED_TO_CARRIER)."
+              },
+              "response": []
+            },
+            {
+              "name": "Order Operational Timeline",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/{{orderId}}/timeline",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{orderId}}",
+                    "timeline"
+                  ]
+                },
+                "description": "Admin only: order events (source, actor, internal / customer note, reason code, provider event), carrier status events, webhook deliveries and background jobs."
+              },
+              "response": []
+            },
+            {
+              "name": "Background Jobs (dead letters)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/jobs?status=DEAD&page=1&limit=20",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "jobs"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "DEAD"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    }
+                  ]
+                },
+                "description": "Outbox / scheduler jobs: ORDER_NOTIFICATION, PUSH_DELIVERY, ORDER_AUTO_PREPARE, SHIPMENT_CREATE, LOGESTECHS_WEBHOOK, ORDER_AUTO_COMPLETE."
+              },
+              "response": []
+            },
+            {
+              "name": "Retry Background Job",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/jobs/{{jobId}}/retry",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "jobs",
+                    "{{jobId}}",
+                    "retry"
+                  ]
+                },
+                "description": "DEAD / CANCELLED -> PENDING with a fresh retry budget (audited). Handlers re-check state: never duplicates a provider package."
+              },
+              "response": []
+            },
+            {
+              "name": "Logestechs Webhook Deliveries",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/logestechs/webhook-events?status=UNRESOLVED&page=1&limit=20",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "logestechs",
+                    "webhook-events"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "UNRESOLVED"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    }
+                  ]
+                },
+                "description": "RECEIVED / PROCESSED / UNRESOLVED / IGNORED / FAILED."
+              },
+              "response": []
+            },
+            {
+              "name": "Reprocess Webhook Delivery",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/logestechs/webhook-events/{{webhookEventId}}/reprocess",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "logestechs",
+                    "webhook-events",
+                    "{{webhookEventId}}",
+                    "reprocess"
+                  ]
+                },
+                "description": "After linking the package or fixing data (audited)."
+              },
+              "response": []
+            },
+            {
+              "name": "After-sales Policy",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/after-sales/policy",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "after-sales",
+                    "policy"
+                  ]
+                },
+                "description": "Current policy (versioned draft defaults + validated app_settings override `after_sales.policy`)."
+              },
+              "response": []
+            },
+            {
+              "name": "Manual Review Queue",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/refund-requests?reviewRequired=true&status=REQUESTED",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "refund-requests"
+                  ],
+                  "query": [
+                    {
+                      "key": "reviewRequired",
+                      "value": "true"
+                    },
+                    {
+                      "key": "status",
+                      "value": "REQUESTED"
+                    }
+                  ]
+                },
+                "description": "Requests whose policy decision needs an administrator. Filter requestType=REFUND|EXCHANGE|CANCELLATION."
+              },
+              "response": []
+            },
+            {
+              "name": "Record Return Inspection",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    {\n      \"orderItemId\": \"{{orderItemId}}\",\n      \"receivedQuantity\": 1,\n      \"inspectionOutcome\": \"RESELLABLE\"\n    }\n  ],\n  \"note\": \"Received in original packaging\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/refund-requests/{{refundRequestId}}/inspection",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "refund-requests",
+                    "{{refundRequestId}}",
+                    "inspection"
+                  ]
+                },
+                "description": "Once, on APPROVED REFUND/EXCHANGE. Only RESELLABLE units are recorded as restockable; a refund is capped to the received value."
+              },
+              "response": []
+            },
+            {
+              "name": "Complete Exchange",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"note\": \"Replacement handed to the courier\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/refund-requests/{{refundRequestId}}/exchange/complete",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "refund-requests",
+                    "{{refundRequestId}}",
+                    "exchange",
+                    "complete"
+                  ]
+                },
+                "description": "APPROVED + inspected EXCHANGE -> EXCHANGED. Moves no money and no stock."
+              },
+              "response": []
+            },
+            {
+              "name": "Settle Exchange Price Difference",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reference\": \"BANK-TRX-123\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/orders/admin/refund-requests/{{refundRequestId}}/price-difference/settle",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "admin",
+                    "refund-requests",
+                    "{{refundRequestId}}",
+                    "price-difference",
+                    "settle"
+                  ]
+                },
+                "description": "Records a manual settlement (audited)."
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Integrations (Logestechs)",
+      "item": [
+        {
+          "name": "Logestechs Webhook (simulated delivery)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-token",
+                "value": "{{logestechsWebhookToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"barcode\": \"LGT7001\",\n  \"status\": \"DELIVERED_TO_RECIPIENT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/integrations/logestechs/webhook",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "integrations",
+                "logestechs",
+                "webhook"
+              ]
+            },
+            "description": "Disabled (503) until LOGESTECHS_WEBHOOK_ENABLED, LOGESTECHS_WEBHOOK_TOKEN and exactly one of LOGESTECHS_WEBHOOK_TOKEN_HEADER / LOGESTECHS_WEBHOOK_TOKEN_FIELD are set. The body is a trigger: the authoritative status is read from GET /packages/status."
+          },
+          "response": []
         }
       ]
     }

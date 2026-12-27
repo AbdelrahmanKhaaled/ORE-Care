@@ -49,6 +49,7 @@ const REFUND_STATUS_VARIANT: Record<RefundRequestStatus, NonNullable<StatusBadge
   REFUNDED: "delivered",
   FAILED: "suspended",
   UNKNOWN: "lowStock",
+  EXCHANGED: "delivered",
 };
 
 const REFUND_STATUS_LABEL: Record<RefundRequestStatus, string> = {
@@ -59,6 +60,7 @@ const REFUND_STATUS_LABEL: Record<RefundRequestStatus, string> = {
   REFUNDED: "Refunded",
   FAILED: "Payout failed",
   UNKNOWN: "Outcome unknown",
+  EXCHANGED: "Exchanged",
 };
 
 export function refundStatusLabel(status: RefundRequestStatus): string {

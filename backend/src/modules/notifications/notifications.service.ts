@@ -5,7 +5,7 @@ import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { type NotificationPublisher, notificationIdFromEventKey } from './notification-events.js';
 import { type NotificationTemplateRef, renderNotificationTemplate } from './notification-templates.js';
-import type { NotificationProvider } from './notification.provider.js';
+import type { NotificationProvider, OutgoingNotification } from './notification.provider.js';
 import type { NotificationRealtimeChannel } from './notification-realtime.js';
 import type { NotificationRecord, NotificationsRepository } from './notifications.repository.js';
 import type {
@@ -17,11 +17,23 @@ import type {
 } from './notifications.types.js';
 import { createNotificationSchema, type NotificationListQueryInput } from './notifications.validation.js';
 
+/**
+ * Durable push hand-off: enqueues one PUSH_DELIVERY job per stored notification (retried with backoff, dead-lettered after
+ * the retry budget) and triggers it at once. When absent, push providers are called directly (best effort).
+ */
+export interface PushOutbox {
+  schedule(notificationId: string): Promise<void>;
+}
+
 export class NotificationsService implements NotificationPublisher {
   constructor(
     private readonly notificationsRepository: NotificationsRepository,
     private readonly providers: NotificationProvider[],
     private readonly realtime?: NotificationRealtimeChannel,
+    /** Durable push channel; providers listed here are then only the non-push channels. */
+    private readonly pushOutbox?: PushOutbox,
+    /** Direct push fallback used only if the outbox cannot record the job. */
+    private readonly pushFallback?: NotificationProvider,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -63,6 +75,7 @@ export class NotificationsService implements NotificationPublisher {
 
     const response = toNotificationResponse(record);
     await this.dispatch(record);
+    await this.schedulePush(record);
     await this.publishLive(record.userId, (unreadCount) => this.realtime?.publishNotification(record.userId, response, unreadCount));
     return response;
   }
@@ -178,15 +191,25 @@ export class NotificationsService implements NotificationPublisher {
     }
   }
 
+  /** Durable push: a failure to record the job falls back to an immediate best-effort push, never to silence. */
+  private async schedulePush(record: NotificationRecord): Promise<void> {
+    if (!this.pushOutbox) return;
+    try {
+      await this.pushOutbox.schedule(record.id);
+    } catch (error) {
+      logger.warn(`Push job for notification ${record.id} could not be recorded; pushing directly`, error);
+      if (this.pushFallback) await this.pushFallback.send(toOutgoing(record)).catch(() => undefined);
+    }
+  }
+
+  /** Loads a stored notification for the PUSH_DELIVERY job (null when it was deleted with its user). */
+  async getOutgoing(notificationId: string): Promise<OutgoingNotification | null> {
+    const record = await this.notificationsRepository.getNotificationById(notificationId);
+    return record ? toOutgoing(record) : null;
+  }
+
   private async dispatch(record: NotificationRecord): Promise<void> {
-    const outgoing = {
-      id: record.id,
-      userId: record.userId,
-      type: record.type,
-      title: record.title,
-      message: record.body,
-      data: record.data,
-    };
+    const outgoing = toOutgoing(record);
 
     const results = await Promise.allSettled(
       this.providers.map(async (provider) => provider.send(outgoing)),
@@ -209,6 +232,10 @@ function isUniqueConstraintError(error: unknown): boolean {
     'code' in error &&
     (error as { code: unknown }).code === 'P2002'
   );
+}
+
+function toOutgoing(record: NotificationRecord): OutgoingNotification {
+  return { id: record.id, userId: record.userId, type: record.type, title: record.title, message: record.body, data: record.data };
 }
 
 function toNotificationResponse(record: NotificationRecord): NotificationResponse {

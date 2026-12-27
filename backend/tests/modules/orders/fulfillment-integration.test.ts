@@ -221,6 +221,13 @@ describe('Fulfillment and ERP boundary', () => {
     expect((await received(customer.token)).status).toBe(200);
     expect(db.state.orders[0]!.status).toBe('DELIVERED');
     expect(db.state.payments[0]!.collectedBy).toBeNull();
+    // Customer-declared receipt completes the order at once; repeating the confirmation is idempotent (200, unchanged).
+    expect(db.state.orders[0]).toMatchObject({ completionSource: 'CUSTOMER_CONFIRMATION', receiptConfirmedAt: expect.any(Date), finalizedAt: expect.any(Date) });
+    const again = await received(customer.token);
+    expect(again.status).toBe(200);
+    expect(again.body.data.completion).toMatchObject({ state: 'COMPLETED', source: 'CUSTOMER_CONFIRMATION' });
+    expect(db.state.statusHistory.filter((h) => h.eventType === 'ORDER_COMPLETED')).toHaveLength(1);
+    db.state.orders[0]!.status = 'PREPARING';
     expect((await received(customer.token)).status).toBe(409);
   });
 

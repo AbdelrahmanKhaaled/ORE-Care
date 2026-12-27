@@ -4,6 +4,8 @@ import { authenticate as defaultAuthenticate } from '../../common/middlewares/au
 import type { PermissionGuard } from '../../common/middlewares/permission.middleware.js';
 import { requireRole } from '../../common/middlewares/role.middleware.js';
 import { validate } from '../../common/middlewares/validation.middleware.js';
+import { sendSuccess } from '../../common/utils/response.js';
+import { adminCancellationReasons } from '../orders/orders.cancellation.js';
 import { createAuditRoutes } from '../audit/audit.routes.js';
 import type { AuditController } from '../audit/audit.controller.js';
 import type { AdminBannersController } from '../banners/banners.controller.js';
@@ -445,8 +447,13 @@ export function createAdminRoutes(
    *             type: object
    *             required: [status]
    *             properties:
-   *               status: { type: string, enum: [CONFIRMED, PREPARING, OUT_FOR_DELIVERY, DELIVERED, CANCELLED] }
-   *               note: { type: string, maxLength: 255 }
+   *               status: { type: string, enum: [CONFIRMED, PREPARING, READY_FOR_PICKUP, PICKED_UP, OUT_FOR_DELIVERY, DELIVERED, CANCELLED] }
+   *               note: { type: string, maxLength: 255, description: 'Customer-visible note (shown in tracking and sent in the notification)' }
+   *               reasonCode:
+   *                 type: string
+   *                 description: REQUIRED when status is CANCELLED (see GET /admin/orders/cancellation-reasons); refused otherwise.
+   *                 enum: [CUSTOMER_REQUEST, LATE_DELIVERY, PRODUCT_UNAVAILABLE, PRICE_OR_DATA_ERROR, SUSPECTED_FRAUD, CUSTOMER_UNREACHABLE]
+   *           example: { status: CANCELLED, reasonCode: CUSTOMER_REQUEST, note: 'Cancelled at your request by phone.' }
    *     responses:
    *       200:
    *         description: Status updated
@@ -455,6 +462,21 @@ export function createAdminRoutes(
    *       409:
    *         description: Invalid status transition, insufficient stock or concurrent update
    */
+  /**
+   * @openapi
+   * /admin/orders/cancellation-reasons:
+   *   get:
+   *     summary: The cancellation reason codes PATCH /admin/orders/{id}/status accepts with status CANCELLED (localized labels)
+   *     tags: [Admin]
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       200:
+   *         description: "[{ code, label: { en, ar }, policy, requiresNote }]"
+   */
+  router.get('/orders/cancellation-reasons', permit(PermissionCode.ORDERS_VIEW), (_req, res) => {
+    sendSuccess(res, adminCancellationReasons(), 'Cancellation reasons retrieved');
+  });
   router.get('/orders', permit(PermissionCode.ORDERS_VIEW), validate({ query: adminOrderListQuerySchema }), orders.list);
   router.get('/orders/:id', permit(PermissionCode.ORDERS_VIEW), validate({ params: idParamSchema }), orders.getById);
   router.patch(

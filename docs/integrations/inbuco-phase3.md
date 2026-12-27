@@ -1,5 +1,9 @@
 # INBUCO ERP integration — Phase 3 (INBUCO → ORE CARE notifications, order lifecycle, 24-hour reconciliation)
 
+> **Update (2026-12-26):** `order.confirmed` now ALSO moves a CONFIRMED order to PREPARING automatically (notification +
+> shipment job in the same transaction); see `docs/order-lifecycle/ERP_INTEGRATION_CHANGES.md`. The "only RECORDED and never
+> moves the order" statements below describe the previous behaviour.
+
 Contract source: `docs/integrations/inbuco.postman_collection.json` → "3. Notifications <- INBUCO". Nothing beyond that
 collection is assumed; the gaps are listed at the end. No Shipment Gateway or Payment Gateway is called in this phase.
 

@@ -28,6 +28,9 @@ import { OrderEventBus } from '@/modules/orders/order-events.js';
 
 /** The single INBUCO notifications address (register it in INBUCO as the store's notifications URL). */
 export const INBUCO_NOTIFICATIONS_PATH = '/integrations/inbuco/notifications';
+/** Inbound Logestechs shipment-status webhook (registered with PUT /secure/integration/webhook; see LOGESTECHS_WEBHOOK_SETUP.md). */
+export const LOGESTECHS_WEBHOOK_PATH = '/integrations/logestechs/webhook';
+import { JobQueue, JobType } from '@/modules/jobs/job-queue.js';
 import { PermissionsRepository } from '@/modules/permissions/permissions.repository.js';
 import { createAuditModule } from '@/modules/audit/audit.module.js';
 import { createAuthModule } from '@/modules/auth/auth.module.js';
@@ -73,10 +76,13 @@ export interface AppDependencies {
   orderEvents?: OrderEventBus;
   /** Push overrides (tests inject a fake FCM client); defaults to FIREBASE_SERVICE_ACCOUNT_PATH. */
   push?: Omit<PushNotificationsConfig, 'serviceAccountPath'>;
+  /** Durable job queue (tests may inject one with a controlled clock); defaults to one on `prisma`. */
+  jobs?: JobQueue;
 }
 
 export function createApp({
   config, appInfo, prisma, realtime, orderIntegration, shippingClient, erpSource, notificationConfig, orderEvents = new OrderEventBus(), push,
+  jobs = new JobQueue(prisma),
 }: AppDependencies): Express {
   const app = express();
 
@@ -91,8 +97,11 @@ export function createApp({
   // INBUCO notifications need the RAW body (x-signature is an HMAC of the exact bytes), so they are mounted before the
   // JSON parser. Their handler is attached below, once the services exist.
   const inbucoNotifications = Router();
+  const logestechsWebhook = Router();
   for (const prefix of new Set([config.API_PREFIX, '/api'])) {
     app.use(`${prefix}${INBUCO_NOTIFICATIONS_PATH}`, express.raw({ type: () => true, limit: '10mb' }), inbucoNotifications);
+    // Raw body as well: the delivery is hashed for duplicate detection on its exact bytes.
+    app.use(`${prefix}${LOGESTECHS_WEBHOOK_PATH}`, express.raw({ type: () => true, limit: '1mb' }), logestechsWebhook);
   }
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
@@ -184,6 +193,7 @@ export function createApp({
     ...(realtime && { realtime: new SocketNotificationChannel(realtime) }),
     // Order/system notifications are also pushed to the user's registered devices through FCM when configured.
     push: { serviceAccountPath: config.FIREBASE_SERVICE_ACCOUNT_PATH, ...push },
+    jobs,
   });
 
   const loyaltyModule = createLoyaltyModule({
@@ -215,6 +225,7 @@ export function createApp({
     auditService: auditModule.service,
     shippingPricer: settingsModule.shippingSettings,
     events: orderEvents,
+    jobs,
   });
 
   const skinProfileModule = createSkinProfileModule({
@@ -261,26 +272,34 @@ export function createApp({
     res.status(httpStatus).json(body);
   });
 
-  // order.preparing is the Shipment Gateway handoff: INBUCO confirmed, so a DELIVERY order gets its Logestechs package.
-  // Detached on purpose: INBUCO's notification answer must not wait for a provider call. The shipment row records any failure.
-  orderEvents.onOrderPreparing((event) => {
+  logestechsWebhook.post('/', async (req, res) => {
+    if (!ordersModule.webhooks) {
+      res.status(503).json({ received: false, error: 'Webhook is not enabled' });
+      return;
+    }
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const { httpStatus, body } = await ordersModule.webhooks.handle(raw, req.headers);
+    res.status(httpStatus).json(body);
+  });
+
+  // order.preparing is the Shipment Gateway handoff: a DELIVERY order gets its Logestechs package through the durable
+  // SHIPMENT_CREATE job (deduplicated per order, never called inside a database transaction, retried / dead-lettered).
+  // The automatic PREPARING step after INBUCO's approval enqueues the same job in its own transaction; both paths converge.
+  orderEvents.onOrderPreparing(async (event) => {
     if (event.fulfillmentType !== 'DELIVERY') return;
     if (!shipmentCreationEnabled()) {
       logger.info(`Order ${event.orderNumber}: Logestechs shipment creation is disabled; create it from the order page when enabled`);
       return;
     }
-    // The Logestechs package is optional: an order confirmed without a carrier quote (the normal flow) is skipped quietly.
-    void ordersModule.shipments.createForOrder(event.orderId, null)
-      .catch((error: unknown) => {
-        const reason = error instanceof AppError ? (error.details as { reason?: string } | undefined)?.reason : undefined;
-        const message = error instanceof Error ? error.message : 'unexpected error';
-        if (reason === 'MISSING_SHIPPING_QUOTE') logger.info(`Order ${event.orderNumber}: no carrier quote, so no automatic Logestechs shipment (optional)`);
-        else logger.warn(`Automatic shipment creation failed for order ${event.orderNumber}: ${message}`);
-      });
+    const key = `shipment-create:${event.orderId}`;
+    await jobs.enqueue(JobType.SHIPMENT_CREATE, key, { orderId: event.orderId }, { maxAttempts: 6 });
+    jobs.kick(key);
   });
 
   /** Read by server.ts to arm the optional status poller; tests never start timers. */
   app.locals.shipments = ordersModule.shipments;
+  /** Read by server.ts to start the durable job worker (tests drive the queue directly). */
+  app.locals.jobs = jobs;
   /** Reusable FCM sender (offers / Flash Deals, future system notifications): `sendOfferNotification`, `sendToUsers`. */
   app.locals.push = notificationsModule.push;
 

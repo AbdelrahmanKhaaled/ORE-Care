@@ -83,11 +83,10 @@ describe('Logestechs shipment gateway', () => {
     expect((await request(app).patch(`/api/orders/${id}/confirm`).set(auth(admin.token))).status).toBe(200);
     return id;
   };
+  /** INBUCO's invoice approval (order.confirmed) moves a CONFIRMED order to PREPARING automatically. */
   const preparingDelivery = async () => {
     const id = await confirmedDelivery();
     await notify('order.confirmed', [{ orderId: id, orderNumber: order().orderNumber, branchId: 'inbuco-branch-1' }]);
-    expect(order().status).toBe('CONFIRMED'); // the ERP approval never moves the order
-    expect((await setStatus(id, 'PREPARING')).status).toBe(200); // the administrator does, once INBUCO approved
     expect(order().status).toBe('PREPARING');
     return id;
   };
@@ -128,8 +127,7 @@ describe('Logestechs shipment gateway', () => {
       expect(createCalls()).toHaveLength(0); // never before INBUCO's order.confirmed
       expect(order().status).toBe('CONFIRMED');
       await notify('order.confirmed', [{ orderId: id, orderNumber: order().orderNumber, branchId: 'inbuco-branch-1' }]);
-      expect(createCalls()).toHaveLength(0); // approval alone creates nothing and moves nothing
-      expect((await setStatus(id, 'PREPARING')).status).toBe(200); // the hand-off happens on the administrator's transition
+      expect(order().status).toBe('PREPARING'); // the invoice approval moves the order and schedules the shipment job
       await settled();
       expect(createCalls()).toHaveLength(1);
       const [url, init] = createCalls()[0]!;
@@ -140,7 +138,10 @@ describe('Logestechs shipment gateway', () => {
         // 2 x 50.00 + shipping fee 20.00 (settings: 100.00 < 150.00) + fixed COD fee 5.00: the stored order total the
         // courier collects. The quoted carrier cost (25.50) is not charged to the customer.
         cod: 125,
-        destinationAddress: { addressLine1: '90th Street, 12, Floor 3, Apartment 302, Near the mall', cityId: 8455, villageId: 418454 },
+        // District and SPL short address travel in the address text (no documented field); city by name plus the ids of the
+        // optional earlier quote.
+        destinationAddress: { addressLine1: '90th Street, 12, Floor 3, Apartment 302, New Cairo, Near the mall, Short address (SPL): ABCD1234',
+          city: 'Cairo', cityId: 8455, villageId: 418454 },
         pkg: { parcelTypeId: 416 },
       });
       expect(shipment()).toMatchObject({ operationStatus: 'SUCCEEDED', externalId: '7001', barcode: 'LGT7001', invoice: 'INV-7001',
@@ -187,8 +188,8 @@ describe('Logestechs shipment gateway', () => {
       await request(app).put(`/api/orders/${body.data.id}/pickup`).set(auth(admin.token)).send({ branchId });
       await request(app).patch(`/api/orders/${body.data.id}/confirm`).set(auth(admin.token));
       await notify('order.confirmed', [{ orderId: body.data.id, orderNumber: order().orderNumber }]);
-      expect((await setStatus(body.data.id, 'PREPARING')).status).toBe(200);
-      expect(order().status).toBe('PREPARING');
+      expect(order().status).toBe('PREPARING'); // automatic for pickup too, but no shipment job is scheduled
+      expect(db.state.backgroundJobs.filter((j) => j.type === 'SHIPMENT_CREATE')).toHaveLength(0);
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(createCalls()).toHaveLength(0);
       const manual = await act(body.data.id);
@@ -283,14 +284,27 @@ describe('Logestechs shipment gateway', () => {
   });
 
   describe('status', () => {
-    it('stores the provider status and leaves the order alone for statuses with no supported mapping', async () => {
+    it('stores the raw and normalized status and records the physical handover (PREPARING -> OUT_FOR_DELIVERY)', async () => {
       const id = await preparingDelivery(); await settled();
       status = { status: 200, body: { id: 7001, status: 'SCANNED_BY_DRIVER_AND_IN_CAR' } };
       const res = await act(id, '/sync-status');
       expect(res.status).toBe(200);
       expect(String(calls('/packages/status')[0]![0])).toBe(`${BASE}/secure/integration/packages/status?id=7001`);
-      expect(shipment()).toMatchObject({ providerStatus: 'SCANNED_BY_DRIVER_AND_IN_CAR', statusSyncedAt: expect.any(Date) });
-      expect(res.body.data.shipment).toMatchObject({ providerStatus: 'SCANNED_BY_DRIVER_AND_IN_CAR' });
+      expect(shipment()).toMatchObject({ providerStatus: 'SCANNED_BY_DRIVER_AND_IN_CAR', normalizedStatus: 'COLLECTED_BY_CARRIER',
+        handedOverAt: expect.any(Date), statusSyncedAt: expect.any(Date) });
+      expect(order().status).toBe('OUT_FOR_DELIVERY');
+      expect(db.state.shipmentEvents).toHaveLength(2); // CREATE + the status change
+      await act(id, '/sync-status'); // the same status again: no new event, no second transition
+      expect(db.state.shipmentEvents).toHaveLength(2);
+      expect(db.state.statusHistory.filter((h) => h.toStatus === 'OUT_FOR_DELIVERY' && h.eventType === 'STATUS_CHANGED')).toHaveLength(1);
+    });
+
+    it('leaves the order alone for a status with no order effect', async () => {
+      const id = await preparingDelivery(); await settled();
+      status = { status: 200, body: { id: 7001, status: CANCELLABLE_PROVIDER_STATUS } };
+      await act(id, '/sync-status');
+      expect(shipment()).toMatchObject({ providerStatus: CANCELLABLE_PROVIDER_STATUS, normalizedStatus: 'AWAITING_PICKUP' });
+      expect(shipment().handedOverAt ?? null).toBeNull();
       expect(order().status).toBe('PREPARING');
     });
 
@@ -302,18 +316,20 @@ describe('Logestechs shipment gateway', () => {
       expect(shipment().providerStatus ?? null).toBeNull();
     });
 
-    it('delivers the order only for DELIVERED_TO_RECIPIENT on a dispatched order', async () => {
+    it('delivers the order on DELIVERED_TO_RECIPIENT (even without a handover scan) and opens the 24-hour window once', async () => {
       const id = await preparingDelivery(); await settled();
       status = { status: 200, body: { id: 7001, status: 'DELIVERED_TO_RECIPIENT' } };
       await act(id, '/sync-status');
-      expect(order().status).toBe('PREPARING'); // not dispatched: lifecycle untouched
-
-      expect((await setStatus(id, 'OUT_FOR_DELIVERY')).status).toBe(200);
-      await act(id, '/sync-status');
-      expect(order()).toMatchObject({ status: 'DELIVERED' });
+      expect(order()).toMatchObject({ status: 'DELIVERED', receivedAt: expect.any(Date), autoCompleteDueAt: expect.any(Date) });
+      expect(order().finalizedAt ?? null).toBeNull();
+      expect(order().autoCompleteDueAt.getTime() - order().receivedAt.getTime()).toBe(24 * 3_600_000);
       expect(db.state.payments[0]).toMatchObject({ status: 'PAID' });
-      await act(id, '/sync-status'); // duplicate answer: no second transition
-      expect(db.state.statusHistory.filter((h) => h.toStatus === 'DELIVERED')).toHaveLength(1);
+      expect(shipment()).toMatchObject({ normalizedStatus: 'DELIVERED', deliveredAt: expect.any(Date) });
+      const dueAt = order().autoCompleteDueAt;
+      await act(id, '/sync-status'); // duplicate answer: no second transition, deadline unchanged
+      expect(db.state.statusHistory.filter((h) => h.toStatus === 'DELIVERED' && h.eventType === 'STATUS_CHANGED')).toHaveLength(1);
+      expect(order().autoCompleteDueAt).toEqual(dueAt);
+      expect(db.state.backgroundJobs.filter((j) => j.type === 'ORDER_AUTO_COMPLETE')).toHaveLength(1);
     });
 
     it('rejects syncing an order without a shipment', async () => {

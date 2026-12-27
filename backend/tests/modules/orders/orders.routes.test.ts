@@ -1360,7 +1360,7 @@ describe('Orders Module Integration Tests', () => {
       const res = await request(app).get('/api/notifications').set(auth(customer.token));
 
       for (const item of res.body.data.items) {
-        expect(Object.keys(item.data).sort()).toEqual(['deepLink', 'orderId', 'orderNumber', 'status']);
+        expect(Object.keys(item.data).sort()).toEqual(['deepLink', 'event', 'orderId', 'orderNumber', 'status']);
         expect(item).not.toHaveProperty('userId');
         expect(item).not.toHaveProperty('eventKey');
       }
