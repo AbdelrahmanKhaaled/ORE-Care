@@ -124,6 +124,8 @@ The service, routes and storage do not change.
 
 The DB column `body` is returned as `message`. `userId` is never returned.
 
+`ROUTINE` is a reminder the customer turned on for their [skin routine](skin-routine.md). Its `data` is `{ "event": "ROUTINE_REMINDER", "routineId", "period" }`. The text names no product and nothing about the customer's skin.
+
 ### `GET /api/notifications/unread-count`
 
 ```json

@@ -21,6 +21,13 @@ import { AdminLoyaltyController } from '../loyalty/loyalty.controller.js';
 import { LoyaltyRepository } from '../loyalty/loyalty.repository.js';
 import { LoyaltyService } from '../loyalty/loyalty.service.js';
 import type { OrdersService } from '../orders/orders.service.js';
+import { createProductIntelligenceModule } from '../product-intelligence/product-intelligence.module.js';
+import type { RecommendationsAdminService } from '../recommendations/recommendations.admin.js';
+import type { SkinIntelligenceAdmin } from '../skin-intelligence/skin-intelligence.module.js';
+import { createRoutineAdminService } from '../skin-routine/routine.module.js';
+import { SkinProfileRepository } from '../skin-profile/skin-profile.repository.js';
+import { QuestionnaireRepository } from '../skin-questionnaire/questionnaire.repository.js';
+import { QuestionnaireService } from '../skin-questionnaire/questionnaire.service.js';
 import { createPermissionsModule } from '../permissions/permissions.module.js';
 import { AdminSettingsController } from '../settings/settings.controller.js';
 import { createSettingsModule } from '../settings/settings.module.js';
@@ -79,6 +86,8 @@ export interface AdminModuleDependencies {
   /** The checkout's shipping settings, so admin edits and checkout share one service. */
   shippingSettingsService?: ShippingSettingsService;
   uploads?: UploadsOptions;
+  recommendations?: RecommendationsAdminService;
+  skinIntelligence?: SkinIntelligenceAdmin;
 }
 
 export interface AdminServices {
@@ -117,6 +126,8 @@ export function createAdminModule({
   accountDeletionService,
   shippingSettingsService,
   uploads = { directory: 'uploads' },
+  recommendations,
+  skinIntelligence,
 }: AdminModuleDependencies): AdminModule {
   const usersRepository = new UsersRepository(database);
   const deletionService =
@@ -130,14 +141,16 @@ export function createAdminModule({
   const permissions = createPermissionsModule({ database, auditService });
   const shippingSettings = shippingSettingsService ?? createSettingsModule({ database, auditService }).shippingSettings;
 
+  const intelligence = createProductIntelligenceModule({ database, auditService });
+
   const services: AdminServices = {
     dashboard: new DashboardService(new DashboardRepository(database), ordersService),
-    products: new AdminProductsService(new AdminProductsRepository(database), auditService),
+    products: new AdminProductsService(new AdminProductsRepository(database), auditService, intelligence.service),
     categories: new AdminCategoriesService(new AdminCategoriesRepository(database)),
     brands: new AdminBrandsService(new AdminBrandsRepository(database)),
     branches: new AdminBranchesService(new AdminBranchesRepository(database)),
     orders: new AdminOrdersService(new AdminOrdersRepository(database), ordersService, auditService),
-    users: new AdminUsersService(new AdminUsersRepository(database), auditService),
+    users: new AdminUsersService(new AdminUsersRepository(database), auditService, new SkinProfileRepository(database)),
     inventory: new AdminInventoryService(new AdminInventoryRepository(database), inventoryService),
     reviews: new AdminReviewsService(new AdminReviewsRepository(database), reviewsService, auditService),
     analytics: new AnalyticsService(new AnalyticsRepository(database)),
@@ -164,6 +177,11 @@ export function createAdminModule({
     uploads: new UploadsController(new UploadsService(uploads)),
     accountDeletion: new AdminAccountDeletionController(deletionService),
     settings: new AdminSettingsController(shippingSettings),
+    productIntelligence: intelligence.controller,
+    skinRoutine: createRoutineAdminService(database, auditService),
+    ...(recommendations && { recommendations }),
+    ...(skinIntelligence && { skinIntelligence }),
+    skinQuestionnaire: new QuestionnaireService(new QuestionnaireRepository(database), auditService),
   };
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });

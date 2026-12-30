@@ -209,6 +209,11 @@ Create/update/delete endpoints for categories and brands were removed; brands ar
 |---|---|---|
 | GET | `/api/admin/users` | Filters: `search` (name/phone/email), `status`, `role` (default `CUSTOMER`) |
 | GET | `/api/admin/users/:id` | Profile, address count, skin-profile flag, completed-order stats |
+| GET | `/api/admin/users/:id/skin-profile` | A customer's skin answers. Needs `SKIN_PROFILES_VIEW`; every view is audited. See [Phase 02 API contracts](../skin-intelligence/phase-02/PHASE_02_API_CONTRACTS.md) |
+| GET, PUT, POST | `/api/admin/skin-routine/*` | Structure of skin routines and a trial run. See [Phase 03 API contracts](../skin-intelligence/phase-03/PHASE_03_API_CONTRACTS.md#8-dashboard) |
+| GET, PUT, POST | `/api/admin/recommendations/*` | Settings, trial run, status and refresh of recommendations. See [Phase 04 API contracts](../skin-intelligence/phase-04/PHASE_04_API_CONTRACTS.md#7-dashboard) |
+| GET, POST | `/api/admin/skin-intelligence/*` | Overview, analytics, health, tasks and exports of skin intelligence. See [skin-intelligence-admin.md](skin-intelligence-admin.md) |
+| GET | `/api/admin/products`, `/api/admin/audit-logs` | New filters `skinTypeId`, `routineStepId`, `withdrawnBy`, `excludedBecause`, and `area`. See [Phase 05 API contracts](../skin-intelligence/phase-05/PHASE_05_API_CONTRACTS.md#10-changes-to-existing-dashboard-endpoints) |
 | PATCH | `/api/admin/users/:id/status` | `{ "status": "ACTIVE" \| "SUSPENDED" }` (see permission rules in §2) |
 
 ```json
@@ -217,10 +222,12 @@ Create/update/delete endpoints for categories and brands were removed; brands ar
   "role": "CUSTOMER", "status": "ACTIVE", "orderCount": 3, "lastLoginAt": null, "createdAt": "…",
   "phoneVerifiedAt": "…",
   "profile": { "avatarUrl": null, "gender": "FEMALE", "dateOfBirth": null },
-  "addressCount": 2, "hasSkinProfile": true,
+  "addressCount": 2, "hasSkinProfile": true, "skinProfile": null,
   "orderStats": { "completedOrders": 2, "totalSpent": 870 }
 }
 ```
+
+`skinProfile` is always `null`; it stays only for older clients.
 
 ---
 

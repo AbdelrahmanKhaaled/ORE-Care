@@ -50,7 +50,7 @@ export function HomeOffer() {
             </h2>
             <p className="max-w-sm text-xs leading-relaxed text-muted sm:text-sm lg:text-[0.9375rem]">
               Clean ingredients. Real results.
-              {discount ? ` Up to ${discount}% OFF on selected skincare.` : " Dermatologist-trusted skincare, curated for you."}
+              {discount ? ` Up to ${discount}% OFF on selected skincare.` : " Authentic skincare, curated for you."}
             </p>
             <div className="pt-1">
               <ButtonLink

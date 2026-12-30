@@ -1,22 +1,24 @@
 # ORÈ CARE — Skin Profile Module API Specification
 
-**Document Version:** 1.0.0  
+**Document Version:** 2.0.0  
 **Status:** Implemented  
-**Date:** 2026-09-28  
+**Date:** 2026-12-29  
 **Base Path:** `/api/skin-profile` (also mounted under `/api/v1/skin-profile`)  
-**Security:** Master-data endpoints are public. Profile endpoints require a Bearer JWT access token.  
+**Security:** Master data, the questionnaire and the ingredient search are public. Everything else requires a Bearer JWT access token.  
 
 ---
 
 ## 1. Overview
 
-The **Skin Profile Module** stores a customer's skin preferences and questionnaire answers. That is all it does.
+The **Skin Profile Module** stores a customer's answers about their skin, the products they own and their privacy choice. It infers nothing.
 
-Out of scope by design: AI analysis, image processing, product recommendations, machine learning.
+> **Changed in 2.0.0.** New clients use the versioned questionnaire: `GET /questionnaire`, `GET /details`, `PUT /answers`, `/owned-products`, `/privacy` and `DELETE /data`. Their exact contracts are in [Phase 02 API contracts](../skin-intelligence/phase-02/PHASE_02_API_CONTRACTS.md). Since Phase 03, `DELETE /data` also deletes the customer's [routines](skin-routine.md) and their reminders. Since Phase 04, the notice version is `draft-2026-12-b`, and both `DELETE /data` and withdrawing the permission delete the recorded [activity](recommendations.md). Since Phase 05, `GET /privacy` also returns `activity`, which says whether activity may be recorded ([values](../skin-intelligence/phase-05/PHASE_05_API_CONTRACTS.md#11-changes-to-customer-endpoints)); an answer or date of birth that makes the customer under 18, or removes the age, deletes the recorded activity.
+>
+> Sections 3–8 below describe the **older endpoints**. Their requests still work, but `skinType`, `questionnaire.ageRange` and `questionnaire.productPreference` **can now be null**. Clients must handle that.
 
 ### Data model
 
-No new tables were created. The module uses the existing schema:
+The older endpoints use:
 
 | Model | Purpose |
 |---|---|
@@ -32,9 +34,10 @@ In the schema, the skin type, concerns and goals live on `SkinQuestionnaireRespo
 
 - Creating a profile creates a questionnaire response and then the `SkinProfile` that points to it.
 - Updating a profile creates a **new** questionnaire response and moves `currentResponseId` to it. Previous responses are kept as history. Old selections are no longer part of the profile, so they are effectively replaced.
-- `ageRange` and `productPreference` are required columns on the response, so they are required on create.
+- `ageRange` and `productPreference` are required when an older client creates a profile. In the database they can be null, because the questionnaire allows "not answered".
+- An older update keeps every answer that the older form does not know, such as allergies.
 
-`SkinProfile.latestSessionId` belongs to the future Skin Analysis feature. This module does not read it or write it.
+`SkinProfile.latestSessionId` belongs to the Skin Analysis module.
 
 ---
 
@@ -48,6 +51,7 @@ In the schema, the skin type, concerns and goals live on `SkinQuestionnaireRespo
 | `GET` | `/api/skin-profile` | Customer | Get own profile (empty state if none) |
 | `POST` | `/api/skin-profile` | Customer | Create own profile |
 | `PATCH` | `/api/skin-profile` | Customer | Update own profile |
+| `DELETE` | `/api/skin-profile` | Customer | Delete the profile but keep past analyses. New clients use `DELETE /api/skin-profile/data` |
 
 Profile endpoints always act on the authenticated user, and no route accepts a user id. A user can therefore never read or change another user's profile.
 
@@ -110,6 +114,14 @@ Same shape as skin types (`id`, `code`, `name`, `description`, `iconUrl`). Messa
   }
 }
 ```
+
+### Values an older client does not know
+
+| Stored answer | Returned as |
+|---|---|
+| Skin type "not sure" | `skinType: null` |
+| Under 18 | `ageRange: null` |
+| "No preference", or not answered | `productPreference: null` |
 
 ### Empty state
 
@@ -180,7 +192,7 @@ If no profile exists, the response is `404`, telling the client to use `POST` fi
 1. Only one profile per user, enforced by `SkinProfile.userId @unique`. A concurrent duplicate create (P2002) is mapped to `409`.
 2. The skin type, concerns and goals must exist and be active. Otherwise the response is `400` with `details.invalidIds`.
 3. Relation changes (response, response concerns, response goals, profile pointer) run inside a single Prisma transaction.
-4. Previous questionnaire responses are never deleted, so history is preserved.
+4. An update never deletes previous questionnaire responses. They are deleted when the customer deletes the profile, the skin data or the account.
 5. Internal identifiers (`userId`, profile `id`, `currentResponseId`, `latestSessionId`) are not exposed.
 
 ---

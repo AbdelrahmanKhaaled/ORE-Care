@@ -9,6 +9,8 @@ import type {
 } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../database/prisma.js';
 import type { Gender } from '../../generated/prisma/enums.js';
+import { eraseBehaviourUnlessAdult } from '../skin-profile/activity-permission.js';
+import { eraseSkinData, lockCustomer } from '../skin-profile/skin-data-erasure.js';
 
 export type UserWithProfileAndArea = User & {
   profile: (UserProfile & { preferredArea?: (Area & { city?: City | null }) | null }) | null;
@@ -132,21 +134,31 @@ export class UsersRepository {
       };
     }
 
-    return this.prisma.user.update({
-      where: { id: userId },
-      data: updateUserData,
-      include: {
-        profile: {
-          include: {
-            preferredArea: {
-              include: {
-                city: true,
+    const update = (db: PrismaClient | Prisma.TransactionClient) =>
+      db.user.update({
+        where: { id: userId },
+        data: updateUserData,
+        include: {
+          profile: {
+            include: {
+              preferredArea: {
+                include: {
+                  city: true,
+                },
               },
             },
           },
         },
-      },
-    }) as Promise<UserWithProfileAndArea>;
+      }) as Promise<UserWithProfileAndArea>;
+
+    if (payload.profile?.dateOfBirth === undefined) return update(this.prisma);
+    // The new date can say that the customer is under 18; what was recorded about them is then deleted.
+    return this.prisma.$transaction(async (tx) => {
+      await lockCustomer(tx, userId);
+      const updated = await update(tx);
+      await eraseBehaviourUnlessAdult(tx, userId);
+      return updated;
+    });
   }
 
   /**
@@ -384,10 +396,8 @@ export class UsersRepository {
       await tx.cart.deleteMany({ where: { userId } });
       await tx.wishlistItem.deleteMany({ where: { userId } });
       const notifications = await tx.notification.deleteMany({ where: { userId } });
-      await tx.routine.deleteMany({ where: { userId } });
-      await tx.skinProfile.deleteMany({ where: { userId } });
-      await tx.aiAnalysisSession.deleteMany({ where: { userId } });
-      await tx.skinQuestionnaireResponse.deleteMany({ where: { userId } });
+      await eraseSkinData(tx, userId);
+      await tx.skinPersonalizationConsent.deleteMany({ where: { userId } });
 
       await hooks.beforeCommit?.(tx);
 

@@ -8,12 +8,16 @@ import {
   Sun,
 } from "lucide-react";
 
+import type { Features } from "@/types/recommendations";
+
 export interface NavLink {
   label: string;
   href: string;
   description?: string;
   /** False until the destination ships in a later phase; rendered as "Soon" and not linked. */
   ready: boolean;
+  /** Shown only once this feature has been released to customers. */
+  feature?: keyof Features;
 }
 
 export interface MegaColumn {
@@ -51,13 +55,15 @@ export const CONCERN_LINKS: ConcernLink[] = [
 ];
 
 /** Guests are sent to sign in first and come back to the analysis. */
-export const AI_ANALYSIS_HREF = "/account/skin-analysis";
+export const SKIN_ANALYSIS_HREF = "/account/skin-analysis";
 /** The skin quiz builds the skin profile the analysis reads. */
 export const SKIN_QUIZ_HREF = "/account/skin-profile";
+export const SKIN_ROUTINE_HREF = "/account/routine";
 
-export const AI_BEAUTY_LINKS: NavLink[] = [
-  { label: "AI Skin Analysis", href: AI_ANALYSIS_HREF, description: "Your personal skin report", ready: true },
-  { label: "Skin Quiz", href: SKIN_QUIZ_HREF, description: "Build your skin profile", ready: true },
+export const SKIN_LINKS: NavLink[] = [
+  { label: "Skin Analysis", href: SKIN_ANALYSIS_HREF, description: "A summary of your answers", ready: true },
+  { label: "Skin Profile", href: SKIN_QUIZ_HREF, description: "Tell us about your skin", ready: true },
+  { label: "My Skin Routine", href: SKIN_ROUTINE_HREF, description: "Morning and evening steps", ready: true, feature: "skinRoutine" },
   { label: "How It Works", href: "/#how-it-works", description: "Three simple steps", ready: true },
 ];
 
@@ -77,10 +83,11 @@ export const FOOTER_SHOP_LINKS: NavLink[] = [
 
 export const FOOTER_COLUMNS: MegaColumn[] = [
   {
-    title: "AI Beauty",
+    title: "Your Skin",
     links: [
-      { label: "Skin Analysis", href: AI_ANALYSIS_HREF, ready: true },
-      { label: "Personalized Routine", href: SKIN_QUIZ_HREF, ready: true },
+      { label: "Skin Analysis", href: SKIN_ANALYSIS_HREF, ready: true },
+      { label: "Skin Profile", href: SKIN_QUIZ_HREF, ready: true },
+      { label: "My Skin Routine", href: SKIN_ROUTINE_HREF, ready: true, feature: "skinRoutine" },
       { label: "How It Works", href: "/#how-it-works", ready: true },
       { label: "Loyalty Points", href: "/account/points", ready: true },
     ],
@@ -100,7 +107,6 @@ export const FOOTER_COLUMNS: MegaColumn[] = [
     links: [
       { label: "About Us", href: "/#about", ready: true },
       { label: "Our Brands", href: "/brands", ready: true },
-      { label: "Customer Stories", href: "/#reviews", ready: true },
     ],
   },
 ];

@@ -5,14 +5,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { CartCountBadge, useCartCount } from "@/components/layout/cart-indicator";
-import { AI_ANALYSIS_HREF } from "@/config/navigation";
+import { SKIN_ANALYSIS_HREF } from "@/config/navigation";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth.store";
 
 const itemClass =
   "flex flex-1 flex-col items-center justify-center gap-1 rounded-full py-1.5 text-[0.6875rem] font-semibold transition-colors";
 
-/** The app's floating tab bar with the raised AI button, kept for phones only. */
+/** The app's floating tab bar with the raised Skin Analysis button, kept for phones only. */
 export function BottomNav() {
   const pathname = usePathname();
   const status = useAuthStore((state) => state.status);
@@ -42,7 +42,7 @@ export function BottomNav() {
           <LayoutGrid aria-hidden="true" className="size-5" />
           Categories
         </Link>
-        <Link href={AI_ANALYSIS_HREF} aria-label="AI skin analysis" className="relative -mt-7 flex flex-1 justify-center">
+        <Link href={SKIN_ANALYSIS_HREF} aria-label="Skin Analysis" className="relative -mt-7 flex flex-1 justify-center">
           <span aria-hidden="true" className="absolute top-0 size-14 animate-pulse-ring rounded-full bg-brand-400/50" />
           <span className="relative flex size-14 items-center justify-center rounded-full bg-brand-gradient text-white shadow-glow ring-4 ring-canvas">
             <Sparkles aria-hidden="true" className="size-6" />

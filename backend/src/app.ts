@@ -39,6 +39,7 @@ import { createBannersModule } from '@/modules/banners/banners.module.js';
 import { createCartModule } from '@/modules/cart/cart.module.js';
 import { createCatalogModule } from '@/modules/catalog/catalog.module.js';
 import { createCouponsModule } from '@/modules/coupons/coupons.module.js';
+import { createFeatureRoutes, featuresFromEnv } from '@/modules/features/features.js';
 import { createHealthModule } from '@/modules/health/health.module.js';
 import { createLegalModule } from '@/modules/legal/legal.module.js';
 import { createInventoryModule } from '@/modules/inventory/inventory.module.js';
@@ -55,7 +56,10 @@ import { createRecommendationsModule } from '@/modules/recommendations/recommend
 import { createReviewsModule } from '@/modules/reviews/reviews.module.js';
 import { createSettingsModule } from '@/modules/settings/settings.module.js';
 import { createSkinAnalysisModule } from '@/modules/skin-analysis/skin-analysis.module.js';
+import { OperationalCounters } from '@/modules/skin-intelligence/counters.js';
+import { createSkinIntelligenceAdmin } from '@/modules/skin-intelligence/skin-intelligence.module.js';
 import { createSkinProfileModule } from '@/modules/skin-profile/skin-profile.module.js';
+import { createRoutineModule } from '@/modules/skin-routine/routine.module.js';
 import { UPLOADS_ROUTE } from '@/modules/uploads/uploads.service.js';
 import { createUsersModule } from '@/modules/users/users.module.js';
 import { createWishlistModule } from '@/modules/wishlist/wishlist.module.js';
@@ -150,6 +154,7 @@ export function createApp({
   });
 
   const auditModule = createAuditModule(prisma);
+  const features = featuresFromEnv(config);
 
   const authModule = createAuthModule({
     database: prisma,
@@ -182,6 +187,7 @@ export function createApp({
     database: prisma,
     inventoryService: inventoryModule.service,
     couponsService: couponsModule.service,
+    onLineAdded: (userId, productId, lineId) => void recommendationsModule.behaviour.cartLineAdded(userId, productId, lineId),
   });
 
   const wishlistModule = createWishlistModule({
@@ -236,8 +242,25 @@ export function createApp({
     database: prisma,
   });
 
+  const counters = new OperationalCounters(prisma);
+  const routineModule = createRoutineModule({
+    database: prisma,
+    cartService: cartModule.service,
+    auditService: auditModule.service,
+    jobs,
+    notifications: notificationsModule.service,
+    released: features.skinRoutine,
+    count: counters.add,
+  });
+
   const recommendationsModule = createRecommendationsModule({
     database: prisma,
+    auditService: auditModule.service,
+    jobs,
+    features,
+    secret: config.JWT_ACCESS_SECRET,
+    routines: routineModule.service,
+    count: counters.add,
   });
 
   const legalModule = createLegalModule();
@@ -259,6 +282,10 @@ export function createApp({
     accountDeletionService: usersModule.accountDeletion,
     shippingSettingsService: settingsModule.shippingSettings,
     uploads: { directory: config.UPLOADS_DIR, publicBaseUrl: config.PUBLIC_BASE_URL },
+    recommendations: recommendationsModule.admin,
+    skinIntelligence: createSkinIntelligenceAdmin({
+      database: prisma, auditService: auditModule.service, jobs, features, refresh: recommendationsModule.refresh, settings: recommendationsModule.settings,
+    }),
   });
 
   const erpModule = createErpModule({
@@ -300,10 +327,16 @@ export function createApp({
   app.locals.shipments = ordersModule.shipments;
   /** Read by server.ts to start the durable job worker (tests drive the queue directly). */
   app.locals.jobs = jobs;
+  /** Read by server.ts to schedule the regular refresh of the recommendation totals. */
+  app.locals.recommendationRefresh = recommendationsModule.refresh;
+  /** Written every few seconds; server.ts writes what is left before it stops. */
+  app.locals.counters = counters;
   /** Reusable FCM sender (offers / Flash Deals, future system notifications): `sendOfferNotification`, `sendToUsers`. */
   app.locals.push = notificationsModule.push;
 
+  const featureRouter = createFeatureRoutes(features);
   const apiRouter = Router();
+  apiRouter.use('/features', featureRouter);
   apiRouter.use('/health', healthModule.router);
   apiRouter.use('/auth', authModule.router);
   apiRouter.use('/auth', usersModule.accountRouter);
@@ -317,6 +350,7 @@ export function createApp({
   apiRouter.use('/skin-profile', skinProfileModule.router);
   apiRouter.use('/skin-analysis', skinAnalysisModule.router);
   apiRouter.use('/recommendations', recommendationsModule.router);
+  apiRouter.use('/routines', routineModule.router);
   apiRouter.use('/reviews', reviewsModule.router);
   apiRouter.use('/products', catalogModule.productRouter);
   apiRouter.use('/products', reviewsModule.productRouter);
@@ -331,6 +365,7 @@ export function createApp({
 
   // Directly support root /api/* module routes as requested in specification
   if (config.API_PREFIX !== '/api') {
+    app.use('/api/features', featureRouter);
     app.use('/api/auth', authModule.router);
     app.use('/api/auth', usersModule.accountRouter);
     app.use('/api/users', usersModule.router);
@@ -343,6 +378,7 @@ export function createApp({
     app.use('/api/skin-profile', skinProfileModule.router);
     app.use('/api/skin-analysis', skinAnalysisModule.router);
     app.use('/api/recommendations', recommendationsModule.router);
+    app.use('/api/routines', routineModule.router);
     app.use('/api/reviews', reviewsModule.router);
     app.use('/api/products', catalogModule.productRouter);
     app.use('/api/products', reviewsModule.productRouter);

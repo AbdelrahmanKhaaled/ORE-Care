@@ -1,5 +1,6 @@
 import { v5 as uuidv5 } from 'uuid';
 
+import type { Prisma } from '../../generated/prisma/client.js';
 import type { CreateNotificationInput } from './notifications.types.js';
 
 /** Fixed namespace for event-derived notification ids. Changing it breaks deduplication of past events. */
@@ -38,7 +39,8 @@ export type NotificationEventName =
   | 'CANCELLATION_REQUEST_REJECTED'
   | 'RETURN_ITEMS_INSPECTED'
   | 'REVIEW_PUBLISHED'
-  | 'REVIEW_HIDDEN';
+  | 'REVIEW_HIDDEN'
+  | 'ROUTINE_REMINDER';
 
 /** Deterministic idempotency key: event type + entity id + recipient. */
 export function notificationEventKey(event: NotificationEventName, entityId: string, userId: string): string {
@@ -57,5 +59,8 @@ export function notificationIdFromEventKey(eventKey: string): string {
 export interface NotificationPublisher {
   notifySafely(input: CreateNotificationInput): Promise<void>;
   /** Strict variant (throws on failure): used by durable outbox jobs so a failed notification is retried, never lost. */
-  notify?(input: CreateNotificationInput): Promise<unknown>;
+  notify?(input: CreateNotificationInput, guard?: NotificationGuard): Promise<unknown>;
 }
+
+/** Decides inside the storing transaction whether the notification may still be sent. */
+export type NotificationGuard = (tx: Prisma.TransactionClient) => Promise<boolean>;

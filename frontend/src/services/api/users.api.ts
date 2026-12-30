@@ -4,6 +4,7 @@ import type {
   PermissionSummary,
   UserSummary,
   UserDetail,
+  UserSkinProfile,
   UserStatus,
   UserRole,
 } from "@/types/admin";
@@ -45,6 +46,11 @@ export async function getUsers(query?: UserListQuery): Promise<PaginatedResult<U
 
 export async function getUserById(id: string): Promise<UserDetail> {
   return get<UserDetail>(`/admin/users/${id}`);
+}
+
+/** Needs SKIN_PROFILES_VIEW; the API records who opened it. */
+export async function getUserSkinProfile(id: string): Promise<UserSkinProfile> {
+  return get<UserSkinProfile>(`/admin/users/${id}/skin-profile`);
 }
 
 export async function updateUserStatus(id: string, status: UserStatus): Promise<UserDetail> {

@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 
 import { REFRESH_COOKIE } from "@/lib/constants";
 import { rejectCrossSiteRequest } from "@/lib/same-origin";
+import { SessionEndedError, renewSession, sessionEnded } from "@/lib/session-rotation";
 import {
   backendGetOptional,
-  backendPost,
   customerFromAccessToken,
   jsonError,
   readRefreshToken,
@@ -27,11 +27,13 @@ export async function GET(request: Request) {
     return new NextResponse(null, { status: 204, headers: { "Cache-Control": "no-store" } });
   }
 
+  const browser = request.headers.get("user-agent") ?? "";
   let tokens: AuthTokens | undefined;
   try {
-    tokens = await backendPost<AuthTokens>("/auth/refresh", { refreshToken });
+    tokens = await renewSession(refreshToken, browser);
     const profile = await backendGetOptional<Partial<CustomerUser>>("/users/me", tokens.accessToken);
     const user = customerFromAccessToken(tokens.accessToken, profile);
+    if (sessionEnded(refreshToken, browser)) throw new SessionEndedError();
     const response = NextResponse.json(
       { success: true, data: { user, accessToken: tokens.accessToken } },
       { headers: { "Cache-Control": "no-store" } },
@@ -39,6 +41,11 @@ export async function GET(request: Request) {
     response.cookies.set(REFRESH_COOKIE, tokens.refreshToken, refreshCookieOptions());
     return response;
   } catch (error) {
+    if (error instanceof SessionEndedError) {
+      const response = jsonError("You are signed out.", 401, "UNAUTHORIZED");
+      response.cookies.delete(REFRESH_COOKIE);
+      return response;
+    }
     // Only a rejected token ends the session; an unreachable API keeps the cookie so a retry can succeed.
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
       if (tokens) await revokeRefreshToken(tokens.refreshToken);

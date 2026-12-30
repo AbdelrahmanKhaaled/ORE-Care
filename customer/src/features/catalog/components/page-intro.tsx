@@ -1,11 +1,9 @@
-import { BadgeCheck, LockKeyhole, ShieldCheck, Sparkles, Star } from "lucide-react";
+import { BadgeCheck, LockKeyhole, ShieldCheck, Sparkles } from "lucide-react";
 import Image from "next/image";
 import type { ReactNode } from "react";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { Breadcrumbs, type Crumb } from "@/features/catalog/components/breadcrumbs";
-import { CatalogImage } from "@/features/catalog/components/catalog-image";
-import { HOME_MEDIA } from "@/features/home/lib/home-media";
 import { cn } from "@/lib/utils";
 
 interface PageIntroProps {
@@ -53,8 +51,8 @@ function DefaultAside() {
             <ShieldCheck className="size-4" />
           </span>
           <div className="flex flex-col">
-            <span className="text-xs sm:text-sm font-bold text-ink">Dermatologist Tested</span>
-            <span className="text-[0.6875rem] sm:text-xs text-muted">Targeted, clinically verified results</span>
+            <span className="text-xs sm:text-sm font-bold text-ink">Clear Product Details</span>
+            <span className="text-[0.6875rem] sm:text-xs text-muted">Read what is inside before you buy</span>
           </div>
         </li>
         <li className="flex items-center gap-3">
@@ -138,27 +136,6 @@ export function PageIntro({
             {/* Social Proof & Quality Guarantee Strip */}
             {showTrustStrip ? (
               <div className="flex flex-wrap items-center gap-4 pt-1 sm:pt-2">
-                <div className="flex items-center gap-2.5">
-                  <span aria-hidden="true" className="flex -space-x-2">
-                    {HOME_MEDIA.avatars.map((src) => (
-                      <span key={src} className="relative size-7 overflow-hidden rounded-full ring-2 ring-white">
-                        <CatalogImage src={src} alt="" sizes="28px" />
-                      </span>
-                    ))}
-                  </span>
-                  <div className="flex flex-col text-xs">
-                    <span className="font-bold text-ink">50K+ Happy Customers</span>
-                    <span className="flex items-center gap-0.5 text-rating">
-                      {[0, 1, 2, 3, 4].map((i) => (
-                        <Star key={i} aria-hidden="true" className="size-3 fill-rating text-rating" />
-                      ))}
-                      <span className="ml-1 text-[0.6875rem] font-semibold text-muted">4.9 / 5</span>
-                    </span>
-                  </div>
-                </div>
-
-                <span className="hidden h-6 w-px bg-line/80 sm:block" />
-
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink-soft">
                   <span className="flex size-7 items-center justify-center rounded-full bg-white text-brand-600 shadow-xs">
                     <ShieldCheck className="size-4" />

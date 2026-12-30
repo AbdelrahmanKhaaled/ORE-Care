@@ -8,7 +8,8 @@ import { generateUuidV7 } from '@/common/utils/uuid.js';
 import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
 import type { PrismaClient } from '@/database/prisma.js';
-import { mockSkinAnalyzer } from '@/modules/skin-analysis/skin-analysis.mock-analyzer.js';
+
+import { unansweredColumns } from '../../helpers/skin-answers.js';
 
 interface LabelFixture {
   id: string;
@@ -61,7 +62,8 @@ function createInMemorySkinAnalysisPrisma() {
   const users: Array<{ id: string; fullName: string; phoneE164: string; role: string; status: string; deletedAt: null }> =
     [];
   const skinTypes: LabelFixture[] = [];
-  const concerns: LabelFixture[] = [];
+  const concerns: Array<LabelFixture & { canonical?: LabelFixture }> = [];
+  const goals: LabelFixture[] = [];
   const responses: ResponseFixture[] = [];
   const profiles: ProfileFixture[] = [];
   const sessions: SessionFixture[] = [];
@@ -106,6 +108,17 @@ function createInMemorySkinAnalysisPrisma() {
     createdAt: s.createdAt,
   });
 
+  /** The customer's answers with their labels, as the repository selects them. */
+  const declaredAnswers = (response: ResponseFixture) => ({
+    ...unansweredColumns(),
+    skinTypeId: response.skinTypeId,
+    ageRange: response.ageRange,
+    productPreference: response.productPreference,
+    skinType: skinTypes.find((t) => t.id === response.skinTypeId),
+    concerns: response.concernIds.map((id) => ({ skinConcernId: id, skinConcern: concerns.find((c) => c.id === id) })),
+    goals: response.goalIds.map((id) => ({ beautyGoalId: id, beautyGoal: goals.find((g) => g.id === id) })),
+  });
+
   const mockPrisma = {
     $queryRaw: vi.fn().mockResolvedValue([{ 1: 1 }]),
     $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => {
@@ -133,13 +146,10 @@ function createInMemorySkinAnalysisPrisma() {
         const response = responses.find((r) => r.id === profile.currentResponseId) as ResponseFixture;
         const linked = sessions.find((s) => s.questionnaireResponseId === response.id);
         return {
+          user: { profile: null },
           currentResponse: {
             id: response.id,
-            skinTypeId: response.skinTypeId,
-            ageRange: response.ageRange,
-            productPreference: response.productPreference,
-            concerns: response.concernIds.map((skinConcernId) => ({ skinConcernId })),
-            goals: response.goalIds.map((beautyGoalId) => ({ beautyGoalId })),
+            ...declaredAnswers(response),
             aiAnalysisSession: linked ? { id: linked.id } : null,
           },
         };
@@ -216,7 +226,9 @@ function createInMemorySkinAnalysisPrisma() {
         return {
           ...toSummary(s),
           userId: s.userId,
+          provider: s.provider,
           questionnaireResponseId: s.questionnaireResponseId,
+          questionnaireResponse: declaredAnswers(responses.find((r) => r.id === s.questionnaireResponseId) as ResponseFixture),
           headlineGoal: s.headlineGoal,
           reportSummary: s.reportSummary,
           startedAt: s.startedAt,
@@ -231,7 +243,7 @@ function createInMemorySkinAnalysisPrisma() {
         return { count: data.length };
       }),
     },
-    fixtures: { users, skinTypes, concerns, responses, profiles, sessions, metrics },
+    fixtures: { users, skinTypes, concerns, goals, responses, profiles, sessions, metrics },
   };
 
   return mockPrisma;
@@ -276,8 +288,6 @@ describe('Skin Analysis Module Integration Tests', () => {
   let userB: { id: string; token: string };
   let activeTypeIds: string[];
   let activeConcernIds: string[];
-  let inactiveTypeId: string;
-  let inactiveConcernId: string;
 
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
   const startAnalysis = (token: string, body: Record<string, unknown> = { imageUrl: IMAGE_URL }) =>
@@ -294,14 +304,14 @@ describe('Skin Analysis Module Integration Tests', () => {
       seedLabel(db.fixtures.skinTypes, 'DRY', 2),
       seedLabel(db.fixtures.skinTypes, 'COMBINATION', 3),
     ];
-    inactiveTypeId = seedLabel(db.fixtures.skinTypes, 'LEGACY', 0, false);
+    seedLabel(db.fixtures.skinTypes, 'LEGACY', 0, false);
     activeConcernIds = [
       seedLabel(db.fixtures.concerns, 'ACNE', 1),
       seedLabel(db.fixtures.concerns, 'PORES', 2),
       seedLabel(db.fixtures.concerns, 'REDNESS', 3),
       seedLabel(db.fixtures.concerns, 'DULLNESS', 4),
     ];
-    inactiveConcernId = seedLabel(db.fixtures.concerns, 'OLD', 0, false);
+    seedLabel(db.fixtures.concerns, 'OLD', 0, false);
 
     seedProfile(db, userA.id, activeTypeIds[0] as string, [activeConcernIds[0] as string]);
     seedProfile(db, userB.id, activeTypeIds[1] as string, []);
@@ -328,7 +338,7 @@ describe('Skin Analysis Module Integration Tests', () => {
       const session = db.fixtures.sessions[0] as SessionFixture;
       expect(session.id).toBe(res.body.data.id);
       expect(session.userId).toBe(userA.id);
-      expect(session.provider).toBe('mock');
+      expect(session.provider).toBe('questionnaire');
     });
 
     it('runs on the skin questionnaire alone when no image URL is given', async () => {
@@ -359,42 +369,104 @@ describe('Skin Analysis Module Integration Tests', () => {
       expect(db.fixtures.sessions[0]?.rawOutput).toMatchObject({ imageUrl: IMAGE_URL });
     });
 
-    it('generates and stores a mock result', async () => {
+    it('returns the declared answers and no scores, and stores nothing that was not declared', async () => {
       const res = await startAnalysis(userA.token);
       const result = res.body.data.result;
 
-      expect(activeTypeIds).toContain(result.skinType.id);
-      expect(result.skinType).toEqual({ id: expect.any(String), code: expect.any(String), name: expect.any(String) });
-      expect(result.concerns.length).toBeGreaterThanOrEqual(1);
-      expect(result.concerns.length).toBeLessThanOrEqual(3);
-      for (const concern of result.concerns) {
-        expect(activeConcernIds).toContain(concern.id);
-      }
-      expect(result.confidenceScore).toBeGreaterThanOrEqual(0.7);
-      expect(result.confidenceScore).toBeLessThanOrEqual(0.98);
-      expect(result.metrics.map((m: { metric: string }) => m.metric)).toEqual([
-        'HYDRATION',
-        'BRIGHTNESS',
-        'PORES',
-        'SENSITIVITY',
-        'TEXTURE',
-      ]);
-      expect(result.headlineGoal).toEqual(expect.any(String));
-      expect(result.summary).toEqual(expect.any(String));
+      expect(result.skinType).toEqual({ id: activeTypeIds[0], code: 'OILY', name: 'Oily' });
+      expect(result.concerns).toEqual([{ id: activeConcernIds[0], code: 'ACNE', name: 'Acne' }]);
+      expect(result.confidenceScore).toBeNull();
+      expect(result.metrics).toEqual([]);
+      expect(result.headlineGoal).toBeNull();
+      expect(result.summary).toBe('Based on your answers: oily with concerns about acne.');
       expect(result.recommendations).toEqual([]);
+      expect(result.assessment).toMatchObject({
+        method: 'QUESTIONNAIRE',
+        provenance: 'EARLIER_FORM',
+        completion: { status: 'INCOMPLETE', missing: ['sensitivity', 'allergies'] },
+        allergies: { status: 'NOT_ANSWERED', ingredients: [], hasUnlisted: false },
+      });
 
       const session = db.fixtures.sessions[0] as SessionFixture;
-      expect(session.rawOutput).toMatchObject({ result: { skinType: result.skinType, confidenceScore: result.confidenceScore } });
-      expect(db.fixtures.metrics).toHaveLength(5);
+      expect(session.rawOutput).toEqual({ imageUrl: IMAGE_URL });
+      expect(session.headlineGoal).toBeNull();
+      expect(session.reportSummary).toBeNull();
+      expect(db.fixtures.metrics).toHaveLength(0);
       expect(db.fixtures.profiles.find((p) => p.userId === userA.id)?.latestSessionId).toBe(session.id);
     });
 
-    it('produces the same result for the same image URL', async () => {
-      const first = await startAnalysis(userA.token);
-      const second = await startAnalysis(userA.token);
+    it('gives identical answers an identical result for any customer, image, request and random source', async () => {
+      const response = db.fixtures.responses.find((r) => r.userId === userB.id)!;
+      Object.assign(response, { skinTypeId: activeTypeIds[0], concernIds: [activeConcernIds[0]] });
+      const results = new Set<string>();
+      const random = vi.spyOn(Math, 'random');
+      for (let i = 0; i < 6; i++) {
+        random.mockReturnValue(i / 6);
+        for (const { token } of [userA, userB]) {
+          const res = await request(app)
+            .post('/api/skin-analysis')
+            .set({ ...auth(token), 'x-request-id': `request-${i}` })
+            .send(i === 0 ? {} : { imageUrl: `https://cdn.orecare.test/${i}/${token.length}.jpg` });
+          results.add(JSON.stringify(res.body.data.result));
+        }
+      }
+      random.mockRestore();
+      expect(results.size).toBe(1);
+    });
 
-      expect(second.body.data.id).not.toBe(first.body.data.id);
-      expect(second.body.data.result).toEqual(first.body.data.result);
+    it('reports the declared answers whatever image is sent', async () => {
+      const urls = Array.from({ length: 8 }, (_, i) => `https://cdn.orecare.test/uploads/any-${i}.jpg`);
+      for (const imageUrl of urls) {
+        const { result } = (await startAnalysis(userA.token, { imageUrl })).body.data;
+        expect(result.skinType.code).toBe('OILY');
+        expect(result.concerns.map((c: { code: string }) => c.code)).toEqual(['ACNE']);
+      }
+    });
+
+    it('uses the first declared goal as the headline and shows a merged concern once, as its canonical option', async () => {
+      const goalId = seedLabel(db.fixtures.goals, 'HYDRATION', 1);
+      const aliasId = seedLabel(db.fixtures.concerns, 'BLEMISHES', 9);
+      const acne = db.fixtures.concerns.find((c) => c.code === 'ACNE')!;
+      Object.assign(db.fixtures.concerns.find((c) => c.id === aliasId)!, {
+        canonical: { id: acne.id, code: acne.code, name: acne.name },
+      });
+      const response = db.fixtures.responses.find((r) => r.userId === userA.id)!;
+      response.goalIds = [goalId];
+      response.concernIds = [aliasId, acne.id];
+
+      const { result } = (await startAnalysis(userA.token)).body.data;
+
+      expect(result.headlineGoal).toBe('Hydration');
+      expect(result.concerns).toEqual([{ id: acne.id, code: 'ACNE', name: 'Acne' }]);
+      expect(response.concernIds).toEqual([aliasId, acne.id]);
+    });
+
+    it('never shows the made-up values stored by older mock sessions, and leaves the rows alone', async () => {
+      const created = await startAnalysis(userA.token);
+      const session = db.fixtures.sessions[0] as SessionFixture;
+      session.provider = 'mock';
+      db.fixtures.metrics.push({ sessionId: session.id, metric: 'HYDRATION', score: 83 });
+      const fabricated = { id: activeTypeIds[1], code: 'DRY', name: 'Dry' };
+      session.rawOutput = {
+        imageUrl: IMAGE_URL,
+        result: { skinType: fabricated, concerns: [{ id: activeConcernIds[2], code: 'REDNESS', name: 'Redness' }], confidenceScore: 0.9 },
+      };
+      session.reportSummary = 'Your skin appears dry with signs of redness.';
+      session.headlineGoal = 'Calm sensitivity';
+
+      const res = await request(app).get(`/api/skin-analysis/${created.body.data.id}`).set(auth(userA.token));
+
+      expect(res.body.data.result).toMatchObject({
+        skinType: { code: 'OILY' },
+        concerns: [{ code: 'ACNE' }],
+        headlineGoal: null,
+        summary: 'Based on your answers: oily with concerns about acne.',
+        confidenceScore: null,
+        metrics: [],
+      });
+      expect(session.rawOutput).toMatchObject({ result: { confidenceScore: 0.9 } });
+      expect(db.fixtures.metrics).toHaveLength(1);
+      expect(JSON.stringify(res.body)).not.toMatch(/redness|appears|signs of|Calm sensitivity/i);
     });
 
     it('links the first analysis to the current questionnaire and snapshots it for later analyses', async () => {
@@ -421,95 +493,28 @@ describe('Skin Analysis Module Integration Tests', () => {
       expect(db.fixtures.sessions).toHaveLength(0);
     });
 
-    it('marks the session FAILED without a result when the analyzer cannot run', async () => {
-      for (const type of db.fixtures.skinTypes) type.isActive = false;
-
-      const res = await startAnalysis(userA.token);
-
-      expect(res.status).toBe(201);
-      expect(res.body.data.status).toBe('FAILED');
-      expect(res.body.data.result).toBeNull();
-      expect(res.body.data.errorMessage).toBeUndefined();
-      expect(db.fixtures.sessions[0]?.errorMessage).toEqual(expect.any(String));
-      expect(db.fixtures.metrics).toHaveLength(0);
-      expect(db.fixtures.profiles.find((p) => p.userId === userA.id)?.latestSessionId).toBeNull();
-    });
-
-    it('rolls back result storage and marks the session FAILED if saving fails', async () => {
-      db.aiAnalysisMetric.createMany.mockRejectedValueOnce(new Error('DB write failed'));
+    it('stores nothing when saving fails', async () => {
+      db.skinProfile.update.mockRejectedValueOnce(new Error('DB write failed'));
 
       const res = await startAnalysis(userA.token);
 
       expect(res.status).toBe(500);
-      const session = db.fixtures.sessions[0] as SessionFixture;
-      expect(session.status).toBe('FAILED');
-      expect(session.rawOutput).toEqual({ imageUrl: IMAGE_URL });
-      expect(db.fixtures.metrics).toHaveLength(0);
+      expect(db.fixtures.sessions).toHaveLength(0);
       expect(db.fixtures.profiles.find((p) => p.userId === userA.id)?.latestSessionId).toBeNull();
     });
-  });
 
-  // ===========================================================================
-  // 2. MOCK ANALYZER
-  // ===========================================================================
-  describe('mockSkinAnalyzer', () => {
-    const candidates = () => ({
-      skinTypes: db.fixtures.skinTypes.filter((t) => t.isActive).map(({ id, code, name }) => ({ id, code, name })),
-      concerns: db.fixtures.concerns.filter((c) => c.isActive).map(({ id, code, name }) => ({ id, code, name })),
-    });
-    const questionnaire = (overrides: Partial<{ skinTypeId: string; concernIds: string[] }> = {}) => ({
-      skinTypeId: activeTypeIds[0] as string,
-      ageRange: 'AGE_25_35',
-      productPreference: 'NATURAL',
-      concernIds: [activeConcernIds[0] as string, activeConcernIds[1] as string],
-      goalIds: [],
-      ...overrides,
-    });
+    it('shows an older failed session without a result', async () => {
+      const created = await startAnalysis(userA.token);
+      (db.fixtures.sessions[0] as SessionFixture).status = 'FAILED';
 
-    it('is deterministic and only picks from the provided candidates', () => {
-      for (let i = 0; i < 25; i++) {
-        const imageUrl = `https://cdn.orecare.test/img-${i}.png`;
-        const a = mockSkinAnalyzer({ imageUrl, questionnaire: questionnaire(), ...candidates() });
-        const b = mockSkinAnalyzer({ imageUrl, questionnaire: questionnaire(), ...candidates() });
+      const res = await request(app).get(`/api/skin-analysis/${created.body.data.id}`).set(auth(userA.token));
 
-        expect(b).toEqual(a);
-        expect(a.skinType.id).not.toBe(inactiveTypeId);
-        expect(a.concerns.map((c) => c.id)).not.toContain(inactiveConcernId);
-        expect(new Set(a.concerns.map((c) => c.id)).size).toBe(a.concerns.length);
-        for (const m of a.metrics) {
-          expect(m.score).toBeGreaterThanOrEqual(40);
-          expect(m.score).toBeLessThanOrEqual(100);
-        }
-      }
-    });
-
-    it('returns no concerns when there are no candidates', () => {
-      const result = mockSkinAnalyzer({
-        imageUrl: IMAGE_URL,
-        questionnaire: questionnaire(),
-        skinTypes: candidates().skinTypes,
-        concerns: [],
-      });
-
-      expect(result.concerns).toEqual([]);
-    });
-
-    it('without an image, is seeded by the questionnaire answers in any order', () => {
-      const answers = questionnaire();
-      const reordered = questionnaire({ concernIds: [...answers.concernIds].reverse() });
-      const a = mockSkinAnalyzer({ imageUrl: null, questionnaire: answers, ...candidates() });
-      const b = mockSkinAnalyzer({ imageUrl: null, questionnaire: reordered, ...candidates() });
-
-      expect(b).toEqual(a);
-      const results = activeTypeIds.map((skinTypeId) =>
-        JSON.stringify(mockSkinAnalyzer({ imageUrl: null, questionnaire: questionnaire({ skinTypeId }), ...candidates() })),
-      );
-      expect(new Set(results).size).toBeGreaterThan(1);
+      expect(res.body.data).toMatchObject({ status: 'FAILED', result: null });
     });
   });
 
   // ===========================================================================
-  // 3. HISTORY & DETAILS
+  // 2. HISTORY & DETAILS
   // ===========================================================================
   describe('History', () => {
     it('returns the user analyses newest first with summary fields only', async () => {
@@ -559,7 +564,7 @@ describe('Skin Analysis Module Integration Tests', () => {
       expect(res.status).toBe(200);
       expect(res.body.data).toEqual(created.body.data);
       expect(res.body.data.result.skinType.id).toBeDefined();
-      expect(res.body.data.result.confidenceScore).toEqual(expect.any(Number));
+      expect(res.body.data.result.confidenceScore).toBeNull();
     });
 
     it('is reachable under the configured API prefix', async () => {

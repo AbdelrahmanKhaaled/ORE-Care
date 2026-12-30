@@ -1,6 +1,8 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 import { API_URL, projectProduct } from "./support/catalog";
+import { approveInErp } from "./support/erp";
+import { signIn } from "./support/session";
 
 /**
  * Runs against the real backend (seeded password Customer@123456) and the catalog synced from INBUCO.
@@ -10,7 +12,6 @@ import { API_URL, projectProduct } from "./support/catalog";
  * reservation is released). INBUCO owns stock, so a delivered order's unit is settled by the ERP sync;
  * there is no local stock adjustment to undo it.
  */
-const CUSTOMER_PASSWORD = "Customer@123456";
 const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL ?? "admin@orecare.com";
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? "Admin@123456";
 
@@ -19,15 +20,6 @@ test.describe.configure({ mode: "serial" });
 function ordersCustomerPhone(projectName: string) {
   // Separate from the other specs' customers so parallel runs never share a cart, addresses or orders.
   return projectName === "mobile" ? "01000000021" : "01000000020";
-}
-
-async function signIn(page: Page, phone: string) {
-  await page.goto("/login");
-  await page.getByLabel("Mobile number").fill(phone);
-  await page.getByLabel("Password", { exact: true }).fill(CUSTOMER_PASSWORD);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page).toHaveURL(/\/account$/);
-  await page.waitForLoadState("networkidle");
 }
 
 /** Calls the API with the signed-in customer's token, exactly as the app does. */
@@ -73,6 +65,7 @@ async function prepareCheckout(page: Page, productId: string) {
     recipientPhone: "+201000000020",
     street: "Abbas El Akkad",
     building: "15",
+    shortAddress: "NCEA1234",
     floor: null,
     apartment: null,
     landmark: null,
@@ -90,11 +83,6 @@ async function adminToken(request: APIRequestContext) {
 async function admin(request: APIRequestContext, token: string, path: string, data: unknown) {
   const response = await request.patch(`${API_URL}${path}`, { data, headers: { Authorization: `Bearer ${token}` } });
   expect(response.ok(), `PATCH ${path} -> ${response.status()}`).toBe(true);
-}
-
-async function reload(page: Page) {
-  await page.waitForLoadState("networkidle");
-  await page.reload();
 }
 
 const progress = (page: Page) => page.getByRole("list", { name: "Order progress" });
@@ -191,18 +179,20 @@ test.describe("orders", () => {
       await admin(request, token, `/orders/${order.id}/confirm`, {});
       await page.goto(`/orders/${order.id}`);
       await expect(currentStep(page)).toContainText("Confirmed");
-      await expect(page.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
+      // Policy 5.1: a customer may cancel until the order leaves the store (docs/order-lifecycle/ORDER_STATE_MACHINE.md).
+      await expect(page.getByRole("button", { name: "Cancel order" })).toBeVisible();
 
-      await admin(request, token, `/orders/${order.id}/status`, { status: "PREPARING" });
+      await approveInErp(request, order);
       await admin(request, token, `/orders/${order.id}/status`, { status: "OUT_FOR_DELIVERY", note: "Courier on the way" });
-      await reload(page);
+      await page.reload();
       await expect(page.getByText("Your order is on the way")).toBeVisible();
       await expect(currentStep(page)).toContainText("Out for delivery");
+      await expect(page.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
       await expect(page.getByText("Courier on the way")).toBeVisible();
       await expect(page.getByRole("list", { name: "Status history" }).getByRole("listitem")).toHaveCount(4);
 
       await admin(request, token, `/orders/${order.id}/status`, { status: "DELIVERED" });
-      await reload(page);
+      await page.reload();
       await expect(page.getByText("Your order was delivered")).toBeVisible();
       await expect(currentStep(page)).toHaveCount(0);
       await expect(page.getByTestId("payment-status")).toHaveText("Paid");
@@ -216,18 +206,19 @@ test.describe("orders", () => {
       await page.getByRole("button", { name: "Rate your order" }).click();
       const dialog = page.getByRole("dialog", { name: "How was your order?" });
       await dialog.getByRole("button", { name: "Submit rating" }).click();
-      await expect(dialog.getByText("Choose a rating from 1 to 5 stars.")).toBeVisible();
+      await expect(dialog.getByRole("alert").filter({ hasText: "Choose a rating from 1 to 5 stars." }).first()).toBeVisible();
       await dialog.getByRole("radio", { name: "5 stars, Excellent" }).check({ force: true });
-      await dialog.getByLabel(/Write your review/).fill("Arrived quickly and well packed");
+      await dialog.getByLabel(/Your feedback/).fill("Arrived quickly and well packed");
       await dialog.getByRole("button", { name: "Submit rating" }).click();
       await expect(dialog).toBeHidden();
-      const rating = page.getByRole("region", { name: "Your rating" });
-      await expect(rating.getByRole("img", { name: "5 out of 5 stars" })).toBeVisible();
-      await expect(rating.getByText("Arrived quickly and well packed")).toBeVisible();
+      // Products are rated one by one, so the rating is shown with its product.
+      const items = page.getByRole("region", { name: "Items ordered" });
+      await expect(items.getByRole("img", { name: "5 out of 5 stars" })).toBeVisible();
+      await expect(items.getByText("Arrived quickly and well packed")).toBeVisible();
       await expect(page.getByRole("button", { name: "Rate your order" })).toHaveCount(0);
 
       // The backend refuses a second rating.
-      await expect(api(page, "POST", `/orders/${order.id}/review`, { rating: 1 })).rejects.toThrow(/409/);
+      await expect(api(page, "POST", `/orders/${order.id}/review`, { items: [{ productId, rating: 1 }] })).rejects.toThrow(/409/);
     } finally {
       await clearCustomer(page);
     }

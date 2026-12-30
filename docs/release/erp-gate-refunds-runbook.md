@@ -30,6 +30,6 @@ See `docs/api/refund-requests.md` (BUSINESS DECISIONS REQUIRED) and `docs/releas
 * Real Logestechs shipment creation was not exercised against the provider (disabled in QA); duplicate prevention relies on the existing idempotent creation and on the single conditional `CONFIRMED → PREPARING` transition (verified: one history row and one `order.preparing` event per order under 30 racing attempts on real MySQL).
 
 ## Re-running the QA suites
-* Isolated MySQL: `docker run -d --name orecare-qa-mysql -e MYSQL_ROOT_PASSWORD=… -p 127.0.0.1:3317:3306 mysql:8.0`, create `qa_e2e`, `DATABASE_URL=… npx prisma migrate deploy`.
-* Concurrency suite: `QA_DATABASE_URL=mysql://root:…@127.0.0.1:3317/qa_e2e npx vitest run -c vitest.mysql.config.ts` (refuses any other host/port).
-* E2E: start `backend/tests/mysql/qa-server.ts` (stubbed INBUCO/Logestechs), the admin on `:3102` and the customer site on `:3103` with `NEXT_PUBLIC_API_URL=http://localhost:4002/api/v1`, then `npx playwright test -c qa/playwright.config.ts`.
+* Isolated MySQL: `docker run -d --name orecare-qa-mysql -e MYSQL_ROOT_PASSWORD=… -p 127.0.0.1:3319:3306 mysql:8.0`, create `qa_e2e`, `DATABASE_URL=… npx prisma migrate deploy`.
+* Concurrency suite: `QA_DATABASE_URL=mysql://root:…@127.0.0.1:3319/qa_e2e npx vitest run -c vitest.mysql.config.ts` (refuses any other host/port).
+* E2E: start `backend/tests/mysql/qa-server.ts` (stubbed INBUCO/Logestechs), the admin on `:3102` and the customer site on `:3103` with `NEXT_PUBLIC_API_URL=http://localhost:4002/api/v1`, then `npx playwright test -c qa/playwright.config.ts` with the same `QA_DATABASE_URL`, on a freshly migrated database. Set `QA_SHOTS` to a folder to keep the documentation screenshots unchanged.

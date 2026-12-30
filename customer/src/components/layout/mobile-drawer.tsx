@@ -9,7 +9,7 @@ import { CategoryNavLinks } from "@/components/layout/category-nav-links";
 import { NavItem } from "@/components/layout/nav-item";
 import { Button, ButtonLink } from "@/components/ui/button";
 import {
-  AI_ANALYSIS_HREF,
+  SKIN_ANALYSIS_HREF,
   CATEGORY_COLUMN_TITLE,
   CONCERN_LINKS,
   DEALS_LINK,
@@ -57,7 +57,7 @@ export function MobileDrawer({ open, onClose }: MobileDrawerProps) {
 
         <nav aria-label="Mobile" className="flex flex-1 flex-col gap-7 px-5 py-6">
           <Link
-            href={AI_ANALYSIS_HREF}
+            href={SKIN_ANALYSIS_HREF}
             onClick={onClose}
             className="flex items-center gap-3 rounded-card bg-brand-gradient p-4 text-white shadow-glow"
           >
@@ -65,8 +65,8 @@ export function MobileDrawer({ open, onClose }: MobileDrawerProps) {
               <Sparkles aria-hidden="true" className="size-5" />
             </span>
             <span className="flex flex-col">
-              <span className="text-sm font-bold">AI skin analysis</span>
-              <span className="text-xs text-white/80">Find your routine in 3 steps</span>
+              <span className="text-sm font-bold">Skin Analysis</span>
+              <span className="text-xs text-white/80">Based on your own answers</span>
             </span>
           </Link>
 

@@ -20,6 +20,9 @@ vi.mock("@/services/users.service", () => usersService);
 const notificationsService = { getUnreadNotificationCount: vi.fn() };
 vi.mock("@/services/notifications.service", () => notificationsService);
 
+const getFeatures = vi.fn();
+vi.mock("@/services/recommendations.service", () => ({ getFeatures }));
+
 const { AccountOverview } = await import("@/features/account/components/account-overview");
 
 const details = () => within(screen.getByRole("region", { name: "Personal details" }));
@@ -36,6 +39,7 @@ beforeEach(() => {
   Object.values(toast).forEach((fn) => fn.mockReset());
   usersService.getMyProfile.mockResolvedValue(customerProfile({ email: "nour@example.com" }));
   notificationsService.getUnreadNotificationCount.mockReset().mockResolvedValue(0);
+  getFeatures.mockReset().mockResolvedValue({ skinRoutine: true, personalizedRecommendations: true });
   useAuthStore.setState({ status: "authenticated", user: { ...customerUser, email: "nour@example.com" }, accessToken: "token" });
 });
 
@@ -59,11 +63,22 @@ describe("AccountOverview", () => {
     expect(screen.getByRole("link", { name: /My orders/ }).getAttribute("href")).toBe("/orders");
     expect(screen.getByRole("link", { name: /Wishlist/ }).getAttribute("href")).toBe("/wishlist");
     expect(screen.getByRole("link", { name: /Addresses/ }).getAttribute("href")).toBe("/account/addresses");
-    expect(screen.getByRole("link", { name: /Skin profile/ }).getAttribute("href")).toBe("/account/skin-profile");
-    expect(screen.getByRole("link", { name: /AI skin analysis/ }).getAttribute("href")).toBe("/account/skin-analysis");
+    expect(screen.getByRole("link", { name: /Skin Profile/ }).getAttribute("href")).toBe("/account/skin-profile");
+    expect(screen.getByRole("link", { name: /Skin Analysis/ }).getAttribute("href")).toBe("/account/skin-analysis");
+    expect((await screen.findByRole("link", { name: /My Skin Routine/ })).getAttribute("href")).toBe("/account/routine");
+    expect(screen.getByRole("link", { name: /Suggestions for you/ }).getAttribute("href")).toBe("/account/recommendations");
     expect(screen.getByRole("link", { name: /Notifications/ }).getAttribute("href")).toBe("/account/notifications");
     expect(screen.queryByText("Soon")).toBeNull();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+  });
+
+  it("leaves out what has not been released", async () => {
+    getFeatures.mockResolvedValue({ skinRoutine: false, personalizedRecommendations: false });
+    renderWithClient(<AccountOverview />);
+    await screen.findByRole("heading", { level: 1 });
+    await waitFor(() => expect(getFeatures).toHaveBeenCalled());
+    expect(screen.queryByRole("link", { name: /My Skin Routine|Suggestions for you/ })).toBeNull();
+    expect(screen.getByRole("link", { name: /Skin Profile/ })).toBeTruthy();
   });
 
   it("shows the unread notification count on the notifications shortcut", async () => {

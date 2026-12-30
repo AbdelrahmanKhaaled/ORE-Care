@@ -87,7 +87,7 @@ export function CategoryView({ slug }: { slug: string }) {
                   Curated Category
                 </span>
                 <p className="text-base sm:text-lg font-bold text-ink">{detail?.name ?? "Category"}</p>
-                <p className="text-xs text-muted">Dermatologist-tested formulas for visible results</p>
+                <p className="text-xs text-muted">Authentic products in one place</p>
               </div>
             </div>
 

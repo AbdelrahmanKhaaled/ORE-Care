@@ -39,6 +39,7 @@ export class AuditService {
       take: query.limit,
       search: query.search,
       module: query.module,
+      area: query.area,
       action: query.action,
       actorId: query.actor,
       from: query.from,

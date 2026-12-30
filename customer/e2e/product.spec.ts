@@ -1,24 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { API_URL, displayName, inStockProducts, projectProduct } from "./support/catalog";
+import { signIn } from "./support/session";
 
 /**
  * Runs against the real backend (seeded password Customer@123456) and the catalog synced from INBUCO.
  * Products have no sizes to choose: the product page adds the product itself.
  */
-const CUSTOMER_PASSWORD = "Customer@123456";
 
 function cartCustomerPhone(projectName: string) {
   // Separate from the auth spec's customers so parallel runs never share a cart.
   return projectName === "mobile" ? "01000000014" : "01000000013";
-}
-
-async function signIn(page: Page, phone: string) {
-  await page.goto("/login");
-  await page.getByLabel("Mobile number").fill(phone);
-  await page.getByLabel("Password", { exact: true }).fill(CUSTOMER_PASSWORD);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page).toHaveURL(/\/account$/);
 }
 
 /** Starts every run from an empty cart so stock limits are never reached across runs. */

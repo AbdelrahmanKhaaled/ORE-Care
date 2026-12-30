@@ -1,12 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { CUSTOMER_PASSWORD, submitSignIn } from "./support/session";
+
 /**
  * Runs against the real backend with OTP_PROVIDER=mock (code 123456) and the seeded data:
  * customers +201000000011..30 with password Customer@123456 (+201000000030 is suspended),
  * super admin +201000000000.
  */
 const MOCK_OTP = "123456";
-const CUSTOMER_PASSWORD = "Customer@123456";
 const REFRESH_COOKIE = "ore_customer_refresh";
 
 function seededCustomerPhone(projectName: string) {
@@ -22,15 +23,13 @@ async function enterCode(page: Page, code: string) {
 
 async function signIn(page: Page, phone: string, password = CUSTOMER_PASSWORD) {
   await page.goto("/login");
-  await page.getByLabel("Mobile number").fill(phone);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitSignIn(page, phone, password);
 }
 
 test.describe("guest experience", () => {
   test("landing page renders the brand and sign-in actions", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("AI Beauty Assistant");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Skin Profile");
     await expect(page.getByRole("link", { name: "ORÈ CARE home" }).first()).toBeVisible();
     await expect(page.getByRole("link", { name: "Start Your Beauty Journey" }).first()).toBeVisible();
   });
@@ -123,9 +122,8 @@ test.describe("customer session", () => {
   });
 
   test("resets a forgotten password with a WhatsApp code", async ({ page }, testInfo) => {
-    // Resetting revokes every session of the account, so only one project uses this customer.
-    test.skip(testInfo.project.name === "mobile", "Uses a single dedicated seeded customer");
-    const phone = "01000000017";
+    // Resetting revokes every session of the account, so each project has a customer of its own for it.
+    const phone = testInfo.project.name === "mobile" ? "01000000035" : "01000000017";
 
     await page.goto("/login");
     await page.getByRole("link", { name: "Forgot password?" }).click();

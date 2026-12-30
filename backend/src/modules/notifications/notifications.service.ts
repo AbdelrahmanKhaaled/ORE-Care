@@ -3,7 +3,7 @@ import { logger } from '../../common/utils/logger.js';
 import { type AppLanguage, DEFAULT_LANGUAGE, resolveLanguage } from '../../common/utils/language.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type { Prisma } from '../../generated/prisma/client.js';
-import { type NotificationPublisher, notificationIdFromEventKey } from './notification-events.js';
+import { type NotificationGuard, type NotificationPublisher, notificationIdFromEventKey } from './notification-events.js';
 import { type NotificationTemplateRef, renderNotificationTemplate } from './notification-templates.js';
 import type { NotificationProvider, OutgoingNotification } from './notification.provider.js';
 import type { NotificationRealtimeChannel } from './notification-realtime.js';
@@ -44,8 +44,13 @@ export class NotificationsService implements NotificationPublisher {
    * Stores an in-app notification, then hands it to every delivery provider.
    * Provider failures are logged and never fail the call: the stored notification
    * remains the source of truth.
+   *
+   * `guard` runs in the transaction that stores the notification. When it returns false nothing is stored or sent and the
+   * result is null, so a check and the notification it protects cannot be separated by a change in between.
    */
-  async notify(input: CreateNotificationInput): Promise<NotificationResponse> {
+  async notify(input: CreateNotificationInput): Promise<NotificationResponse>;
+  async notify(input: CreateNotificationInput, guard: NotificationGuard): Promise<NotificationResponse | null>;
+  async notify(input: CreateNotificationInput, guard?: NotificationGuard): Promise<NotificationResponse | null> {
     const parsed = createNotificationSchema.safeParse(input);
     if (!parsed.success) {
       throw AppError.internal('Invalid notification payload', parsed.error.issues);
@@ -57,14 +62,19 @@ export class NotificationsService implements NotificationPublisher {
 
     let record: NotificationRecord;
     try {
-      record = await this.notificationsRepository.createNotification({
+      const row = {
         id: eventKey === undefined ? generateUuidV7() : notificationIdFromEventKey(eventKey),
         userId,
         type,
         title,
         body: message,
         ...(data !== undefined && data !== null && { data: data as Prisma.InputJsonValue }),
-      });
+      };
+      const created = guard
+        ? await this.notificationsRepository.transaction(async (tx) => ((await guard(tx)) ? this.notificationsRepository.createNotification(row, tx) : null))
+        : await this.notificationsRepository.createNotification(row);
+      if (!created) return null;
+      record = created;
     } catch (error) {
       if (eventKey === undefined || !isUniqueConstraintError(error)) throw error;
 

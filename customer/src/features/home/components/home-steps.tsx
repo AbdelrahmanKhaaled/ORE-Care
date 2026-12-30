@@ -1,138 +1,65 @@
 "use client";
 
 import Image from "next/image";
-import { Check, ChevronLeft, ChevronRight, Droplets, ShieldCheck, Sparkles, UserCheck } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleAlert, ClipboardList, Droplets, Pencil, ShieldCheck, Target, Trash2, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
-function AnalyzeVisual() {
+/** Topics only: a sample answer here would look like a result of the visitor. */
+function TopicsVisual({ topics }: { topics: { icon: LucideIcon; label: string }[] }) {
   return (
-    <div className="relative mt-auto h-[270px] sm:h-[290px] w-full overflow-hidden rounded-2xl bg-gradient-to-b">
-      {/* Girl model with AI face scanning dots and frame */}
-      <div className="absolute -bottom-1 -left-2 h-[106%] w-[62%] sm:w-[60%]">
-        <Image
-          src="/images/step1-girl-trimmed.webp"
-          alt="AI Skin Analysis"
-          fill
-          sizes="(min-width: 1024px) 260px, 50vw"
-          className="object-contain object-bottom select-none"
-        />
-      </div>
-
-      {/* Floating Info Cards */}
-      <div className="absolute right-2 sm:right-2.5 top-1/2 -translate-y-1/2 flex w-[50%] sm:w-[48%] flex-col gap-2.5 z-10">
-        <div className="flex items-center gap-2 sm:gap-2.5 rounded-xl border border-white/80 bg-white/95 p-2 sm:p-2.5 shadow-[0_4px_14px_rgba(36,29,94,0.06)] backdrop-blur-xs">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
-            <Sparkles className="size-3.5" />
+    <ul className="mt-auto flex h-[270px] w-full flex-col justify-center gap-2.5 p-2 sm:h-[290px]">
+      {topics.map(({ icon: Icon, label }) => (
+        <li key={label} className="flex items-center gap-3 rounded-xl border border-white/80 bg-white/95 p-3 text-sm font-bold text-ink shadow-[0_4px_14px_rgba(36,29,94,0.06)]">
+          <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+            <Icon className="size-4" />
           </span>
-          <div className="min-w-0 flex-1">
-            <span className="block text-[10px] font-semibold text-muted leading-tight">Skin Type</span>
-            <span className="block truncate text-xs font-bold text-ink leading-tight">Combination</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 sm:gap-2.5 rounded-xl border border-white/80 bg-white/95 p-2 sm:p-2.5 shadow-[0_4px_14px_rgba(36,29,94,0.06)] backdrop-blur-xs">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
-            <ShieldCheck className="size-3.5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <span className="block text-[10px] font-semibold text-muted leading-tight">Concerns</span>
-            <span className="block truncate text-xs font-bold text-ink leading-tight">Acne, Pores</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 sm:gap-2.5 rounded-xl border border-white/80 bg-white/95 p-2 sm:p-2.5 shadow-[0_4px_14px_rgba(36,29,94,0.06)] backdrop-blur-xs">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
-            <UserCheck className="size-3.5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <span className="block text-[10px] font-semibold text-muted leading-tight">Skin Goals</span>
-            <span className="block truncate text-xs font-bold text-ink leading-tight">Clear & Glowing</span>
-          </div>
-        </div>
-      </div>
-    </div>
+          {label}
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function RoutineVisual() {
+function ProductVisual() {
   return (
-    <div className="relative mt-auto flex h-[270px] sm:h-[290px] w-full items-end justify-center overflow-hidden rounded-2xl bg-gradient-to-b" style={{ marginBottom: "-25px" }}>
-      <div className="relative w-[255px] sm:w-[270px] h-[350px] -mb-28 sm:-mb-24">
-        <Image
-          src="/images/step2-phone-trimmed.webp"
-          alt="Personalized Routine Mockup"
-          fill
-          sizes="(min-width: 1024px) 280px, 60vw"
-          className="object-contain object-top drop-shadow-[0_16px_36px_rgba(36,29,94,0.16)] select-none"
-        />
-      </div>
-    </div>
-  );
-}
-
-function MatchVisual() {
-  return (
-    <div className="relative mt-auto flex h-[270px] sm:h-[290px] w-full items-center justify-center p-2 rounded-2xl bg-gradient-to-b">
-      <div className="w-full rounded-2xl border border-white/80 bg-white/95 p-3.5 sm:p-4.5 shadow-[0_6px_20px_rgba(36,29,94,0.06)] backdrop-blur-xs">
-        {/* Header */}
-        <div className="mb-3.5 flex items-center gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-sky-50 text-sky-500">
-            <Droplets className="size-4" />
-          </span>
-          <div>
-            <p className="text-xs sm:text-sm font-extrabold text-ink leading-tight">Perfect Match</p>
-            <p className="text-[10px] sm:text-[11px] font-medium text-muted leading-tight">95% match for your skin</p>
-          </div>
-        </div>
-
-        {/* Content: Image on left, checklist on right */}
-        <div className="grid grid-cols-[1fr_1.15fr] items-center gap-3">
-          <div className="relative aspect-square w-full overflow-hidden rounded-xl border border-line/50 shadow-xs">
-            <Image
-              src="/images/step3-product.webp"
-              alt="ORÈ CARE Skincare Product"
-              fill
-              sizes="(min-width: 1024px) 150px, 35vw"
-              className="object-cover"
-            />
-          </div>
-
-          <ul className="flex flex-col gap-2.5">
-            {[
-              "Hydrating",
-              "Non-comedogenic",
-              "Fragrance-free",
-              "Dermatologist tested",
-            ].map((feature) => (
-              <li key={feature} className="flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-ink-soft">
-                <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-brand-100 text-brand-600">
-                  <Check className="size-2.5" strokeWidth={3} />
-                </span>
-                <span className="truncate">{feature}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
+    <div className="relative mt-auto h-[270px] w-full overflow-hidden rounded-2xl sm:h-[290px]">
+      <Image src="/images/step3-product.webp" alt="" fill sizes="(min-width: 1024px) 380px, 85vw" className="object-cover" />
     </div>
   );
 }
 
 const STEPS: { title: string; text: string; visual: ReactNode }[] = [
   {
-    title: "Analyze Your Skin",
-    text: "Take a quick selfie or answer a few questions about your skin concerns.",
-    visual: <AnalyzeVisual />,
+    title: "Tell Us About Your Skin",
+    text: "Answer a few short questions. Skip what is optional, and choose “Not sure” whenever you like.",
+    visual: (
+      <TopicsVisual
+        topics={[
+          { icon: Droplets, label: "Skin type and sensitivity" },
+          { icon: CircleAlert, label: "Your concerns" },
+          { icon: Target, label: "Your goals" },
+          { icon: ShieldCheck, label: "Allergies you know about" },
+        ]}
+      />
+    ),
   },
   {
-    title: "Build Your Personalized Routine",
-    text: "Our AI analyzes your skin and creates a custom routine tailored to your unique needs.",
-    visual: <RoutineVisual />,
+    title: "Keep Your Skin Profile",
+    text: "See your answers in one place. Nothing is measured or diagnosed: it is what you told us.",
+    visual: (
+      <TopicsVisual
+        topics={[
+          { icon: ClipboardList, label: "A summary of your answers" },
+          { icon: Pencil, label: "Change them at any time" },
+          { icon: Trash2, label: "Delete them at any time" },
+        ]}
+      />
+    ),
   },
   {
-    title: "Recommend Products That Match You",
-    text: "Get curated product recommendations from trusted brands, powered by ingredient intelligence.",
-    visual: <MatchVisual />,
+    title: "See Recommended Products",
+    text: "If you allow it, we use your answers to suggest products from trusted brands.",
+    visual: <ProductVisual />,
   },
 ];
 
@@ -187,11 +114,11 @@ export function HomeSteps() {
           <div className="flex max-w-xl flex-col gap-2">
             <p className="text-xs font-bold tracking-[0.16em] text-brand-600 uppercase">How it works</p>
             <h2 id="home-steps" className="text-2xl font-extrabold tracking-tight text-ink sm:text-[2.25rem] sm:leading-tight">
-              Your AI Beauty <br className="hidden sm:inline" />
-              <span className="text-[#6440FE]">Assistant in 3 Simple Steps</span>
+              Your Skin Profile <br className="hidden sm:inline" />
+              <span className="text-[#6440FE]">in 3 Simple Steps</span>
             </h2>
             <p className="text-sm text-muted sm:text-[0.9375rem] leading-relaxed">
-              Get personalized skincare recommendations in minutes with our advanced AI technology.
+              It starts with your own answers and takes a few minutes.
             </p>
           </div>
           <div className="flex gap-2.5 pt-1">

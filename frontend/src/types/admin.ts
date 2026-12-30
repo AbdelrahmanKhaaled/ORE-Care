@@ -718,8 +718,8 @@ export interface UserDetail extends UserSummary {
     dateOfBirth: string | null;
   } | null;
   addressCount: number;
+  /** The answers themselves need a separate permission: `UserSkinProfile`. */
   hasSkinProfile: boolean;
-  skinProfile: UserSkinProfile | null;
   orderStats: {
     completedOrders: number;
     totalSpent: number;
@@ -733,17 +733,33 @@ export interface UserDetail extends UserSummary {
   };
 }
 
-export type AiSessionStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+type AnswerStatus = 'NOT_ANSWERED' | 'UNKNOWN' | 'NONE' | 'NO_PREFERENCE' | 'SELECTED';
+interface BilingualName {
+  nameEn: string;
+  nameAr: string | null;
+}
 
+/** `GET /admin/users/:id/skin-profile`: what the customer answered. Reading it is recorded in the audit log. */
 export interface UserSkinProfile {
-  skinType: string;
-  ageRange: 'AGE_18_25' | 'AGE_25_35' | 'AGE_35_PLUS';
-  productPreference: 'NATURAL' | 'PREMIUM' | 'SIMPLE_ROUTINE';
-  concerns: string[];
-  goals: string[];
+  age: { range: 'UNDER_18' | 'AGE_18_25' | 'AGE_25_35' | 'AGE_35_PLUS' | null; source: 'DATE_OF_BIRTH' | 'ANSWER' | null };
+  profile: {
+    provenance: 'QUESTIONNAIRE' | 'EARLIER_FORM';
+    completion: { status: 'INCOMPLETE' | 'COMPLETE' };
+    skinType: { status: AnswerStatus; value: BilingualName | null };
+    sensitivity: { status: AnswerStatus; value: string | null };
+    concerns: { status: AnswerStatus; values: BilingualName[] };
+    goals: { status: AnswerStatus; values: BilingualName[] };
+    allergies: { status: AnswerStatus; ingredients: BilingualName[]; hasUnlisted: boolean };
+    preferences: {
+      currentRoutine: string | null;
+      routineComplexity: string | null;
+      textures: string[] | null;
+      fragrance: string | null;
+      productPreference: string | null;
+    };
+  };
   submittedAt: string;
   updatedAt: string;
-  latestAnalysis: { status: AiSessionStatus; headlineGoal: string | null; completedAt: string | null } | null;
 }
 
 // -----------------------------------------------------------------------------

@@ -25,24 +25,8 @@ const userDetailSelect = {
   _count: { select: { orders: true, addresses: true } },
 } satisfies Prisma.UserSelect;
 
-const skinProfileSummarySelect = {
-  updatedAt: true,
-  currentResponse: {
-    select: {
-      ageRange: true,
-      productPreference: true,
-      submittedAt: true,
-      skinType: { select: { name: true } },
-      concerns: { select: { skinConcern: { select: { name: true } } } },
-      goals: { select: { beautyGoal: { select: { name: true } } } },
-    },
-  },
-  latestSession: { select: { status: true, headlineGoal: true, completedAt: true } },
-} satisfies Prisma.SkinProfileSelect;
-
 export type AdminUserSummaryRecord = Prisma.UserGetPayload<{ select: typeof userSummarySelect }>;
 export type AdminUserDetailRecord = Prisma.UserGetPayload<{ select: typeof userDetailSelect }>;
-export type AdminSkinProfileRecord = Prisma.SkinProfileGetPayload<{ select: typeof skinProfileSummarySelect }>;
 
 export interface UserReviewStats {
   productReviews: number;
@@ -103,10 +87,6 @@ export class AdminUsersRepository {
       _sum: { totalAmount: true },
     });
     return { count: result._count._all, totalSpent: Number(result._sum.totalAmount ?? 0) };
-  }
-
-  async findSkinProfileSummary(userId: string): Promise<AdminSkinProfileRecord | null> {
-    return this.prisma.skinProfile.findUnique({ where: { userId }, select: skinProfileSummarySelect });
   }
 
   async getReviewStats(userId: string): Promise<UserReviewStats> {

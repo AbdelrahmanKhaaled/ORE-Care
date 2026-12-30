@@ -63,12 +63,18 @@ export class CartRepository {
    * failing on the unique `userId` constraint.
    */
   async createCartForUser(id: string, userId: string): Promise<CartRecord> {
-    return this.prisma.cart.upsert({
-      where: { userId },
-      create: { id, userId },
-      update: {},
-      select: cartSelect,
-    });
+    try {
+      return await this.prisma.cart.upsert({
+        where: { userId },
+        create: { id, userId },
+        update: {},
+        select: cartSelect,
+      });
+    } catch (error) {
+      // MySQL has no single-statement upsert in Prisma, so the second of two first requests can still meet the constraint.
+      if (typeof error !== 'object' || error === null || (error as { code?: unknown }).code !== 'P2002') throw error;
+      return this.prisma.cart.findUniqueOrThrow({ where: { userId }, select: cartSelect });
+    }
   }
 
   /**

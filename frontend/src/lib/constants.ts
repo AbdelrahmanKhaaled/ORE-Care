@@ -17,6 +17,7 @@ export type NavPermission =
   | "dashboard.view"
   | "analytics.view"
   | "products.view"
+  | "skin_intelligence.view"
   | "categories.view"
   | "brands.view"
   | "branches.view"
@@ -47,6 +48,7 @@ export const MAIN_NAV: NavItem[] = [
   { title: "Dashboard", href: "/", group: "Overview", enabled: true, permission: "dashboard.view" },
   { title: "Analytics", href: "/analytics", group: "Overview", enabled: true, permission: "analytics.view" },
   { title: "Products", href: "/products", group: "Catalog", enabled: true, permission: "products.view" },
+  { title: "Skin Intelligence", href: "/skin-intelligence", group: "Catalog", enabled: true, permission: "skin_intelligence.view" },
   { title: "Categories", href: "/categories", group: "Catalog", enabled: true, permission: "categories.view" },
   { title: "Brands", href: "/brands", group: "Catalog", enabled: true, permission: "brands.view" },
   { title: "Inventory", href: "/inventory", group: "Catalog", enabled: true, permission: "inventory.view" },

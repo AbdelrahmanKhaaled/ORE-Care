@@ -20,6 +20,8 @@ export const auditListQuerySchema = z
       .optional()
       .transform((value) => value || undefined),
     module: upperCode('module', 50),
+    /** Everything that belongs to one part of the dashboard, whatever module it was recorded under. */
+    area: z.enum(['SKIN_INTELLIGENCE']).optional(),
     action: upperCode('action', 100),
     actor: z.uuid({ message: 'actor must be a valid user ID' }).optional(),
     from: z.coerce.date({ message: 'From must be a valid date' }).optional(),

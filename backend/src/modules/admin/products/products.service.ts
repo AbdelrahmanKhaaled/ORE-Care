@@ -3,6 +3,7 @@ import { resolveProductPricing } from '../../../common/utils/product-pricing.js'
 import { generateUuidV7 } from '../../../common/utils/uuid.js';
 import type { AuditService } from '../../audit/audit.service.js';
 import type { AuditActorContext } from '../../audit/audit.types.js';
+import type { ProductIntelligenceService } from '../../product-intelligence/product-intelligence.service.js';
 import type {
   AdminProductAvailability,
   AdminProductDetail,
@@ -27,6 +28,7 @@ export class AdminProductsService {
   constructor(
     private readonly productsRepository: AdminProductsRepository,
     private readonly auditService: AuditService,
+    private readonly intelligence: Pick<ProductIntelligenceService, 'onCatalogEnrichment'>,
   ) {}
 
   async listProducts(query: ProductListQueryInput): Promise<Paginated<AdminProductSummary>> {
@@ -37,6 +39,7 @@ export class AdminProductsService {
       brandId: query.brandId,
       categoryId: query.categoryId,
       includeDeleted: query.includeDeleted,
+      intelligence: query,
     });
 
     return { items: items.map((p) => this.toSummary(p)), pagination: toPagination(query, total) };
@@ -60,7 +63,7 @@ export class AdminProductsService {
     if (!existing || existing.deletedAt) {
       throw AppError.notFound('Product not found');
     }
-    await this.assertReferences(input);
+    const concernIds = await this.resolveReferences(input);
 
     const scalars: ProductEnrichmentData = {
       howToUse: input.howToUse,
@@ -74,7 +77,7 @@ export class AdminProductsService {
         await this.productsRepository.updateEnrichment(id, scalars, tx);
       }
       if (input.skinTypeIds) await this.productsRepository.replaceSkinTypes(id, input.skinTypeIds, tx);
-      if (input.skinConcernIds) await this.productsRepository.replaceSkinConcerns(id, input.skinConcernIds, tx);
+      if (concernIds) await this.productsRepository.replaceSkinConcerns(id, concernIds, tx);
       if (input.beautyGoalIds) await this.productsRepository.replaceBeautyGoals(id, input.beautyGoalIds, tx);
       if (input.tags) {
         await this.productsRepository.replaceTags(
@@ -83,6 +86,7 @@ export class AdminProductsService {
           tx,
         );
       }
+      await this.intelligence.onCatalogEnrichment(id, reviewedChanges(existing, input, concernIds), audit, tx);
     });
 
     const updated = await this.getProduct(id);
@@ -102,12 +106,14 @@ export class AdminProductsService {
   // Helpers
   // ---------------------------------------------------------------------------
 
-  private async assertReferences(
+  /** Rejects unknown ids and returns the concerns to store, with merged ones replaced by their canonical option. */
+  private async resolveReferences(
     input: Pick<UpdateProductBodyInput, 'skinTypeIds' | 'skinConcernIds' | 'beautyGoalIds'>,
-  ): Promise<void> {
+  ): Promise<string[] | undefined> {
+    const concerns = await this.productsRepository.findCanonicalConcernIds(input.skinConcernIds ?? []);
     const checks: Array<[string, string[] | undefined, (ids: string[]) => Promise<string[]>]> = [
       ['skin types', input.skinTypeIds, (ids) => this.productsRepository.findExistingSkinTypeIds(ids)],
-      ['skin concerns', input.skinConcernIds, (ids) => this.productsRepository.findExistingSkinConcernIds(ids)],
+      ['skin concerns', input.skinConcernIds, async () => [...concerns.keys()]],
       ['beauty goals', input.beautyGoalIds, (ids) => this.productsRepository.findExistingBeautyGoalIds(ids)],
     ];
 
@@ -119,6 +125,7 @@ export class AdminProductsService {
         throw AppError.badRequest(`Some ${label} were not found`, { missing });
       }
     }
+    return input.skinConcernIds && [...new Set(input.skinConcernIds.map((id) => concerns.get(id) ?? id))];
   }
 
   private toSummary(product: AdminProductSummaryRecord | AdminProductDetailRecord): AdminProductSummary {
@@ -185,6 +192,22 @@ export class AdminProductsService {
       })),
     };
   }
+}
+
+/** The edited fields that product intelligence also relies on, and whether they matter for safe use. */
+function reviewedChanges(existing: AdminProductDetailRecord, input: UpdateProductBodyInput, concernIds: string[] | undefined) {
+  const differs = (current: string[], next: string[] | undefined) =>
+    next !== undefined && [...current].sort().join() !== [...next].sort().join();
+  const safety = [
+    differs(existing.skinTypes.map((s) => s.skinType.id), input.skinTypeIds) && 'skinTypeIds',
+    input.ingredients !== undefined && input.ingredients !== existing.ingredients && 'catalogIngredients',
+    input.howToUse !== undefined && input.howToUse !== existing.howToUse && 'catalogHowToUse',
+  ].filter((field) => field !== false);
+  const other = [
+    differs(existing.skinConcerns.map((c) => c.skinConcern.id), concernIds) && 'skinConcernIds',
+    differs(existing.beautyGoals.map((g) => g.beautyGoal.id), input.beautyGoalIds) && 'beautyGoalIds',
+  ].filter((field) => field !== false);
+  return { safety: safety.length > 0, fields: [...safety, ...other] };
 }
 
 function toTagSlug(name: string): string {

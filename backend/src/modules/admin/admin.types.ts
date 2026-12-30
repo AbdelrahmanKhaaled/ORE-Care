@@ -1,8 +1,7 @@
+import type { AssessmentResult } from '../skin-analysis/skin-assessment.js';
 import type {
   AgeRange,
-  AiSessionStatus,
   OrderStatus,
-  ProductPreference,
   ProductStatus,
   ReviewStatus,
   SizeUnit,
@@ -238,7 +237,8 @@ export interface AdminUserDetail extends AdminUserSummary {
   } | null;
   addressCount: number;
   hasSkinProfile: boolean;
-  skinProfile: AdminUserSkinProfile | null;
+  /** Always null: skin answers need their own permission, see `GET /admin/users/:id/skin-profile`. Kept for older clients. */
+  skinProfile: null;
   orderStats: {
     completedOrders: number;
     totalSpent: number;
@@ -252,15 +252,12 @@ export interface AdminUserDetail extends AdminUserSummary {
   };
 }
 
+/** `GET /admin/users/:id/skin-profile`. Budget, schedule and owned products are left out: support does not need them. */
 export interface AdminUserSkinProfile {
-  skinType: string;
-  ageRange: AgeRange;
-  productPreference: ProductPreference;
-  concerns: string[];
-  goals: string[];
+  age: { range: AgeRange | null; source: 'DATE_OF_BIRTH' | 'ANSWER' | null };
+  profile: AssessmentResult['assessment'];
   submittedAt: Date;
   updatedAt: Date;
-  latestAnalysis: { status: AiSessionStatus; headlineGoal: string | null; completedAt: Date | null } | null;
 }
 
 // -----------------------------------------------------------------------------

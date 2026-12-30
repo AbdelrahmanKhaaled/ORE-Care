@@ -1,4 +1,6 @@
 import { formatOrderDate, formatOrderDateTime } from "@/features/orders/lib/orders";
+import { RECOMMENDATIONS_PATH } from "@/features/recommendations/lib/recommendations";
+import { ROUTINE_PATH } from "@/features/skin-routine/lib/routine";
 import { isApiError } from "@/types/api-error";
 import type { CustomerNotification, NotificationType } from "@/types/notification";
 
@@ -16,7 +18,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 
 /** Customer pages a notification may open; anything else is shown without a link. */
-const STATIC_ROUTES = new Set(["/orders", "/wishlist", "/cart", "/account", "/account/skin-profile", "/account/skin-analysis"]);
+const STATIC_ROUTES = new Set(["/orders", "/wishlist", "/cart", "/account", "/account/skin-profile", "/account/skin-analysis", ROUTINE_PATH, RECOMMENDATIONS_PATH]);
 
 function stringField(data: CustomerNotification["data"], key: string): string | null {
   const value = data?.[key];
@@ -42,6 +44,7 @@ export function notificationHref(notification: CustomerNotification): string | n
   if (deepLink) return customerRouteFor(deepLink);
   const orderId = stringField(notification.data, "orderId");
   if (notification.type === "ORDER_STATUS" && orderId && UUID.test(orderId)) return `/orders/${orderId}`;
+  if (notification.type === "ROUTINE") return ROUTINE_PATH;
   return null;
 }
 

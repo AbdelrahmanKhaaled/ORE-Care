@@ -6,7 +6,7 @@ import { HomeFeatured } from "@/features/home/components/home-featured";
 
 export const metadata: Metadata = {
   title: "All brands",
-  description: "Shop authentic, dermatologist-trusted skincare brands at ORÈ CARE.",
+  description: "Shop authentic skincare brands at ORÈ CARE.",
 };
 
 export default function BrandsPage() {

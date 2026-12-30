@@ -63,6 +63,15 @@ test("e1. full refund on a delivered order: request, approve, payout details, fa
   await shot(adminPage, "admin", "admin-refund-approve-dialog", { fullPage: false });
   await adminDialogSubmit(adminPage, "Approve request");
   await expect(adminCard(adminPage)).toContainText("Approved (not paid yet)");
+  // --- returned goods are inspected before any payout (docs/order-lifecycle/AFTER_SALES_API.md)
+  await expect(adminCard(adminPage)).toContainText("Record the return inspection before the payout");
+  await expect(adminCard(adminPage).getByRole("button", { name: "Start payout" })).toHaveCount(0);
+  const requestId = (await asAdmin("get", `/orders/admin/refund-requests?orderId=${order.id}`)).data.items[0].id as string;
+  expect((await asAdmin("post", `/orders/admin/refund-requests/${requestId}/process`, {})).status).toBe(409);
+  await adminCard(adminPage).getByRole("button", { name: "Record return inspection" }).click();
+  for (const outcome of await dialog(adminPage).getByLabel("Outcome").all()) await outcome.selectOption("DAMAGED");
+  await adminDialogSubmit(adminPage, "Save inspection");
+  await expect(adminCard(adminPage).getByRole("list", { name: "Inspection", exact: true }).getByText(/^Received \d+\/\d+ × .*: DAMAGED$/)).toHaveCount(2);
   await expect(adminCard(adminPage).getByRole("button", { name: "Start payout" })).toBeDisabled(); // awaiting payout details
   await expect(adminCard(adminPage)).toContainText("has not provided payout details");
   await shot(adminPage.locator("article").first(), "admin", "admin-refund-start-payout-disabled");
@@ -221,7 +230,7 @@ test("e2. partial refund on a picked-up pickup order, lowered approval, and a re
 
   // admin list page
   await adminPage.goto(`${ADMIN}/orders/refunds`, { waitUntil: "domcontentloaded" });
-  await expect(adminPage.getByRole("heading", { name: "Refund Requests" })).toBeVisible();
+  await expect(adminPage.getByRole("heading", { name: "After-sales requests" })).toBeVisible();
   await expect(adminPage.getByRole("article", { name: /^Refund request / }).first()).toBeVisible();
   await adminPage.getByLabel("Status").selectOption("REJECTED");
   await expect(adminPage.getByRole("article", { name: /^Refund request / }).first()).toContainText("Rejected");

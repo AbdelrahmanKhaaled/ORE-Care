@@ -19,16 +19,11 @@ export const STATUS_LABEL: Record<UserStatus, string> = {
   SUSPENDED: "Suspended",
 };
 
-export const AGE_RANGE_LABEL: Record<UserSkinProfile["ageRange"], string> = {
+export const AGE_RANGE_LABEL: Record<NonNullable<UserSkinProfile["age"]["range"]>, string> = {
+  UNDER_18: "Under 18",
   AGE_18_25: "18–25",
   AGE_25_35: "25–35",
   AGE_35_PLUS: "35+",
-};
-
-export const PREFERENCE_LABEL: Record<UserSkinProfile["productPreference"], string> = {
-  NATURAL: "Natural ingredients",
-  PREMIUM: "Premium products",
-  SIMPLE_ROUTINE: "Simple routine",
 };
 
 export const GENDER_LABEL: Record<string, string> = {

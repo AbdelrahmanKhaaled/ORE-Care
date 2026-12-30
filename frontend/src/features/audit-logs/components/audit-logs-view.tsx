@@ -18,10 +18,11 @@ import { AuditLogsTable } from "./audit-logs-table";
 
 const PAGE_SIZE = 20;
 
-export function AuditLogsView() {
+/** `area` shows only what belongs to one part of the dashboard. */
+export function AuditLogsView({ area }: { area?: AuditLogListQuery["area"] } = {}) {
   return (
     <AuditLogsAccessGate>
-      <AuditLogsExplorer />
+      <AuditLogsExplorer area={area} />
     </AuditLogsAccessGate>
   );
 }
@@ -30,7 +31,7 @@ function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function AuditLogsExplorer() {
+function AuditLogsExplorer({ area }: { area?: AuditLogListQuery["area"] }) {
   const [filters, setFilters] = React.useState<AuditFilterValues>(EMPTY_AUDIT_FILTERS);
   const [applied, setApplied] = React.useState<AuditFilterValues>(EMPTY_AUDIT_FILTERS);
   const [actorLabel, setActorLabel] = React.useState<ActorFilterLabel | null>(null);
@@ -58,12 +59,13 @@ function AuditLogsExplorer() {
     () => ({
       page,
       limit: PAGE_SIZE,
+      ...(area && { area }),
       ...toAuditQuery(
         { module: applied.module, action: applied.action, actor: applied.actor, from: applied.from, to: applied.to },
         debouncedSearch
       ),
     }),
-    [page, debouncedSearch, applied.module, applied.action, applied.actor, applied.from, applied.to]
+    [area, page, debouncedSearch, applied.module, applied.action, applied.actor, applied.from, applied.to]
   );
 
   const { data, isPending, error, refetch, isFetching, isPlaceholderData } = useAuditLogs(query);
@@ -84,8 +86,8 @@ function AuditLogsExplorer() {
     <div className="flex flex-col gap-6">
       <PageHeader
         eyebrow="Security"
-        title="Audit Logs"
-        description="A read-only trail of administrative actions: who changed what, and when."
+        title={area ? "Skin Intelligence history" : "Audit Logs"}
+        description={area ? "Who changed product data, rules, questions, routines, recommendations and settings, and when." : "A read-only trail of administrative actions: who changed what, and when."}
         actions={
           <BrandButton
             variant="outline"

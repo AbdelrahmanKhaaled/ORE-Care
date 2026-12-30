@@ -195,7 +195,8 @@ export class AnalyticsRepository {
       where: currentResponseWhere,
       _count: { _all: true },
     });
-    return groups.map((g) => ({ id: g.skinTypeId, count: g._count._all }));
+    // Customers who are not sure of their skin type, or skipped it, belong to no type.
+    return groups.flatMap((g) => (g.skinTypeId ? [{ id: g.skinTypeId, count: g._count._all }] : []));
   }
 
   async countBeautyGoals(): Promise<Array<{ id: string; count: number }>> {

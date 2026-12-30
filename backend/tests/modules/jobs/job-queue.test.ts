@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@/database/prisma.js';
-import { JobQueue, NonRetryableJobError } from '@/modules/jobs/job-queue.js';
+import { ClaimLostError, JobQueue, NonRetryableJobError } from '@/modules/jobs/job-queue.js';
 
 import { createInMemoryOrdersPrisma } from '../orders/orders.test-helpers.js';
 
@@ -94,6 +94,48 @@ describe('durable job queue (outbox / scheduler)', () => {
     await queue.enqueue('T', 'k', {}, { maxAttempts: 1 });
     await queue.runDue(10, T0);
     expect(db.state.backgroundJobs[0]).toMatchObject({ status: 'PENDING', attempts: 0, runAt: plus(60_000) });
+  });
+
+  it('a repeating job starts each run with all its attempts, so separate failures over time never end it', async () => {
+    const { db, queue } = setup();
+    let failOnce = false;
+    let day = 0;
+    queue.register('DAILY', async () => {
+      if (failOnce) { failOnce = false; throw new Error('provider 503'); }
+      day += 1;
+      return { kind: 'reschedule', runAt: plus(day * 86_400_000), repeats: true };
+    });
+    await queue.enqueue('DAILY', 'k', {}, { maxAttempts: 3 });
+    for (let i = 0; i < 10; i += 1) {
+      failOnce = true;
+      await queue.runDue(10, plus(i * 86_400_000));
+      expect(db.state.backgroundJobs[0]).toMatchObject({ status: 'PENDING', attempts: 1 });
+      await queue.runDue(10, plus(i * 86_400_000 + 1000));
+      expect(db.state.backgroundJobs[0]).toMatchObject({ status: 'PENDING', attempts: 0, runAt: plus((i + 1) * 86_400_000), lastError: null });
+    }
+    expect(day).toBe(10);
+  });
+
+  it('a worker with an old read never runs a job that another worker has finished and rescheduled', async () => {
+    const { db } = setup();
+    const runs: string[] = [];
+    const worker = (name: string) => {
+      const queue = new JobQueue(db as unknown as PrismaClient, { workerId: name, now: () => T0 });
+      queue.register('DAILY', async () => { runs.push(name); return { kind: 'reschedule', runAt: plus(86_400_000), repeats: true }; });
+      return queue;
+    };
+    const [fast, slow] = [worker('fast'), worker('slow')];
+    await fast.enqueue('DAILY', 'k', {});
+    // The slow worker has read the due job, then the fast one runs it completely before the slow one claims it.
+    const read = db.backgroundJob.findMany;
+    vi.spyOn(db.backgroundJob, 'findMany').mockImplementationOnce(async (args) => {
+      const due = structuredClone(await read(args));
+      await fast.runDue(10, T0);
+      return due;
+    });
+    expect((await slow.runDue(10, T0)).processed).toBe(0);
+    expect(runs).toEqual(['fast']);
+    expect(db.state.backgroundJobs[0]).toMatchObject({ status: 'PENDING', attempts: 0, runAt: plus(86_400_000), lockedBy: null });
   });
 
   it('leaves jobs of unknown types untouched (another deployment version may own them)', async () => {
@@ -203,6 +245,70 @@ describe('durable job queue (outbox / scheduler)', () => {
       } finally {
         delete process.env.JOBS_PAUSED;
       }
+    });
+  });
+
+  describe('long work', () => {
+    it('keeps the job while it renews its lease', async () => {
+      let now = T0;
+      const db = createInMemoryOrdersPrisma();
+      const make = (workerId: string) => new JobQueue(db as unknown as PrismaClient, { workerId, leaseMs: 60_000, now: () => now });
+      const [slow, other] = [make('slow'), make('other')];
+      const taken = vi.fn(async () => undefined);
+      other.register('T', taken);
+      slow.register('T', async (_job, { renewClaim }) => {
+        for (let step = 0; step < 4; step += 1) {
+          now = new Date(now.getTime() + 50_000);
+          await renewClaim();
+          expect((await other.runDue(10, now)).processed).toBe(0);
+        }
+      });
+      await slow.enqueue('T', 'k', {});
+      expect((await slow.runDue(10, now)).succeeded).toBe(1);
+      expect(taken).not.toHaveBeenCalled();
+      expect(db.state.backgroundJobs[0]).toMatchObject({ status: 'SUCCEEDED', attempts: 1 });
+    });
+
+    it('stops when another worker has taken the job over, and leaves its result alone', async () => {
+      let now = T0;
+      const db = createInMemoryOrdersPrisma();
+      const make = (workerId: string) => new JobQueue(db as unknown as PrismaClient, { workerId, leaseMs: 60_000, now: () => now });
+      const [slow, other] = [make('slow'), make('other')];
+      other.register('T', async () => ({ kind: 'done', result: { by: 'other' } }));
+      const after = vi.fn();
+      slow.register('T', async (_job, { renewClaim }) => {
+        now = plus(61_000);
+        await other.runDue(10, now);
+        await expect(renewClaim()).rejects.toBeInstanceOf(ClaimLostError);
+        await renewClaim();
+        after();
+      });
+      await slow.enqueue('T', 'k', {});
+      await slow.runDue(10, T0);
+      expect(after).not.toHaveBeenCalled();
+      expect(db.state.backgroundJobs[0]).toMatchObject({ status: 'SUCCEEDED', result: { by: 'other' }, lastError: null });
+    });
+
+    it('stores a report with a job that runs again', async () => {
+      const { db, queue } = setup();
+      queue.register('T', async () => ({ kind: 'reschedule', runAt: plus(5000), free: true, result: { rows: 3 } }));
+      await queue.enqueue('T', 'k', {});
+      await queue.runDue(10, T0);
+      expect(db.state.backgroundJobs[0]).toMatchObject({ status: 'PENDING', runAt: plus(5000), attempts: 0, result: { rows: 3 } });
+    });
+
+    it('retries a job at its original time when that time means something', async () => {
+      const { db, queue } = setup();
+      const seen: Date[] = [];
+      let fail = true;
+      queue.register('T', async (job) => { if (fail) throw new NonRetryableJobError('no'); seen.push(job.runAt); });
+      const { id } = await queue.enqueue('T', 'k', {}, { runAt: plus(-7_200_000) });
+      await queue.runDue(10, T0);
+      expect(db.state.backgroundJobs[0]).toMatchObject({ status: 'DEAD' });
+      fail = false;
+      await queue.retry(id, { keepRunAt: true });
+      await queue.whenIdle();
+      expect(seen).toEqual([plus(-7_200_000)]);
     });
   });
 });

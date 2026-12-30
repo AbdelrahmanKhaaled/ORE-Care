@@ -21,9 +21,9 @@ export default defineConfig({
       DATABASE_URL: 'mysql://test:test@localhost:3306/ore_care_test',
       JWT_ACCESS_SECRET: 'test-secret-test-secret-test-secret-123',
       SWAGGER_ENABLED: 'true',
-      AI_PROVIDER: 'mock',
       OTP_PROVIDER: 'mock',
       // Push stays disabled even when a developer's .env points at a real Firebase credential.
+      SKIN_ROUTINE_ENABLED: 'true', PERSONALIZED_RECOMMENDATIONS_ENABLED: 'true',
       FIREBASE_SERVICE_ACCOUNT_PATH: '',
       // Deterministic test-only key (never a real secret).
       PAYOUT_ENCRYPTION_KEYS: 'k1:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=',

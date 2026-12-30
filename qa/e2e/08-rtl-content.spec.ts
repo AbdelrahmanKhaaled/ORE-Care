@@ -1,5 +1,5 @@
 import { devices, expect, test, type Page } from "@playwright/test";
-import { adminStatus, asAdmin, asCustomer, customerLogin, openCustomerOrder, placeOrder, receivedOrder, sendErpApproval, shot } from "./helpers";
+import { adminStatus, approveInErp, asAdmin, asCustomer, customerLogin, openCustomerOrder, placeOrder, receivedOrder, shot } from "./helpers";
 import { ensureArabicBranch } from "./db";
 
 /**
@@ -26,9 +26,9 @@ test("r1. set up Arabic notes (delivery), Arabic pickup branch, Arabic refund", 
   const delivery = await placeOrder({ type: "DELIVERY" });
   deliveryId = delivery.id;
   expect((await adminStatus(delivery.id, "CONFIRMED", AR)).status).toBe(200);
-  expect((await sendErpApproval(delivery)).status()).toBeLessThan(300);
-  expect((await adminStatus(delivery.id, "PREPARING", MIXED)).status).toBe(200);
+  await approveInErp(delivery);
   expect((await adminStatus(delivery.id, "OUT_FOR_DELIVERY", LONG_AR)).status).toBe(200);
+  expect((await adminStatus(delivery.id, "DELIVERED", MIXED)).status).toBe(200);
   const stored = (await asCustomer("get", `/orders/${delivery.id}`)).data.statusHistory as { toStatus: string; note: string | null }[];
   expect(stored.find((h) => h.toStatus === "OUT_FOR_DELIVERY")!.note).toBe(LONG_AR); // newlines kept
 

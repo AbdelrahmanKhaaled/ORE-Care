@@ -13,7 +13,6 @@ describe('Environment Configuration Validation (Zod)', () => {
     JWT_REFRESH_SECRET: 'super_secret_refresh_token_key_1234567890',
     JWT_REFRESH_EXPIRES_IN: '30d',
     SWAGGER_ENABLED: 'true',
-    AI_PROVIDER: 'mock',
     OTP_PROVIDER: 'mock',
     MOCK_OTP_CODE: '123456',
   };

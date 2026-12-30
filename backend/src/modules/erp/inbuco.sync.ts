@@ -1,6 +1,7 @@
 import { AppError } from '../../common/errors/AppError.js';
 import { logger } from '../../common/utils/logger.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
+import { ProductIntelligenceRepository } from '../product-intelligence/product-intelligence.repository.js';
 import type { PrismaClient } from '../../database/prisma.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { ErpSyncStatus, ErpSyncType, ProductStatus } from '../../generated/prisma/enums.js';
@@ -87,11 +88,13 @@ export class ErpSyncService {
   private readonly prisma: PrismaClient;
   private readonly source: InbucoCatalogSource;
   private readonly now: () => Date;
+  private readonly intelligence: ProductIntelligenceRepository;
 
   constructor(deps: ErpSyncDependencies) {
     this.prisma = deps.prisma;
     this.source = deps.source;
     this.now = deps.now ?? (() => new Date());
+    this.intelligence = new ProductIntelligenceRepository(deps.prisma);
   }
 
   /** Initial import: store, branches, categories, every product page, stock. Missing records are archived only at the very end. */
@@ -471,7 +474,7 @@ export class ErpSyncService {
     const syncedAt = this.now();
     const existing = await tx.product.findMany({
       where: { erpExternalId: { in: batch.map((p) => p.id) } },
-      select: { id: true, erpExternalId: true, erpUpdatedAt: true, status: true, publishedAt: true },
+      select: { id: true, erpExternalId: true, erpUpdatedAt: true, status: true, publishedAt: true, sku: true, barcode: true, brandId: true },
     });
     const existingByErpId = new Map(existing.map((p) => [p.erpExternalId, p]));
     const skus = batch.map((p) => p.sku).filter((s): s is string => Boolean(s));
@@ -503,6 +506,15 @@ export class ErpSyncService {
       let productId: string;
       if (current) {
         productId = current.id;
+        // Before the product row itself, in the order the dashboard locks them.
+        const identity = changedIdentity(current, fields);
+        if (identity.length > 0) {
+          await this.intelligence.invalidateProductIds(
+            [productId],
+            { reason: `The ERP changed the ${identity.join(' and ')} of this product. Check that its ingredients and warnings still apply.`, actorId: null },
+            tx,
+          );
+        }
         await tx.product.update({
           where: { id: current.id },
           data: { ...fields, ...(status === ProductStatus.ACTIVE && !current.publishedAt && { publishedAt: syncedAt }), deletedAt: null },
@@ -697,4 +709,17 @@ export class ErpSyncService {
       if (summary.categories) summary.categories.deactivated = missingCategories.length;
     }, TX_OPTIONS);
   }
+}
+
+/**
+ * What tells that a product may now be a different one. INBUCO sends no ingredient or formula data, so these identifiers
+ * are the only signal it gives; a changed formula under the same barcode cannot be noticed here. An identifier that is
+ * added or removed says nothing about the product, and price, stock, names and images never do.
+ */
+function changedIdentity(
+  before: { barcode: string | null; sku: string | null; brandId: string | null },
+  after: { barcode: string | null; sku: string | null; brandId: string | null },
+): string[] {
+  const names = { barcode: 'barcode', sku: 'SKU', brandId: 'brand' } as const;
+  return (Object.keys(names) as Array<keyof typeof names>).filter((key) => before[key] && after[key] && before[key] !== after[key]).map((key) => names[key]);
 }

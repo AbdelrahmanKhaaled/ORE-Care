@@ -21,6 +21,46 @@ export const adminKeys = {
     detail: (id: string | null) => ["admin", "products", "detail", id] as const,
   },
 
+  skinQuestionnaire: {
+    all: ["admin", "skin-questionnaire"] as const,
+    state: () => ["admin", "skin-questionnaire", "state"] as const,
+    preview: () => ["admin", "skin-questionnaire", "preview"] as const,
+    versions: () => ["admin", "skin-questionnaire", "versions"] as const,
+    version: (version: number) => ["admin", "skin-questionnaire", "versions", version] as const,
+  },
+  skinRoutine: {
+    all: ["admin", "skin-routine"] as const,
+    state: () => ["admin", "skin-routine", "state"] as const,
+    versions: () => ["admin", "skin-routine", "versions"] as const,
+    version: (version: number) => ["admin", "skin-routine", "versions", version] as const,
+    coverage: () => ["admin", "skin-routine", "coverage"] as const,
+    settings: () => ["admin", "skin-routine", "settings"] as const,
+  },
+  skinIntelligence: {
+    all: ["admin", "skin-intelligence"] as const,
+    overview: () => ["admin", "skin-intelligence", "overview"] as const,
+    questionnaire: (range: object) => ["admin", "skin-intelligence", "questionnaire", range] as const,
+    routines: (range: object) => ["admin", "skin-intelligence", "routines", range] as const,
+    recommendations: (range: object) => ["admin", "skin-intelligence", "recommendations", range] as const,
+    products: (query: object) => ["admin", "skin-intelligence", "recommended-products", query] as const,
+    health: () => ["admin", "skin-intelligence", "health"] as const,
+    jobs: (query: object) => ["admin", "skin-intelligence", "jobs", query] as const,
+  },
+  recommendations: {
+    all: ["admin", "recommendations"] as const,
+    settings: () => ["admin", "recommendations", "settings"] as const,
+    status: () => ["admin", "recommendations", "status"] as const,
+  },
+  productIntelligence: {
+    all: ["admin", "product-intelligence"] as const,
+    options: () => ["admin", "product-intelligence", "options"] as const,
+    product: (id: string) => ["admin", "product-intelligence", "product", id] as const,
+    history: (id: string, page: number) => ["admin", "product-intelligence", "history", id, page] as const,
+    summaries: (ids: string[]) => ["admin", "product-intelligence", "summaries", ids] as const,
+    library: (kind: string, query: object) => ["admin", "product-intelligence", "library", kind, query] as const,
+    productSearch: (search: string) => ["admin", "product-intelligence", "product-search", search] as const,
+  },
+
   orders: {
     all: ["admin", "orders"] as const,
     list: (query: object) => ["admin", "orders", "list", query] as const,

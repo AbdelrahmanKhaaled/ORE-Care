@@ -6,14 +6,14 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { CategoryNavLinks } from "@/components/layout/category-nav-links";
 import { NavItem } from "@/components/layout/nav-item";
-import { AI_ANALYSIS_HREF, CATEGORY_COLUMN_TITLE, CONCERN_LINKS, SHOP_COLUMNS } from "@/config/navigation";
+import { SKIN_ANALYSIS_HREF, CATEGORY_COLUMN_TITLE, CONCERN_LINKS, SHOP_COLUMNS } from "@/config/navigation";
 import { cn } from "@/lib/utils";
 
 const HOVER_CLOSE_DELAY_MS = 140;
 const columnLinkClass =
   "flex items-center rounded-xs py-1.5 text-[0.9375rem] font-medium text-ink-soft transition-colors hover:text-brand-700";
 
-/** Desktop shop mega navigation: categories, discovery links, skin concerns and the AI feature card. */
+/** Desktop shop mega navigation: categories, discovery links, skin concerns and the Skin Analysis card. */
 export function MegaMenu({ label = "Shop" }: { label?: string }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -142,7 +142,7 @@ export function MegaMenu({ label = "Shop" }: { label?: string }) {
           </div>
 
           <Link
-            href={AI_ANALYSIS_HREF}
+            href={SKIN_ANALYSIS_HREF}
             onClick={close}
             className="group relative col-span-3 flex flex-col justify-between overflow-hidden rounded-panel bg-brand-gradient-deep p-6 text-white shadow-glow"
           >
@@ -150,14 +150,14 @@ export function MegaMenu({ label = "Shop" }: { label?: string }) {
             <span aria-hidden="true" className="absolute -bottom-20 left-10 size-40 rounded-full bg-violet-accent/40 blur-3xl" />
             <span className="relative inline-flex w-fit items-center gap-2 rounded-full border border-white/30 bg-white/15 px-3 py-1 text-xs font-semibold tracking-wide backdrop-blur-md">
               <Sparkles aria-hidden="true" className="size-3.5" />
-              AI skin analysis
+              Skin Analysis
             </span>
             <div className="relative mt-6 flex flex-col gap-2">
-              <p className="font-display text-[1.75rem] leading-tight font-semibold">Your skin, understood in three steps.</p>
-              <p className="text-sm text-white/80">Tell us your skin type, goals and concerns for a routine made for you.</p>
+              <p className="font-display text-[1.75rem] leading-tight font-semibold">Tell us about your skin.</p>
+              <p className="text-sm text-white/80">Answer a few questions and see products that match your own answers.</p>
             </div>
             <span className="relative mt-6 inline-flex items-center gap-2 text-sm font-semibold">
-              Discover how it works
+              Start with your answers
               <ArrowRight aria-hidden="true" className="size-4 transition-transform duration-200 group-hover:translate-x-1" />
             </span>
           </Link>

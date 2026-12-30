@@ -29,11 +29,11 @@ const cormorant = Cormorant_Garamond({
 
 export const metadata: Metadata = {
   title: {
-    default: `${BRAND_NAME} — Clinical skincare, personalised by AI`,
+    default: `${BRAND_NAME} — Authentic skincare and beauty`,
     template: `%s | ${BRAND_NAME}`,
   },
   description:
-    "Shop authentic skincare and beauty in Egypt with AI skin analysis, personalised routines, home delivery and branch pickup.",
+    "Shop authentic skincare and beauty in Egypt with a skin profile based on your own answers, home delivery and branch pickup.",
   applicationName: BRAND_NAME,
   icons: {
     icon: "/brand/ore-care-logo-mark.png",

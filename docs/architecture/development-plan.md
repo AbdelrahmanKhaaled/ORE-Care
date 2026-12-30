@@ -4,7 +4,7 @@
 
 | Topic           | Decision                                                                  |
 | --------------- | ------------------------------------------------------------------------- |
-| AI              | Mock AI provider first (`AI_PROVIDER=mock`), replaceable by a real one    |
+| AI              | None. Skin analysis summarises the customer's own answers                  |
 | Payment         | Cash on Delivery only                                                     |
 | OTP             | Development-only mock OTP (`OTP_PROVIDER=mock`, `MOCK_OTP_CODE`); rejected in production by env validation |
 | Admin dashboard | Included in the first MVP                                                 |

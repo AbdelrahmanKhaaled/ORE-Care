@@ -17,6 +17,8 @@ export function useUpdateProductEnrichment() {
       notifySuccess(`"${product.name}" updated`);
       queryClient.setQueryData(adminKeys.products.detail(product.id), product);
       void queryClient.invalidateQueries({ queryKey: adminKeys.products.all });
+      // The ingredients text is shown for reference there, and changing it can withdraw an approval.
+      void queryClient.invalidateQueries({ queryKey: adminKeys.productIntelligence.all });
     },
     onError: (error) => {
       notifyError(error, "Failed to update the product");

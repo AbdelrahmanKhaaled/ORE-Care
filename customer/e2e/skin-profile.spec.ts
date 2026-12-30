@@ -1,168 +1,184 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+import { api, choose, deleteSkinData, details, expectNoHorizontalOverflow, signIn } from "./skin-data";
 
 /**
- * Runs against the real backend and seeded skin types, concerns and goals (seeded password Customer@123456).
- * Test data: the customer's skin profile is deleted before and after each run.
+ * The Skin Profile questionnaire against the real backend and its published version 1.
+ * Test data: everything about the customer's skin is deleted before and after each run.
  */
-const CUSTOMER_PASSWORD = "Customer@123456";
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
-
 test.describe.configure({ mode: "serial" });
 
-function skinCustomerPhone(projectName: string) {
-  // Separate from the other specs' customers so parallel runs never share a profile.
-  return projectName === "mobile" ? "01000000025" : "01000000024";
-}
+const PATH = "/account/skin-profile";
+// Separate from the other specs' customers so parallel runs never share a profile.
+const phone = (projectName: string) => (projectName === "mobile" ? "01000000025" : "01000000024");
+const step = (page: Page, name: string) => expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+const next = (page: Page, name = "Continue") => page.getByRole("button", { name, exact: true }).click();
 
-async function signIn(page: Page, phone: string, next?: string) {
-  await page.goto(`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`);
-  await page.getByLabel("Mobile number").fill(phone);
-  await page.getByLabel("Password", { exact: true }).fill(CUSTOMER_PASSWORD);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page).toHaveURL(next ? new RegExp(`${next.replace(/\//g, "\\/")}$`) : /\/account$/);
-  await page.waitForLoadState("networkidle");
-}
-
-/** Calls the API with the signed-in customer's token; resolves with the HTTP status and data. */
-async function api<T = unknown>(page: Page, method: "GET" | "DELETE", path: string): Promise<{ status: number; data: T }> {
-  return page.evaluate(
-    async ({ apiUrl, method, path }) => {
-      const session = (await fetch("/api/auth/session").then((response) => response.json())) as { data: { accessToken: string } };
-      const response = await fetch(`${apiUrl}${path}`, { method, headers: { Authorization: `Bearer ${session.data.accessToken}` } });
-      const json = (await response.json().catch(() => ({}))) as { data?: unknown };
-      return { status: response.status, data: json.data };
-    },
-    { apiUrl: API_URL, method, path },
-  ) as Promise<{ status: number; data: T }>;
-}
-
-async function deleteSkinProfile(page: Page) {
-  const { status } = await api(page, "DELETE", "/skin-profile");
-  expect([200, 404], `DELETE /skin-profile -> ${status}`).toContain(status);
-}
-
-interface Option {
-  id: string;
-  name: string;
-}
-
-async function options(request: APIRequestContext, path: string): Promise<Option[]> {
-  const response = await request.get(`${API_URL}/skin-profile/${path}`);
-  expect(response.ok(), `seeded ${path} must exist`).toBe(true);
-  return ((await response.json()) as { data: Option[] }).data;
-}
-
-function escapeRegExp(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-async function expectNoHorizontalOverflow(page: Page) {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
-}
-
-/** Picks an option the way a shopper does: by clicking its visible card or pill (the native input is visually hidden). */
-async function choose(page: Page, role: "radio" | "checkbox", name: string | RegExp) {
-  const input = page.getByRole(role, { name });
-  await page.locator("label").filter({ has: input }).click();
-  await expect(input).toBeChecked();
-}
-
-interface SavedProfile {
-  exists: boolean;
-  skinType: { id: string } | null;
-  concerns: { id: string }[];
-  goals: { id: string }[];
-  questionnaire: { ageRange: string; productPreference: string } | null;
+async function answerRequiredQuestions(page: Page) {
+  await step(page, "Your skin");
+  await choose(page, "radio", "25–35");
+  await choose(page, "radio", "Not sure");
+  await next(page);
+  await step(page, "Skin sensitivity");
+  await choose(page, "radio", "Sometimes");
+  await next(page);
+  await step(page, "What would you like help with?");
+  await choose(page, "checkbox", "No specific concerns");
+  await next(page);
+  await step(page, "Your skincare goals");
+  await next(page, "Skip");
+  await step(page, "Known allergies");
 }
 
 test.describe("skin profile", () => {
-  test("guests are sent to sign in and come back to their skin profile", async ({ page }, testInfo) => {
-    await page.goto("/account/skin-profile");
-    await expect(page).toHaveURL(/\/login\?next=%2Faccount%2Fskin-profile$/);
-    await signIn(page, skinCustomerPhone(testInfo.project.name), "/account/skin-profile");
-    await expect(page.getByRole("heading", { level: 1, name: "Skin profile" })).toBeVisible();
+  test.afterEach(async ({ page }) => {
+    if (page.url().includes("/account")) await deleteSkinData(page);
   });
 
-  test("a customer builds, reloads and edits their skin profile", async ({ page, request }, testInfo) => {
-    test.setTimeout(90_000);
-    const [skinTypes, concerns, goals] = await Promise.all([options(request, "skin-types"), options(request, "concerns"), options(request, "goals")]);
-    const skinType = skinTypes[0]!;
-    const chosenConcerns = concerns.slice(0, 2);
-    const goal = goals[0]!;
-    const mobile = testInfo.project.name === "mobile";
+  test("guests are asked to sign in and come back", async ({ page }) => {
+    await page.goto(PATH);
+    await expect(page).toHaveURL(/\/login\?next=%2Faccount%2Fskin-profile$/);
+  });
 
-    await signIn(page, skinCustomerPhone(testInfo.project.name));
-    await deleteSkinProfile(page);
+  test("a customer answers, skips, reloads, saves, edits and deletes", async ({ page }, testInfo) => {
+    await signIn(page, phone(testInfo.project.name), PATH);
+    await deleteSkinData(page);
+    // The privacy choice is meant to outlive deleted skin data: undecided on a fresh database, "off" when run again.
+    const { status } = (await api<{ personalization: { status: string } }>(page, "GET", "/skin-profile/privacy")).data.personalization;
+    await page.reload();
+    await page.getByRole("button", { name: "Start" }).click();
 
-    try {
-      // Opening from the account page.
-      await page.getByRole("link", { name: /Skin profile/ }).click();
-      await expect(page).toHaveURL(/\/account\/skin-profile$/);
-      await expect(page.getByRole("heading", { name: "Tell us about your skin." })).toBeVisible();
-      await page.getByRole("button", { name: "Build my skin profile" }).click();
+    // A required answer is asked for before going on.
+    await step(page, "Your skin");
+    await next(page);
+    await expect(page.getByText("Please choose an answer.").first()).toBeVisible();
+    await answerRequiredQuestions(page);
 
-      // Step 1: skin type, with validation.
-      await expect(page.getByText("Step 1 of 3")).toBeVisible();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await expect(page.getByRole("form").getByRole("alert")).toHaveText("Choose the skin type that describes you best");
-      await choose(page, "radio", new RegExp(escapeRegExp(skinType.name)));
-      if (mobile) {
-        await expectNoHorizontalOverflow(page);
-        await expect(page.getByRole("heading", { name: "Your answers" })).toBeHidden();
-      } else {
-        await expect(page.getByRole("complementary").getByText(skinType.name)).toBeVisible();
-      }
-      await page.getByRole("button", { name: "Continue" }).click();
+    // Unsaved answers survive a reload, and nothing was sent yet.
+    await page.reload();
+    await page.getByRole("button", { name: "Continue where you left off" }).click();
+    await step(page, "Known allergies");
+    expect((await details(page)).exists).toBe(false);
+    await choose(page, "checkbox", "Not sure");
+    await next(page);
 
-      // Step 2: age range, product preference and a goal.
-      await expect(page.getByRole("heading", { level: 2, name: "Your beauty goals" })).toBeVisible();
-      await choose(page, "radio", "25–35");
-      await choose(page, "radio", /Natural products/);
-      await choose(page, "checkbox", goal.name);
-      if (mobile) await expectNoHorizontalOverflow(page);
-      await page.getByRole("button", { name: "Continue" }).click();
+    await step(page, "Your routine today");
+    await expect(page.getByRole("group", { name: "Products you already own" })).toHaveCount(0);
+    await choose(page, "radio", "A basic one");
+    await expect(page.getByRole("group", { name: "Products you already own" })).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search for a product" }).fill("Serum");
+    await page.getByRole("button", { name: /^Add .*Serum/ }).first().click();
+    await expect(page.getByRole("checkbox", { name: /^I currently use .*Serum/ })).toBeChecked();
+    await next(page);
+    await step(page, "Your preferences");
+    await next(page, "Skip");
+    await step(page, "Budget and time");
+    await page.getByLabel("Total budget for a routine").fill("250.50");
+    await next(page);
 
-      // Step 3: concerns, then save.
-      await expect(page.getByRole("heading", { level: 2, name: "What concerns you most?" })).toBeVisible();
-      for (const concern of chosenConcerns) await choose(page, "checkbox", new RegExp(escapeRegExp(concern.name)));
-      if (mobile) await expectNoHorizontalOverflow(page);
-      await page.getByRole("button", { name: "Save skin profile" }).click();
+    await step(page, "Before you save");
+    for (const radio of await page.getByRole("radio").all()) await expect(radio).not.toBeChecked();
+    await expectNoHorizontalOverflow(page);
+    await page.getByRole("button", { name: "Save my answers" }).click();
+    await expect(page.getByText("Your skin profile was saved.")).toBeVisible();
+    // Saving without choosing changes nothing about it.
+    await expect(page.getByText(status === "NOT_SET" ? "You haven't decided yet." : "Off. Your answers and activity are not used for suggestions.")).toBeVisible();
+    const saved = await details(page);
+    expect(saved.completion.status).toBe("COMPLETE");
+    expect(saved.answers).toMatchObject({ skinType: "NOT_SURE", concerns: ["NONE"], allergies: { selection: ["NOT_SURE"] }, currentRoutine: "BASIC", budget: { amount: 250.5 } });
 
-      const summary = page.getByRole("heading", { level: 2, name: skinType.name });
-      await expect(summary).toBeVisible();
-      const saved = (await api<SavedProfile>(page, "GET", "/skin-profile")).data;
-      expect(saved.skinType?.id).toBe(skinType.id);
-      expect(saved.questionnaire).toMatchObject({ ageRange: "AGE_25_35", productPreference: "NATURAL" });
-      expect(saved.goals.map((item) => item.id)).toEqual([goal.id]);
-      expect(saved.concerns.map((item) => item.id).sort()).toEqual(chosenConcerns.map((item) => item.id).sort());
+    // Editing one screen changes only that answer.
+    await page.getByRole("button", { name: "Edit: Skin sensitivity" }).click();
+    await choose(page, "radio", "Often");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Your skin profile was saved.")).toBeVisible();
+    const edited = await details(page);
+    expect(edited.answers).toEqual({ ...saved.answers, sensitivity: "HIGH" });
 
-      // Persists across a reload.
-      await page.waitForLoadState("networkidle");
-      await page.reload();
-      await expect(summary).toBeVisible();
-      await expect(page.getByText("25–35")).toBeVisible();
-      await expect(page.getByText("Natural products")).toBeVisible();
-      await expect(page.getByRole("list", { name: "Your beauty goals" }).getByRole("listitem")).toHaveCount(1);
-      await expect(page.getByRole("list", { name: "Your skin concerns" }).getByRole("listitem")).toHaveCount(2);
-      if (mobile) await expectNoHorizontalOverflow(page);
+    // Suggestions are the customer's own choice.
+    await page.getByRole("button", { name: "Turn on" }).click();
+    await expect(page.getByText("On. We use your answers, and what you look at, save and buy here, to suggest products.")).toBeVisible();
+    await page.getByRole("button", { name: "Turn off" }).click();
+    await expect(page.getByText("Off. Your answers and activity are not used for suggestions.")).toBeVisible();
 
-      // Edit only the age range; the change survives a reload too.
-      await page.getByRole("button", { name: "Edit about you" }).click();
-      await expect(page.getByRole("radio", { name: "25–35" })).toBeChecked();
-      await choose(page, "radio", "35+");
-      await page.getByRole("button", { name: "Save changes" }).click();
-      await expect(summary).toBeVisible();
-      await expect(page.getByText("35+")).toBeVisible();
+    await page.getByRole("button", { name: "Delete my skin data" }).click();
+    await page.getByRole("button", { name: "Yes, delete it" }).click();
+    await expect(page.getByText("Your skin data was deleted.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
+    expect((await details(page)).exists).toBe(false);
+    expect((await api<{ items: unknown[] }>(page, "GET", "/skin-profile/owned-products")).data.items).toEqual([]);
+  });
 
-      await page.waitForLoadState("networkidle");
-      await page.reload();
-      await expect(page.getByText("35+")).toBeVisible();
-      const edited = (await api<SavedProfile>(page, "GET", "/skin-profile")).data;
-      expect(edited.questionnaire?.ageRange).toBe("AGE_35_PLUS");
-      expect(edited.goals.map((item) => item.id)).toEqual([goal.id]);
-    } finally {
-      await deleteSkinProfile(page);
-    }
+  test("a change made somewhere else is never overwritten silently", async ({ page }, testInfo) => {
+    await signIn(page, phone(testInfo.project.name), PATH);
+    await deleteSkinData(page);
+    const definition = (await api<{ version: number; notice: { version: string } }>(page, "GET", "/skin-profile/questionnaire")).data;
+    const send = async (answers: object) =>
+      expect(
+        (
+          await api(page, "PUT", "/skin-profile/answers", {
+            questionnaireVersion: definition.version,
+            noticeVersion: definition.notice.version,
+            expectedProfileVersion: (await details(page)).version,
+            answers,
+          })
+        ).status,
+      ).toBe(200);
+    await send({ ageRange: "AGE_25_35", skinType: "NOT_SURE", sensitivity: "LOW", concerns: ["NONE"], allergies: { selection: ["NONE"], ingredientIds: [] } });
+    await page.reload();
+    await page.getByRole("button", { name: "Edit: Skin sensitivity" }).click();
+    await choose(page, "radio", "Often");
+    await send({ allergies: { selection: ["OTHER"], ingredientIds: [] } });
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText(/Your profile was changed somewhere else/)).toBeVisible();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Your skin profile was saved.")).toBeVisible();
+    expect((await details(page)).answers).toMatchObject({ sensitivity: "HIGH", allergies: { selection: ["OTHER"] } });
+  });
+
+  test("the whole questionnaire works in Arabic, right to left", async ({ page }, testInfo) => {
+    await signIn(page, phone(testInfo.project.name), PATH);
+    await deleteSkinData(page);
+    await page.reload();
+    await page.getByRole("button", { name: "العربية" }).click();
+    const heading = page.getByRole("heading", { level: 1, name: "ملف البشرة" });
+    await expect(heading).toBeVisible();
+    await expect(heading).toHaveCSS("direction", "rtl");
+    await page.getByRole("button", { name: "ابدأ" }).click();
+    await step(page, "بشرتك");
+    await choose(page, "radio", "35 أو أكثر");
+    await choose(page, "radio", "لست متأكدًا");
+    // "Continue" comes first in reading order, so it is to the right of nothing and left of "Back" on the next screen.
+    await next(page, "متابعة");
+    await step(page, "حساسية البشرة");
+    const back = (await page.getByRole("button", { name: "السابق" }).boundingBox())!;
+    const forward = (await page.getByRole("button", { name: "متابعة" }).boundingBox())!;
+    expect(back.x).toBeGreaterThan(forward.x);
+    await choose(page, "radio", "أحيانًا");
+    await next(page, "متابعة");
+    await choose(page, "checkbox", "لا توجد اهتمامات محددة");
+    await next(page, "متابعة");
+    await next(page, "تخطي");
+    await choose(page, "checkbox", "لا توجد حساسية معروفة");
+    await next(page, "متابعة");
+    for (let screen = 0; screen < 3; screen += 1) await next(page, "تخطي");
+    await step(page, "قبل الحفظ");
+    await expectNoHorizontalOverflow(page);
+    await page.getByRole("button", { name: "حفظ إجاباتي" }).click();
+    await expect(page.getByText("تم حفظ ملف البشرة.")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    if (process.env.SKIN_SHOTS) await page.screenshot({ path: `${process.env.SKIN_SHOTS}/profile-ar-${testInfo.project.name}.png`, fullPage: true });
+    expect((await details(page)).completion.status).toBe("COMPLETE");
+  });
+
+  test("offers another try when the profile doesn't load", async ({ page }, testInfo) => {
+    await signIn(page, phone(testInfo.project.name), "/account");
+    let fail = true;
+    await page.route("**/skin-profile/details", (route) => (fail ? route.fulfill({ status: 500, contentType: "application/json", body: "{}" }) : route.fallback()));
+    await page.goto(PATH);
+    await expect(page.getByText("Your skin profile didn't load")).toBeVisible();
+    fail = false;
+    await page.getByRole("button", { name: /try again/i }).click();
+    await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
   });
 });

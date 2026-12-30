@@ -1,0 +1,3780 @@
+{
+  "info": {
+    "_postman_id": "54292b10-5d2b-5546-94ac-0150446a68ff",
+    "name": "ORE Care - Skin Intelligence (mobile)",
+    "description": "Everything the mobile app needs for the skin questionnaire, routines and recommendations: successful, invalid, unauthorized, restricted and disabled requests, each with checks.\n\n1. Import the environment `ore-care-skin-intelligence.postman_environment.json` and fill in `baseUrl` and two **test** customers. Never use a real customer.\n2. Run folders 0 to 5 in order against a test server where both features are on. Folder 6 is for a server where both are off.\n3. Folder 5 deletes the skin data of both test customers.\n\nContracts: docs/skin-intelligence/phase-06/PHASE_06_MOBILE_API_CONTRACTS.md",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "0. Start",
+      "id": "e7d01259-62d9-5d26-ac3e-448080f8aafc",
+      "description": "Run first. Reads what every other request needs. Works without an account.",
+      "item": [
+        {
+          "name": "Released features",
+          "id": "5fb5ba83-f9f0-59f0-b9f8-f43a6e2ff4da",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('two switches', () => pm.expect(result).to.have.all.keys('skinRoutine', 'personalizedRecommendations'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/features",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "features"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Questionnaire",
+          "id": "b1b12331-c3ad-5959-81ad-1d0021ff997a",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "const q = Object.fromEntries(result.screens.flatMap((s) => s.questions).map((x) => [x.key, x]));",
+                  "const idOf = (key, code) => (q[key].options.find((o) => o.code === code) || q[key].options[0]).value;",
+                  "pm.environment.set('questionnaireVersion', result.version);",
+                  "pm.environment.set('noticeVersion', result.notice.version);",
+                  "pm.environment.set('skinTypeId', idOf('skinType', 'OILY'));",
+                  "pm.environment.set('concernId', idOf('concerns', 'ACNE'));",
+                  "pm.environment.set('goalId', idOf('goals', 'HYDRATION'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/questionnaire",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "questionnaire"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sign in: adult test customer",
+          "id": "6c572077-16da-566d-af40-8ff2f9a89964",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "if (result.tokens.accessToken !== undefined && result.tokens.accessToken !== null) pm.environment.set('accessToken', result.tokens.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{adultPhone}}\",\n  \"password\": \"{{adultPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sign in: second test customer (used as under 18)",
+          "id": "dcc2a022-3035-5a77-87a6-ec1e07c08fe7",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "if (result.tokens.accessToken !== undefined && result.tokens.accessToken !== null) pm.environment.set('restrictedAccessToken', result.tokens.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{restrictedPhone}}\",\n  \"password\": \"{{restrictedPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "1. Questionnaire and profile",
+      "id": "106674c6-4abf-5f70-ab99-9f0ff0f41d0c",
+      "description": "Answers, owned products and the choice about personal suggestions. These endpoints do not depend on a switch.",
+      "item": [
+        {
+          "name": "Published version by number",
+          "id": "53bdcf47-986f-57b9-91b3-0a2dfe792284",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/questionnaire/versions/{{questionnaireVersion}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "questionnaire",
+                "versions",
+                "{{questionnaireVersion}}"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unknown version",
+          "id": "9192b658-41ce-507a-920b-dd90968899ac",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 404', () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/questionnaire/versions/9999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "questionnaire",
+                "versions",
+                "9999"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Search ingredients",
+          "id": "46295ad8-9b7e-5ed9-a181-e4912583dfc5",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/ingredients?search=glyc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "ingredients"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "glyc"
+                }
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Search with one letter",
+          "id": "c0cb632c-d66a-51f0-8924-00e737585665",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 422', () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/ingredients?search=a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "ingredients"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "a"
+                }
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Without a token",
+          "id": "fbb45d90-6b89-5998-9e86-a92437dcb2c5",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 401', () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/details",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "details"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Profile with answers",
+          "id": "fedcd0f8-17cc-53ba-b2f0-6f05ea74773d",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.environment.set('profileVersion', result.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/details",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "details"
+              ]
+            },
+            "description": "`version` is 0 while there is no profile. Send it back when saving.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Save answers",
+          "id": "9f86700c-e38d-5d4b-9496-6e1afefd018f",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('complete', () => pm.expect(result.completion.status).to.equal('COMPLETE'));",
+                  "pm.environment.set('previousProfileVersion', pm.environment.get('profileVersion'));",
+                  "pm.environment.set('profileVersion', result.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/answers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "answers"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"questionnaireVersion\": {{questionnaireVersion}},\n  \"expectedProfileVersion\": {{profileVersion}},\n  \"noticeVersion\": \"{{noticeVersion}}\",\n  \"answers\": {\"ageRange\": \"AGE_25_35\", \"skinType\": \"{{skinTypeId}}\", \"sensitivity\": \"LOW\", \"concerns\": [\"{{concernId}}\"], \"goals\": [\"{{goalId}}\"], \"allergies\": {\"selection\": [\"NONE\"]}, \"routineComplexity\": \"COMPLETE\"}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Save with an older version",
+          "id": "b8bfc28b-3514-5d5e-aaeb-541258b66364",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 409', () => pm.expect(pm.response.code).to.be.oneOf([409]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is STALE_VERSION', () => pm.expect(body.error.details.reason).to.equal('STALE_VERSION'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/answers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "answers"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"questionnaireVersion\": {{questionnaireVersion}},\n  \"expectedProfileVersion\": {{previousProfileVersion}},\n  \"noticeVersion\": \"{{noticeVersion}}\",\n  \"answers\": {\"sensitivity\": \"HIGH\"}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Save a contradiction",
+          "id": "9cb7c770-39ea-5785-95b3-de8ec5ef1ee3",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 422', () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('says where', () => pm.expect(body.errors[0].path).to.match(/^answers\\.allergies/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/answers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "answers"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"questionnaireVersion\": {{questionnaireVersion}},\n  \"expectedProfileVersion\": {{profileVersion}},\n  \"noticeVersion\": \"{{noticeVersion}}\",\n  \"answers\": {\"allergies\": {\"selection\": [\"NONE\", \"KNOWN\"]}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Older profile endpoint",
+          "id": "332c8fb7-699f-5d1b-b19d-7b8c51da9f3c",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile"
+              ]
+            },
+            "description": "Kept for released apps. `skinType`, `questionnaire.ageRange` and `questionnaire.productPreference` can be null.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Choice about personal suggestions",
+          "id": "255d5315-d2fc-505f-88fa-de09917cc9d3",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.environment.set('noticeVersion', result.currentNoticeVersion);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/privacy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "privacy"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Accept an old notice",
+          "id": "75706db7-30ad-596a-be74-58a1ae47ae96",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 409', () => pm.expect(pm.response.code).to.be.oneOf([409]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is NOTICE_CHANGED', () => pm.expect(body.error.details.reason).to.equal('NOTICE_CHANGED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/privacy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "privacy"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"granted\": true,\n  \"noticeVersion\": \"an-older-notice\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Allow personal suggestions",
+          "id": "66cf190f-1554-5237-b23b-aca2e5fe044f",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('allowed', () => pm.expect(result.personalization.status).to.equal('GRANTED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/privacy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "privacy"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"granted\": true,\n  \"noticeVersion\": \"{{noticeVersion}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Skin assessment from the answers",
+          "id": "3b323c1c-f47b-50c8-ac4f-112c5f79b359",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('no invented score', () => { pm.expect(result.result.confidenceScore).to.equal(null); pm.expect(result.result.metrics).to.be.empty; });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-analysis"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Recommendations",
+      "id": "9d16eae4-a59d-5a50-9931-651d2e8452b7",
+      "description": "`home`, `products` and `sections` also work without a token. Needs `personalizedRecommendations` for the personal part.",
+      "item": [
+        {
+          "name": "Home, signed in",
+          "id": "fb437624-bd49-5b0f-b7f6-2f281559e5af",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('personal suggestions are on', () => pm.expect(result.personalization).to.equal('ON'));",
+                  "const first = result.sections[0];",
+                  "pm.environment.set('contextId', first.contextId);",
+                  "pm.environment.set('productId', first.items[0].product.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/home",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "home"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Home, guest",
+          "id": "19d3ad44-dc21-55dd-bbb0-d80bd1d05228",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('nothing personal', () => { pm.expect(result.activity).to.equal(null); pm.expect(result.sections.some((s) => s.personalized)).to.equal(false); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/home",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "home"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Product page",
+          "id": "94767530-b5cf-50d6-8157-3252ca52a872",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/products/{{productId}}?limit=5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "products",
+                "{{productId}}"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "5"
+                }
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Product page of an unknown product",
+          "id": "a61a7d2b-3f37-56a6-a465-7b558c370107",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 404', () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/products/00000000-0000-7000-8000-000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "products",
+                "00000000-0000-7000-8000-000000000000"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unknown section",
+          "id": "c524b4a1-93bf-53a0-929c-bf75d46e5b2e",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 422', () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/sections/BEST",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "sections",
+                "BEST"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Report a view, an impression and a click",
+          "id": "4763cd19-2f06-5c3c-9d7f-2c549b89ffea",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 202', () => pm.expect(pm.response.code).to.be.oneOf([202]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "events"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"events\": [\n    {\n      \"type\": \"PRODUCT_VIEW\",\n      \"productId\": \"{{productId}}\",\n      \"source\": \"SEARCH\"\n    },\n    {\n      \"type\": \"IMPRESSION\",\n      \"contextId\": \"{{contextId}}\"\n    },\n    {\n      \"type\": \"CLICK\",\n      \"contextId\": \"{{contextId}}\",\n      \"productId\": \"{{productId}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Report something an app may not report",
+          "id": "38c8fa54-2366-5438-9d98-ae59e53121c7",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 422', () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "events"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"events\": [\n    {\n      \"type\": \"PURCHASE\",\n      \"productId\": \"{{productId}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Recently viewed",
+          "id": "3f9f8247-b872-5ac9-b811-002d3976668f",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('contains the view', () => pm.expect(result.sections[0].items[0].product.id).to.equal(pm.environment.get('productId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/sections/RECENTLY_VIEWED",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "sections",
+                "RECENTLY_VIEWED"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Not interested",
+          "id": "e21c3872-d19c-5240-bca2-cb78f2ed17e7",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('saved', () => pm.expect(result.notInterested).to.equal(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/feedback/{{productId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "feedback",
+                "{{productId}}"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Undo \"not interested\"",
+          "id": "20e6216a-8fdd-577d-88ed-a65c7726362d",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/feedback/{{productId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "feedback",
+                "{{productId}}"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Older list",
+          "id": "5446846a-5a7f-581b-97ea-0ca01f4c8a9e",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Kept for released apps. New apps use the sections.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete recorded activity",
+          "id": "7b5adef7-f4fd-5001-be01-04fb5cc5648e",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/history",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "history"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "With a wrong token",
+          "id": "022d462f-1cbe-572c-8470-5c6966f8ccfb",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 401', () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/home",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "home"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "not-a-token",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Routine",
+      "id": "9ab4db6a-e699-5d7a-b435-3cc8ae7a4764",
+      "description": "Needs `skinRoutine`.",
+      "item": [
+        {
+          "name": "Without a token",
+          "id": "fbb45d90-6b89-5998-9e86-a92437dcb2c5",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 401', () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/routines/current",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "current"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Current routine and readiness",
+          "id": "e556f06c-ecfb-507d-a68c-7b663c58a123",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('can be made', () => pm.expect(result.readiness.canGenerate).to.equal(true));",
+                  "pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/routines/current",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "current"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Make a routine",
+          "id": "15027ce9-f9aa-5d67-acdb-9e2bbe0f8131",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "if (result.routine.id !== undefined && result.routine.id !== null) pm.environment.set('routineId', result.routine.id);",
+                  "if (result.routine.version !== undefined && result.routine.version !== null) pm.environment.set('routineVersion', result.routine.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines"
+              ]
+            },
+            "description": "Send the same key when the same tap is repeated: the answer is then 200 with the header `Idempotency-Replayed: true`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"useOwnedProducts\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Repeat the same tap",
+          "id": "5079ca50-c3f5-5e02-a622-a275ca4c75bf",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('the same routine', () => { pm.expect(result.routine.id).to.equal(pm.environment.get('routineId')); pm.expect(pm.response.headers.get('Idempotency-Replayed')).to.equal('true'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"useOwnedProducts\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Same key, other request",
+          "id": "bec99db0-703f-5f0e-b5c7-c0ea78f6c037",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 409', () => pm.expect(pm.response.code).to.be.oneOf([409]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is IDEMPOTENCY_KEY_CONFLICT', () => pm.expect(body.error.details.reason).to.equal('IDEMPOTENCY_KEY_CONFLICT'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"useOwnedProducts\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Routine details",
+          "id": "bf194778-8058-5ef0-a8b6-1281ce3883cd",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "if (result.version !== undefined && result.version !== null) pm.environment.set('routineVersion', result.version);",
+                  "const step = result.periods[0].steps.find((s) => s.product) || {};",
+                  "pm.environment.set('stepId', step.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Someone else's routine",
+          "id": "2c493c04-b9b8-52b3-b7b7-752e8d96112b",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 404', () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{restrictedAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Alternatives for a step",
+          "id": "04daba95-4e20-5382-a032-d8759f2ac988",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "if (result.items[0]) pm.environment.set('alternativeProductId', result.items[0].product.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}/steps/{{stepId}}/alternatives",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}",
+                "steps",
+                "{{stepId}}",
+                "alternatives"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Swap with an older version",
+          "id": "a2585b73-5b3d-5832-ac25-e097adafb07c",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 409', () => pm.expect(pm.response.code).to.be.oneOf([409]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is STALE_VERSION', () => pm.expect(body.error.details.reason).to.equal('STALE_VERSION'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}/steps/{{stepId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}",
+                "steps",
+                "{{stepId}}"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": 9999,\n  \"productId\": \"{{alternativeProductId}}\",\n  \"applyTo\": \"SAME_PRODUCT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Swap to an unsuitable product",
+          "id": "3d04bd62-ce29-53ef-9a46-80d48087affe",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 409', () => pm.expect(pm.response.code).to.be.oneOf([409]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is ALTERNATIVE_NOT_AVAILABLE', () => pm.expect(body.error.details.reason).to.equal('ALTERNATIVE_NOT_AVAILABLE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}/steps/{{stepId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}",
+                "steps",
+                "{{stepId}}"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": {{routineVersion}},\n  \"productId\": \"00000000-0000-7000-8000-000000000000\",\n  \"applyTo\": \"SAME_PRODUCT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Swap a product",
+          "id": "3afd3f67-9ac2-5fc0-9e0e-bf53758d0961",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.environment.set('archivedRoutineId', pm.environment.get('routineId'));",
+                  "if (result.id !== undefined && result.id !== null) pm.environment.set('routineId', result.id);",
+                  "if (result.version !== undefined && result.version !== null) pm.environment.set('routineVersion', result.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}/steps/{{stepId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}",
+                "steps",
+                "{{stepId}}"
+              ]
+            },
+            "description": "The answer is a **new** routine with a new ID. The earlier one is in the history.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": {{routineVersion}},\n  \"productId\": \"{{alternativeProductId}}\",\n  \"applyTo\": \"SAME_PRODUCT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reminders without a time zone",
+          "id": "766ac5b7-d66c-5d3a-b855-fa68d9590b91",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 422', () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}/schedule",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}",
+                "schedule"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": {{routineVersion}},\n  \"morningTime\": \"07:30\",\n  \"eveningTime\": \"21:30\",\n  \"timezone\": null,\n  \"remindersEnabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Times and reminders",
+          "id": "13bf6d01-795b-5582-9346-fb6d0c0e42f2",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "if (result.id !== undefined && result.id !== null) pm.environment.set('routineId', result.id);",
+                  "if (result.version !== undefined && result.version !== null) pm.environment.set('routineVersion', result.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}/schedule",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}",
+                "schedule"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": {{routineVersion}},\n  \"morningTime\": \"07:30\",\n  \"eveningTime\": \"21:30\",\n  \"timezone\": \"Asia/Riyadh\",\n  \"remindersEnabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add the routine to the cart",
+          "id": "d0aaa2b9-a180-5c63-a75a-16555c0535b8",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('one outcome per product', () => pm.expect(result.items).to.not.be.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}/cart",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}",
+                "cart"
+              ]
+            },
+            "description": "This changes the cart of the test customer.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scope\": \"ALL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add it again",
+          "id": "bd1650c6-090c-5eb4-a5fe-ff5a517036c2",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('nothing is ordered twice', () => pm.expect(result.items.every((i) => i.outcome !== 'ADDED')).to.equal(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}/cart",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}",
+                "cart"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scope\": \"ALL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "History",
+          "id": "3a8c3ba7-34d6-5444-acac-d3d1ce83c588",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('both routines', () => pm.expect(result.pagination.total).to.be.at.least(2));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/routines?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Make the earlier routine active again",
+          "id": "7213ce66-43a5-57f1-8ac1-8e05423a8372",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "if (result.id !== undefined && result.id !== null) pm.environment.set('routineId', result.id);",
+                  "if (result.version !== undefined && result.version !== null) pm.environment.set('routineVersion', result.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{archivedRoutineId}}/activate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{archivedRoutineId}}",
+                "activate"
+              ]
+            },
+            "description": "`expectedVersion` is the version of the archived routine. It went from 1 to 2 when it was replaced.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Archive",
+          "id": "074f5549-9240-5d79-8fca-9a38dcc893ee",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}/archive",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}",
+                "archive"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": {{routineVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Use an archived routine",
+          "id": "c1b0be29-41d0-5a9c-83a0-f73a2c8a83f9",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 409', () => pm.expect(pm.response.code).to.be.oneOf([409]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is ROUTINE_NOT_ACTIVE', () => pm.expect(body.error.details.reason).to.equal('ROUTINE_NOT_ACTIVE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}/cart",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}",
+                "cart"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete a routine",
+          "id": "ad0a10fe-e82a-597d-b369-fff936229d9e",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/routines/{{routineId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "{{routineId}}"
+              ]
+            },
+            "description": "Also works while the feature is switched off.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reminder messages",
+          "id": "fb8d79b9-12bd-59a8-bd0b-3c59176d7a82",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications?type=ROUTINE",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications"
+              ],
+              "query": [
+                {
+                  "key": "type",
+                  "value": "ROUTINE"
+                }
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4. Restricted customers",
+      "id": "f550aa5b-46f4-5983-9376-b37fad3f7505",
+      "description": "The second test customer answers as under 18. Nothing is chosen for them and nothing is recorded.",
+      "item": [
+        {
+          "name": "Read the version",
+          "id": "e9a61fd1-9640-544d-9ae1-0ed8a58db740",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.environment.set('restrictedProfileVersion', result.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/details",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "details"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{restrictedAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Answer as under 18",
+          "id": "50f46e8f-a161-5d52-92ac-8c5effd16903",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/answers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "answers"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{restrictedAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"questionnaireVersion\": {{questionnaireVersion}},\n  \"expectedProfileVersion\": {{restrictedProfileVersion}},\n  \"noticeVersion\": \"{{noticeVersion}}\",\n  \"answers\": {\"ageRange\": \"UNDER_18\", \"skinType\": \"{{skinTypeId}}\", \"sensitivity\": \"LOW\", \"concerns\": [\"NONE\"], \"goals\": [\"{{goalId}}\"], \"allergies\": {\"selection\": [\"NONE\"]}, \"routineComplexity\": \"COMPLETE\"}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Allow personal suggestions, under 18",
+          "id": "75980250-dfd1-53bc-92b0-8008028869cf",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('activity stays restricted', () => pm.expect(result.activity).to.equal('AGE_RESTRICTED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/privacy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "privacy"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{restrictedAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"granted\": true,\n  \"noticeVersion\": \"{{noticeVersion}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Home, under 18",
+          "id": "3a9179f5-0fbd-5669-80c7-1e68e087af57",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('general lists only', () => { pm.expect(result.activity).to.equal('AGE_RESTRICTED'); pm.expect(result.sections.some((s) => s.personalized)).to.equal(false); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/home",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "home"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{restrictedAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Older list, under 18",
+          "id": "a215c947-b9f8-5bdd-8b6b-752449ff6719",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('empty', () => pm.expect(result.items).to.be.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{restrictedAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Not interested, under 18",
+          "id": "fa789a40-cdec-5a15-81bf-73014ace7987",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 409', () => pm.expect(pm.response.code).to.be.oneOf([409]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is AGE_RESTRICTED', () => pm.expect(body.error.details.reason).to.equal('AGE_RESTRICTED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/feedback/{{productId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "feedback",
+                "{{productId}}"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{restrictedAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "A view is not stored, under 18",
+          "id": "60f829f3-7477-58a7-859d-62ac6d92044c",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 202', () => pm.expect(pm.response.code).to.be.oneOf([202]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('nothing stored', () => pm.expect(result.stored).to.equal(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "events"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{restrictedAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"events\": [\n    {\n      \"type\": \"PRODUCT_VIEW\",\n      \"productId\": \"{{productId}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "5. Withdraw and delete",
+      "id": "df9b0161-5bee-5d84-bf2a-97efc87758ed",
+      "description": "Run after folders 1 to 4. Leaves both test customers without skin data.",
+      "item": [
+        {
+          "name": "Withdraw the permission",
+          "id": "f87e69f1-ab97-5306-9a06-923484ffc989",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('declined', () => pm.expect(result.personalization.status).to.equal('DECLINED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/privacy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "privacy"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"granted\": false,\n  \"noticeVersion\": \"{{noticeVersion}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Home after withdrawal",
+          "id": "90839c43-ee37-5ada-986d-b37894a8ccef",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('off', () => { pm.expect(result.personalization).to.equal('OFF'); pm.expect(result.sections.some((s) => s.personalized)).to.equal(false); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/home",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "home"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Not interested without permission",
+          "id": "60fd84d1-ebff-51b3-85bf-6437b89cf7a4",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 409', () => pm.expect(pm.response.code).to.be.oneOf([409]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is PERSONALIZATION_NOT_ALLOWED', () => pm.expect(body.error.details.reason).to.equal('PERSONALIZATION_NOT_ALLOWED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/feedback/{{productId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "feedback",
+                "{{productId}}"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Routine without permission",
+          "id": "49efb4b6-3ad8-5eaf-8610-12aefc272820",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('says why', () => { pm.expect(result.outcome).to.equal('BLOCKED'); pm.expect(result.reasons[0].code).to.equal('PERSONALIZATION_NOT_ALLOWED'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete all skin data",
+          "id": "839c04c6-4fd1-5315-bd53-d99a7b049669",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/data",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "data"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete all skin data, second customer",
+          "id": "ac55c697-0384-5059-9691-6815c7ce2a46",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/data",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "data"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{restrictedAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Routine without a profile",
+          "id": "0e46cf72-3bd7-5f44-918d-fc82ea130479",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('says why', () => pm.expect(result.reasons[0].code).to.equal('NO_PROFILE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "6. Features off",
+      "id": "2ec888c7-897f-5cf4-91cb-acb558d95897",
+      "description": "Run only against a server where **both switches are off**: folder 0 first, then this one. This is how every server starts.",
+      "item": [
+        {
+          "name": "Features are off",
+          "id": "e56b8ac3-ab61-5c55-a3aa-eef7ad2fe24b",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('both off', () => pm.expect(result).to.eql({ skinRoutine: false, personalizedRecommendations: false }));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/features",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "features"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Routine while off",
+          "id": "5789188f-da11-5c15-b8b0-3f30eac3fd05",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is FEATURE_NOT_AVAILABLE', () => pm.expect(body.error.details.reason).to.equal('FEATURE_NOT_AVAILABLE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/routines/current",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines",
+                "current"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Make a routine while off",
+          "id": "56c15095-6175-5c93-97a0-eeaf9182763c",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is FEATURE_NOT_AVAILABLE', () => pm.expect(body.error.details.reason).to.equal('FEATURE_NOT_AVAILABLE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routines",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "routines"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Home while off",
+          "id": "5915dbb4-98bf-571d-8a43-288513e004d6",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));",
+                  "pm.test('general lists only', () => { pm.expect(result.personalization).to.equal('NOT_AVAILABLE'); pm.expect(result.sections.some((s) => s.personalized)).to.equal(false); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/home",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "home"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Event while off",
+          "id": "456d5cc7-1511-506c-8c7a-efbde38c580c",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is FEATURE_NOT_AVAILABLE', () => pm.expect(body.error.details.reason).to.equal('FEATURE_NOT_AVAILABLE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "events"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"events\": [\n    {\n      \"type\": \"PRODUCT_VIEW\",\n      \"productId\": \"00000000-0000-7000-8000-000000000000\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Not interested while off",
+          "id": "07fd6632-5dfa-554d-8e32-6d4dd46b03a5",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));",
+                  "const body = pm.response.json();",
+                  "pm.test('uses the error envelope', () => { pm.expect(body.success).to.equal(false); pm.expect(body.error.code).to.equal(body.code); });",
+                  "pm.test('reason is FEATURE_NOT_AVAILABLE', () => pm.expect(body.error.details.reason).to.equal('FEATURE_NOT_AVAILABLE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/feedback/00000000-0000-7000-8000-000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "feedback",
+                "00000000-0000-7000-8000-000000000000"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Profile while off",
+          "id": "9fbf4465-b78d-5db0-8fe6-e9164fc9dbd2",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/skin-profile/details",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "skin-profile",
+                "details"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete activity while off",
+          "id": "5631d0d0-12b2-57fd-877c-c3e1a0fee0b6",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "const result = body.data;",
+                  "pm.test('uses the envelope', () => pm.expect(body).to.include.keys('success', 'message', 'data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/recommendations/history",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "recommendations",
+                "history"
+              ]
+            },
+            "description": "Deleting always works.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

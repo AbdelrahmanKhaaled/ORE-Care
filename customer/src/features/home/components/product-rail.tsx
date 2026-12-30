@@ -9,7 +9,7 @@ import { ProductCard, ProductCardSkeleton } from "@/features/catalog/components/
 import { cn } from "@/lib/utils";
 import type { ProductListItem } from "@/types/catalog";
 
-const railClass =
+export const railClass =
   "scrollbar-none -mx-5 grid snap-x snap-mandatory scroll-px-5 md:scroll-px-0 auto-cols-[minmax(10.5rem,46%)] grid-flow-col gap-3 overflow-x-auto px-5 pb-2 sm:auto-cols-[minmax(13rem,40%)] sm:gap-5 md:mx-0 md:grid-flow-row md:auto-cols-auto md:grid-cols-3 md:overflow-visible md:px-0 lg:grid-cols-4";
 
 interface ProductRailProps {

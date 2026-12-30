@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { adminLogin, adminOrder, asAdmin, branchIds, customerLogin, dialog, openAdminOrder, openCustomerOrder, placeOrder, sendErpApproval, shot, submitStatusDialog } from "./helpers";
+import { adminLogin, adminOrder, approveInErp, asAdmin, branchIds, customerLogin, dialog, openAdminOrder, openCustomerOrder, placeOrder, shot, submitStatusDialog } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -30,13 +30,9 @@ test("b1. pickup order lifecycle (branch assigned in the UI) and branch details 
   await dialog(page).getByRole("button", { name: "OK" }).click();
   expect((await adminOrder(order.id)).status).toBe("CONFIRMED");
 
-  expect((await sendErpApproval(order)).status()).toBeLessThan(300);
+  await approveInErp(order); // moves a pickup order on as well
   await expect(page.getByText("Pending Approval", { exact: true })).toHaveCount(0, { timeout: 75_000 });
-  expect((await adminOrder(order.id)).status).toBe("CONFIRMED");
-
-  await page.getByRole("button", { name: "Start preparing" }).click();
-  await submitStatusDialog(page, "Start preparing", "We are preparing your items");
-  await expect.poll(async () => (await adminOrder(order.id)).status).toBe("PREPARING");
+  await expect(page.getByRole("button", { name: "Start preparing" })).toHaveCount(0);
   await page.getByRole("button", { name: "Ready for pickup" }).click();
   await submitStatusDialog(page, "Mark ready", "Ready at the cashier desk");
   await expect.poll(async () => (await adminOrder(order.id)).status).toBe("READY_FOR_PICKUP");

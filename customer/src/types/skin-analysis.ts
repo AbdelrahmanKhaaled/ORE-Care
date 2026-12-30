@@ -1,31 +1,40 @@
+import type { AnswerKey, AnswerStatus, CareNotice, IngredientOption } from "@/types/skin-profile";
+
 /** Backend `AiSessionStatus`. */
 export type SkinAnalysisStatus = "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
-
-/** Backend `AiMetricType`. */
-export type SkinMetric = "HYDRATION" | "BRIGHTNESS" | "PORES" | "SENSITIVITY" | "TEXTURE";
 
 export interface SkinAnalysisLabel {
   id: string;
   code: string;
-  name: string;
+  nameEn: string;
+  nameAr: string;
 }
 
-export interface SkinMetricScore {
-  metric: SkinMetric;
-  /** 0–100 */
-  score: number;
+/** What the customer told us, as stored with this analysis. Nothing in it is measured or inferred. */
+export interface SkinAssessment {
+  method: "QUESTIONNAIRE";
+  provenance: "QUESTIONNAIRE" | "EARLIER_FORM";
+  questionnaireVersion: number | null;
+  completion: { status: "INCOMPLETE" | "COMPLETE"; missing: AnswerKey[] };
+  carePath: "STANDARD" | "GENERAL_CARE";
+  skinType: { status: AnswerStatus; value: SkinAnalysisLabel | null };
+  sensitivity: { status: AnswerStatus; value: string | null };
+  concerns: { status: AnswerStatus; values: SkinAnalysisLabel[] };
+  goals: { status: AnswerStatus; values: SkinAnalysisLabel[] };
+  allergies: { status: AnswerStatus; ingredients: IngredientOption[]; hasUnlisted: boolean };
+  preferences: {
+    currentRoutine: string | null;
+    routineComplexity: string | null;
+    textures: string[] | null;
+    fragrance: string | null;
+    productPreference: string | null;
+  };
+  notices: CareNotice[];
 }
 
+/** The API also returns fields for older apps (`confidenceScore`, `metrics`, `summary`, …); this app only reads this one. */
 export interface SkinAnalysisResult {
-  skinType: SkinAnalysisLabel;
-  concerns: SkinAnalysisLabel[];
-  /** 0–1 */
-  confidenceScore: number;
-  metrics: SkinMetricScore[];
-  headlineGoal: string | null;
-  summary: string | null;
-  /** Always empty: product recommendations come from `GET /recommendations`. */
-  recommendations: [];
+  assessment: SkinAssessment;
 }
 
 /** `GET /skin-analysis` item. */
@@ -76,7 +85,7 @@ export interface RecommendedProduct {
 
 export interface Recommendation {
   product: RecommendedProduct;
-  /** 0–100 match score. */
+  /** Ranking value, not a measure of how well a product suits someone; never shown. */
   score: number;
   reasons: string[];
 }
@@ -84,6 +93,7 @@ export interface Recommendation {
 /** `GET /recommendations` */
 export interface RecommendationsPage {
   items: Recommendation[];
+  /** `skinAnalysis` is always false: analyses never influence the ranking. */
   basedOn: { skinProfile: boolean; skinAnalysis: boolean };
   pagination: { page: number; limit: number; total: number; totalPages: number };
 }

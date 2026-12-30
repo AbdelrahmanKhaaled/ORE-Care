@@ -41,6 +41,10 @@ export const envSchema = z
     /** true: POST /orders refuses requests without an Idempotency-Key header (enable once every client sends one). */
     ORDER_IDEMPOTENCY_REQUIRED: booleanFromString,
 
+    /** Customer features that wait for the owner's release. Anything but "true" keeps them off (see modules/features). */
+    SKIN_ROUTINE_ENABLED: booleanFromString,
+    PERSONALIZED_RECOMMENDATIONS_ENABLED: booleanFromString,
+
     UPLOADS_DIR: z.string().trim().min(1).default('uploads'),
     PUBLIC_BASE_URL: z
       .string()
@@ -48,7 +52,6 @@ export const envSchema = z
       .regex(/^https?:\/\/[^/\s]+$/, 'PUBLIC_BASE_URL must be an http(s) origin without a path or trailing slash')
       .optional(),
 
-    AI_PROVIDER: z.enum(['mock']).default('mock'),
     OTP_PROVIDER: z.enum(['mock', 'whatsapp_cloud']).default('mock'),
     MOCK_OTP_CODE: z
       .string()

@@ -63,6 +63,7 @@ export function ChipMultiSelect({
   error,
   emptyText = "No options available",
   max = 20,
+  countText = (count) => `${count} selected`,
 }: {
   label: string;
   options: Array<{ id: string; name: string }>;
@@ -72,6 +73,8 @@ export function ChipMultiSelect({
   error?: string;
   emptyText?: string;
   max?: number;
+  /** Wording of the selection counter, for screens in another language. */
+  countText?: (count: number) => string;
 }) {
   const selected = new Set(value);
 
@@ -88,7 +91,7 @@ export function ChipMultiSelect({
       <legend className="mb-2 flex w-full items-center justify-between text-xs font-semibold text-foreground">
         <span>{label}</span>
         {value.length > 0 ? (
-          <span className="text-[11px] font-medium text-muted-foreground">{value.length} selected</span>
+          <span className="text-[11px] font-medium text-muted-foreground">{countText(value.length)}</span>
         ) : null}
       </legend>
       {isLoading ? (
@@ -157,6 +160,8 @@ export function ToggleSwitch({
         id={id}
         type="button"
         role="switch"
+        // The thumb moves with physical offsets, so the control itself stays left-to-right inside right-to-left screens.
+        dir="ltr"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className={cn(

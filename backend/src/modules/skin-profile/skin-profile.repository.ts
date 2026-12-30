@@ -1,5 +1,8 @@
-import type { Prisma } from '../../generated/prisma/client.js';
+import { generateUuidV7 } from '../../common/utils/uuid.js';
+import { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaClient } from '../../database/prisma.js';
+
+import { answersSelect, SCRUB_QUESTIONNAIRE_ANSWERS, snapshotCreateData, type AnswersSnapshot } from './skin-answers.js';
 
 export type SkinProfileDbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -22,33 +25,41 @@ const activeOrder = [{ sortOrder: 'asc' }, { name: 'asc' }] as const;
 const skinProfileSelect = {
   id: true,
   userId: true,
+  version: true,
+  createdAt: true,
+  updatedAt: true,
+  // The account's date of birth decides the age band when it is known.
+  user: { select: { profile: { select: { dateOfBirth: true } } } },
+  currentResponse: {
+    select: { ...answersSelect, id: true, submittedAt: true, aiAnalysisSession: { select: { id: true } } },
+  },
+} satisfies Prisma.SkinProfileSelect;
+
+/** Option details only the older profile response shows. */
+const legacyProfileSelect = {
+  id: true,
   createdAt: true,
   updatedAt: true,
   currentResponse: {
     select: {
-      id: true,
-      skinTypeId: true,
       ageRange: true,
       productPreference: true,
       submittedAt: true,
       skinType: { select: optionSelect },
-      concerns: { select: { skinConcern: { select: { ...optionSelect, sortOrder: true } } } },
+      concerns: {
+        select: {
+          skinConcern: {
+            select: { ...optionSelect, sortOrder: true, canonical: { select: { ...optionSelect, sortOrder: true } } },
+          },
+        },
+      },
       goals: { select: { beautyGoal: { select: { ...goalSelect, sortOrder: true } } } },
     },
   },
 } satisfies Prisma.SkinProfileSelect;
 
 export type SkinProfileRecord = Prisma.SkinProfileGetPayload<{ select: typeof skinProfileSelect }>;
-
-export interface QuestionnaireResponseData {
-  id: string;
-  userId: string;
-  skinTypeId: string;
-  ageRange: Prisma.SkinQuestionnaireResponseUncheckedCreateInput['ageRange'];
-  productPreference: Prisma.SkinQuestionnaireResponseUncheckedCreateInput['productPreference'];
-  concernIds: string[];
-  beautyGoalIds: string[];
-}
+export type LegacySkinProfileRecord = Prisma.SkinProfileGetPayload<{ select: typeof legacyProfileSelect }>;
 
 /**
  * A skin profile points to its current `SkinQuestionnaireResponse`, which holds the
@@ -75,53 +86,79 @@ export class SkinProfileRepository {
     });
   }
 
+  async getLegacySkinProfile(userId: string): Promise<LegacySkinProfileRecord | null> {
+    return this.prisma.skinProfile.findUnique({ where: { userId }, select: legacyProfileSelect });
+  }
+
+  async getBirthDate(userId: string, db: SkinProfileDbClient = this.prisma): Promise<Date | null> {
+    const profile = await db.userProfile.findUnique({ where: { userId }, select: { dateOfBirth: true } });
+    return profile?.dateOfBirth ?? null;
+  }
+
   /**
-   * Stores a questionnaire response together with its concern and goal selections.
+   * Stores the answers as a new snapshot and makes it the profile's current one, creating the profile when needed.
+   * Must run inside a transaction that holds the customer lock.
    */
-  async createQuestionnaireResponse(
-    data: QuestionnaireResponseData,
-    db: SkinProfileDbClient = this.prisma,
-  ): Promise<{ id: string }> {
-    return db.skinQuestionnaireResponse.create({
-      data: {
-        id: data.id,
-        userId: data.userId,
-        skinTypeId: data.skinTypeId,
-        ageRange: data.ageRange,
-        productPreference: data.productPreference,
-        concerns: {
-          createMany: { data: data.concernIds.map((skinConcernId) => ({ skinConcernId })) },
-        },
-        goals: {
-          createMany: { data: data.beautyGoalIds.map((beautyGoalId) => ({ beautyGoalId })) },
-        },
-      },
+  async saveAnswers(userId: string, snapshot: AnswersSnapshot, exists: boolean, tx: Prisma.TransactionClient): Promise<void> {
+    const response = await tx.skinQuestionnaireResponse.create({
+      data: snapshotCreateData(generateUuidV7(), userId, snapshot),
       select: { id: true },
+    });
+    if (exists) {
+      await tx.skinProfile.update({
+        where: { userId },
+        data: { currentResponseId: response.id, version: { increment: 1 } },
+        select: { id: true },
+      });
+    } else {
+      await tx.skinProfile.create({ data: { id: generateUuidV7(), userId, currentResponseId: response.id }, select: { id: true } });
+    }
+  }
+
+  /**
+   * Removes the profile and the user's questionnaire history. Responses an analysis was run on stay, so deleting
+   * answers never deletes an analysis with them; what the older form never asked (allergies, budget, ...) and the
+   * products the customer owns are removed everywhere, because an older client cannot show or delete them.
+   */
+  async deleteSkinProfile(userId: string, tx: Prisma.TransactionClient): Promise<void> {
+    await tx.skinProfile.delete({ where: { userId }, select: { id: true } });
+    await tx.skinQuestionnaireResponse.deleteMany({ where: { userId, aiAnalysisSession: { is: null } } });
+    await tx.questionnaireResponseAllergy.deleteMany({ where: { response: { userId } } });
+    await tx.skinQuestionnaireResponse.updateMany({
+      where: { userId },
+      data: { ...SCRUB_QUESTIONNAIRE_ANSWERS, texturePreferences: Prisma.DbNull },
+    });
+    await tx.customerOwnedProduct.deleteMany({ where: { userId } });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Ingredients a customer can name as an allergy
+  // ---------------------------------------------------------------------------
+
+  async searchIngredients(search: string, take: number) {
+    return this.prisma.ingredient.findMany({
+      where: {
+        isActive: true,
+        OR: [{ nameEn: { contains: search } }, { nameAr: { contains: search } }, { aliases: { some: { name: { contains: search } } } }],
+      },
+      orderBy: [{ isAllergen: 'desc' }, { nameEn: 'asc' }],
+      take,
+      select: { id: true, nameEn: true, nameAr: true },
     });
   }
 
-  async createSkinProfile(
-    data: { id: string; userId: string; currentResponseId: string },
-    db: SkinProfileDbClient = this.prisma,
-  ): Promise<void> {
-    await db.skinProfile.create({ data, select: { id: true } });
+  async findActiveIngredientIds(ids: string[]): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.prisma.ingredient.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true } });
+    return rows.map((row) => row.id);
   }
 
-  async updateSkinProfile(
-    userId: string,
-    data: { currentResponseId: string },
-    db: SkinProfileDbClient = this.prisma,
-  ): Promise<void> {
-    await db.skinProfile.update({ where: { userId }, data, select: { id: true } });
-  }
-
-  /**
-   * Removes the profile and the user's questionnaire history. Responses an AI analysis
-   * was run on stay, so deleting answers never deletes an analysis with them.
-   */
-  async deleteSkinProfile(userId: string, db: SkinProfileDbClient = this.prisma): Promise<void> {
-    await db.skinProfile.delete({ where: { userId }, select: { id: true } });
-    await db.skinQuestionnaireResponse.deleteMany({ where: { userId, aiAnalysisSession: { is: null } } });
+  /** Codes of the given concerns or goals, to recognise options that are for adults only. */
+  async findOptionCodes(ids: string[], db: SkinProfileDbClient): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const args = { where: { id: { in: ids } }, select: { id: true, code: true } };
+    const [concerns, goals] = await Promise.all([db.skinConcern.findMany(args), db.beautyGoal.findMany(args)]);
+    return new Map([...concerns, ...goals].map((row) => [row.id, row.code]));
   }
 
   // ---------------------------------------------------------------------------
@@ -136,9 +173,10 @@ export class SkinProfileRepository {
     });
   }
 
+  /** Selectable concerns only: options merged into another one are still accepted, but no longer offered. */
   async getSkinConcerns() {
     return this.prisma.skinConcern.findMany({
-      where: { isActive: true },
+      where: { isActive: true, canonicalId: null },
       orderBy: [...activeOrder],
       select: optionSelect,
     });

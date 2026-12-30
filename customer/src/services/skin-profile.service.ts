@@ -1,30 +1,42 @@
 import { api, unwrap } from "@/services/api";
-import type { BeautyGoalOption, SkinOption, SkinProfile, SkinProfileInput, SkinProfileOptions, SkinProfileUpdate } from "@/types/skin-profile";
+import type {
+  CatalogProductRef,
+  IngredientOption,
+  OwnedProducts,
+  OwnedProductUsage,
+  Questionnaire,
+  SkinPrivacy,
+  SkinProfile,
+  SubmitAnswers,
+} from "@/types/skin-profile";
 
-/** `GET /skin-profile/skin-types`, `/concerns` and `/goals`: the active choices, in the backend's order. */
-export async function getSkinProfileOptions(): Promise<SkinProfileOptions> {
-  const [skinTypes, concerns, goals] = await Promise.all([
-    api.get("/skin-profile/skin-types").then((response) => unwrap<SkinOption[]>(response.data)),
-    api.get("/skin-profile/concerns").then((response) => unwrap<SkinOption[]>(response.data)),
-    api.get("/skin-profile/goals").then((response) => unwrap<BeautyGoalOption[]>(response.data)),
-  ]);
-  return { skinTypes, concerns, goals };
+const BASE = "/skin-profile";
+const get = async <T>(path: string, params?: object) => unwrap<T>((await api.get(`${BASE}${path}`, { params })).data);
+
+export const getQuestionnaire = () => get<Questionnaire>("/questionnaire");
+export const searchIngredients = async (search: string) => (await get<{ items: IngredientOption[] }>("/ingredients", { search })).items;
+export const getSkinProfile = () => get<SkinProfile>("/details");
+export const getOwnedProducts = () => get<OwnedProducts>("/owned-products");
+export const getOwnedProductSuggestions = async () => (await get<{ items: CatalogProductRef[] }>("/owned-products/suggestions")).items;
+export const getSkinPrivacy = () => get<SkinPrivacy>("/privacy");
+
+export async function submitAnswers(input: SubmitAnswers): Promise<SkinProfile> {
+  return unwrap<SkinProfile>((await api.put(`${BASE}/answers`, input)).data);
 }
 
-/** `GET /skin-profile` */
-export async function getSkinProfile(): Promise<SkinProfile> {
-  const response = await api.get("/skin-profile");
-  return unwrap<SkinProfile>(response.data);
+export async function saveOwnedProduct(productId: string, usage: OwnedProductUsage): Promise<OwnedProducts> {
+  return unwrap<OwnedProducts>((await api.put(`${BASE}/owned-products/${encodeURIComponent(productId)}`, { usage })).data);
 }
 
-/** `POST /skin-profile`: the first save. */
-export async function createSkinProfile(input: SkinProfileInput): Promise<SkinProfile> {
-  const response = await api.post("/skin-profile", input);
-  return unwrap<SkinProfile>(response.data);
+export async function removeOwnedProduct(productId: string): Promise<OwnedProducts> {
+  return unwrap<OwnedProducts>((await api.delete(`${BASE}/owned-products/${encodeURIComponent(productId)}`)).data);
 }
 
-/** `PATCH /skin-profile`: only the answers that changed. */
-export async function updateSkinProfile(input: SkinProfileUpdate): Promise<SkinProfile> {
-  const response = await api.patch("/skin-profile", input);
-  return unwrap<SkinProfile>(response.data);
+export async function setPersonalization(granted: boolean, noticeVersion: string): Promise<SkinPrivacy> {
+  return unwrap<SkinPrivacy>((await api.put(`${BASE}/privacy`, { granted, noticeVersion })).data);
+}
+
+/** Deletes answers, history, assessments and owned products. */
+export async function deleteSkinData(): Promise<void> {
+  await api.delete(`${BASE}/data`);
 }

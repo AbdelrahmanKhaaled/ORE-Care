@@ -218,6 +218,22 @@ describe("session lifecycle", () => {
     expect(useAuthStore.getState().status).toBe("anonymous");
   });
 
+  it.each([
+    ["no session", () => new Response(null, { status: 204 })],
+    ["a rejected session", () => jsonResponse({ success: false, message: "Unauthorized" }, 401)],
+    ["an unreachable API", () => jsonResponse({ success: false, code: "NETWORK_ERROR" }, 503)],
+  ])("keeps a customer who signed in before the first check answered with %s", async (_, answer) => {
+    let release = () => undefined as void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { release = () => resolve(answer()); })));
+    const restoring = bootstrapSession();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    const { user } = sessionBody("new-token").data;
+    useAuthStore.getState().setSession(user, "new-token");
+    release();
+    await restoring;
+    expect(useAuthStore.getState()).toMatchObject({ status: "authenticated", accessToken: "new-token" });
+  });
+
   it("treats a 403 (staff account) as a guest", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ success: false, message: "Forbidden" }, 403)));
     await bootstrapSession();
@@ -267,8 +283,46 @@ describe("session lifecycle", () => {
 
     await endSession();
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", { method: "POST", keepalive: true });
     expect(useAuthStore.getState()).toMatchObject({ status: "anonymous", accessToken: null });
+  });
+
+  it("lets a renewal finish when the page is left", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(sessionBody("token")));
+    vi.stubGlobal("fetch", fetchMock);
+    await bootstrapSession();
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/session", { method: "GET", cache: "no-store", keepalive: true });
+  });
+
+  it.each([
+    ["the first check", bootstrapSession],
+    ["a renewal", refreshAccessToken],
+  ])("stays signed out when the answer to %s arrives after signing out", async (_, renew) => {
+    let answer: (response: Response) => void = () => undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string) =>
+      url.endsWith("/logout") ? Promise.resolve(jsonResponse({ success: true })) : new Promise<Response>((resolve) => (answer = resolve)),
+    ));
+    const renewing = renew();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    await endSession();
+    answer(jsonResponse(sessionBody("late-token")));
+    await renewing;
+
+    expect(useAuthStore.getState()).toMatchObject({ status: "anonymous", accessToken: null });
+  });
+
+  it("keeps the session when the page aborts a request or a renewal", async () => {
+    useAuthStore.setState({ status: "authenticated", user: customerUser, accessToken: "token" });
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new DOMException("The operation was aborted.", "AbortError");
+    }));
+    const aborted = new AbortController();
+    aborted.abort();
+
+    await expect(api.get("/orders", { signal: aborted.signal })).rejects.toBeInstanceOf(ApiError);
+    await expect(refreshAccessToken()).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+
+    expect(useAuthStore.getState()).toMatchObject({ status: "authenticated", accessToken: "token" });
   });
 });
 

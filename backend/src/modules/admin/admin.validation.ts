@@ -7,6 +7,7 @@ import {
   UserRole,
   UserStatus,
 } from '../../generated/prisma/enums.js';
+import { intelligenceListFilters } from '../product-intelligence/product-intelligence.validation.js';
 import { ADMIN_CANCEL_REASON_CODES } from '../orders/orders.cancellation.js';
 
 export { adminOrderListQuerySchema, type AdminOrderListQueryInput } from '../orders/orders.validation.js';
@@ -76,6 +77,7 @@ export const productListQuerySchema = z.object({
   status: z.enum(enumValues(ProductStatus)).optional(),
   brandId: uuid('Brand ID').optional(),
   categoryId: uuid('Category ID').optional(),
+  ...intelligenceListFilters,
   includeDeleted: booleanQuery('includeDeleted').default(false),
 });
 

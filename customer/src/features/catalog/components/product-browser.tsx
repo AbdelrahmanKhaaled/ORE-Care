@@ -23,6 +23,7 @@ import {
   type ProductScope,
 } from "@/features/catalog/lib/product-filters";
 import { formatCount } from "@/lib/format";
+import { markOpenedFromSearch } from "@/features/recommendations/lib/events";
 import { cn } from "@/lib/utils";
 
 interface ProductBrowserProps {
@@ -161,7 +162,7 @@ export function ProductBrowser({
             aria-busy={products.isPlaceholderData || undefined}
             className={cn("transition-opacity duration-200", products.isPlaceholderData && "pointer-events-none opacity-60")}
           >
-            <ProductGrid products={data.items} eagerCount={4} />
+            <ProductGrid products={data.items} eagerCount={4} onOpen={query.search ? (product) => markOpenedFromSearch(product.slug) : undefined} />
           </div>
         )}
 

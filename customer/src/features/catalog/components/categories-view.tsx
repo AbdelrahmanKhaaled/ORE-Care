@@ -19,7 +19,7 @@ const CATEGORY_PROMISES = [
   {
     icon: BadgeCheck,
     title: "Verified Brands Only",
-    description: "Direct partnerships with global dermatology labs",
+    description: "Sourced from official partners",
   },
   {
     icon: PackageCheck,
@@ -59,7 +59,7 @@ export function CategoriesView() {
             Find what your <span className="text-brand-gradient italic">skin</span> needs.
           </>
         }
-        description="100% authentic beauty products, only from trusted global brands. Discover dermatologist-backed essentials organized by category."
+        description="100% authentic beauty products, only from trusted global brands. Discover essentials organized by category."
         aside={
           <div className="relative rounded-3xl border border-white/80 bg-white/90 p-5 sm:p-6 shadow-soft backdrop-blur-md transition-transform hover:-translate-y-0.5">
             <div className="flex items-center justify-between border-b border-line/60 pb-3.5">

@@ -12,7 +12,7 @@ Extends the existing `UserRole` enum. Roles are not dynamic.
 
 ## Catalog
 
-Seeded by `prisma/seeds/permissions.seed.ts` (idempotent upsert by `code`). Modules: Dashboard, Users, Products, Categories, Brands, Orders, Inventory, Reviews, Analytics, Notifications, Audit.
+Seeded by `prisma/seeds/permissions.seed.ts` (idempotent upsert by `code`). Modules: Dashboard, Users, Products, Categories, Brands, Orders, Inventory, Reviews, Analytics, Notifications, Audit, Skin Profiles.
 
 Clients send permission **codes**. The API resolves them to ids. Unknown codes are rejected with `422`.
 
@@ -33,3 +33,14 @@ All paths are also available under `/api/v1`.
 Sensitive admin writes call `AuditService.log()` after the business operation succeeds: product create/update/delete, category create/update/delete, order status change, user status change, stock adjustment, review moderation, admin creation, and permission replacement.
 
 `AdminAuditLog.adminId` is stored in the existing `actor_user_id` column. Admin login still writes `ADMIN_LOGIN` into `changes`. Newer actions use `oldValue` and `newValue`.
+
+## Skin data
+
+| Code | Allows |
+| --- | --- |
+| `SKIN_QUESTIONNAIRE_MANAGE` | Edit and publish the skin questionnaire |
+| `SKIN_PROFILES_VIEW` | Read a customer's skin answers |
+| `ROUTINE_TEMPLATE_PUBLISH` | Publish a routine structure. `PRODUCT_INTELLIGENCE_APPROVE` still allows it too |
+| `SKIN_OPERATIONS_MANAGE` | Refresh recommendation totals and retry failed background tasks. `SETTINGS_UPDATE` still allows it too |
+
+None is granted automatically. Opening a customer's answers writes `SKIN_PROFILE_VIEWED` **before** the data is returned, without any answer in the record; if the record cannot be written, the request fails.

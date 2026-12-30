@@ -3,22 +3,16 @@ import { Check, Sparkles } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 
 const BENEFITS = [
-  "AI skin analysis in three quick steps",
-  "Routines matched to your skin type and concerns",
+  "A skin profile built from your own answers",
+  "Product suggestions, if you want them",
   "Authentic brands, delivered or ready for pickup",
 ];
 
-const METRICS = [
-  { label: "Hydration", value: 82 },
-  { label: "Brightness", value: 68 },
-  { label: "Pores", value: 74 },
-  { label: "Sensitivity", value: 41 },
-  { label: "Texture", value: 77 },
-];
+const PROFILE_STEPS = ["Your skin type", "Your concerns", "Your goals", "Products that match"];
 
 /**
  * Desktop brand panel for the sign-in pages. It combines the splash wash, the intro checklist
- * and the "Analyzing your skin profile" metric card from the app into one composition.
+ * and the steps of the skin profile into one composition.
  */
 export function AuthShowcase() {
   return (
@@ -48,18 +42,13 @@ export function AuthShowcase() {
         <div className="w-64 rounded-panel border border-white/70 bg-white/75 p-5 shadow-float backdrop-blur-xl">
           <div className="mb-4 flex items-center gap-2 text-xs font-bold tracking-[0.14em] text-brand-700 uppercase">
             <Sparkles className="size-4" />
-            AI skin report
+            Your skin profile
           </div>
           <ul className="flex flex-col gap-3">
-            {METRICS.map((metric) => (
-              <li key={metric.label} className="flex flex-col gap-1.5">
-                <div className="flex justify-between text-xs font-semibold text-ink-soft">
-                  <span>{metric.label}</span>
-                  <span className="text-brand-600">{metric.value}%</span>
-                </div>
-                <div className="h-1.5 rounded-full bg-brand-100">
-                  <div className="h-full rounded-full bg-brand-gradient" style={{ width: `${metric.value}%` }} />
-                </div>
+            {PROFILE_STEPS.map((step, index) => (
+              <li key={step} className="flex items-center gap-2.5 text-xs font-semibold text-ink-soft">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-brand-600">{index + 1}</span>
+                {step}
               </li>
             ))}
           </ul>

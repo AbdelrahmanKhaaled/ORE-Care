@@ -7,6 +7,8 @@ export interface AuditLogListQuery {
   /** Action, module, entity, actor name or email. */
   search?: string;
   module?: string;
+  /** Everything about one part of the dashboard. */
+  area?: "SKIN_INTELLIGENCE";
   action?: string;
   /** Acting admin id. */
   actor?: string;

@@ -18,9 +18,9 @@ import { ProductGallery, ProductGallerySkeleton } from "@/features/product/compo
 import { ProductReviews } from "@/features/product/components/product-reviews";
 import { ProductSummary } from "@/features/product/components/product-summary";
 import { PurchasePanel } from "@/features/product/components/purchase-panel";
-import { RelatedProducts } from "@/features/product/components/related-products";
 import { SkinTargets } from "@/features/product/components/skin-targets";
 import { isPurchasable, orderedImages } from "@/features/product/lib/product-detail";
+import { ProductRecommendations } from "@/features/recommendations/components/sections";
 import type { ProductDetail } from "@/types/catalog";
 
 /** Product Details: gallery, summary, stock and Add to Cart, details and related products. */
@@ -113,7 +113,7 @@ function ProductDetailContent({ product }: { product: ProductDetail }) {
 
       <ProductDetailsSections product={product} />
       <ProductReviews product={product} />
-      <RelatedProducts product={product} />
+      <ProductRecommendations product={product} />
     </div>
   );
 }

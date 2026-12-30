@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Gift,
   Heart,
+  ListChecks,
   LogOut,
   Mail,
   MapPin,
@@ -12,6 +13,7 @@ import {
   Phone,
   ScanFace,
   Sparkles,
+  WandSparkles,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -30,11 +32,15 @@ import { LOYALTY_PATH } from "@/features/loyalty/lib/loyalty";
 import { useUnreadNotificationCount } from "@/features/notifications/hooks/use-notifications";
 import { NOTIFICATIONS_PATH } from "@/features/notifications/lib/notifications";
 import { ORDERS_PATH } from "@/features/orders/lib/orders";
+import { useFeatures } from "@/features/recommendations/hooks/use-recommendations";
+import { RECOMMENDATIONS_PATH } from "@/features/recommendations/lib/recommendations";
 import { SKIN_ANALYSIS_PATH } from "@/features/skin-analysis/lib/skin-analysis";
 import { SKIN_PROFILE_PATH } from "@/features/skin-profile/lib/skin-profile";
+import { ROUTINE_PATH } from "@/features/skin-routine/lib/routine";
 import { firstNameOf, formatCount, formatMemberSince } from "@/lib/format";
 import { formatPhoneForDisplay } from "@/lib/phone";
 import { cn } from "@/lib/utils";
+import type { Features } from "@/types/recommendations";
 
 interface Shortcut {
   icon: LucideIcon;
@@ -42,6 +48,8 @@ interface Shortcut {
   description: string;
   /** Absent until the area ships in a later phase; shown as "Soon". */
   href?: string;
+  /** Shown only once this feature has been released to customers. */
+  feature?: keyof Features;
 }
 
 /** Account areas from the app's Profile screen. */
@@ -50,8 +58,10 @@ const SHORTCUTS: Shortcut[] = [
   { icon: Gift, title: "Loyalty points", description: "Your points balance and history", href: LOYALTY_PATH },
   { icon: Heart, title: "Wishlist", description: "Products you've saved for later", href: WISHLIST_PATH },
   { icon: MapPin, title: "Addresses", description: "Your saved delivery addresses", href: ADDRESSES_PATH },
-  { icon: Sparkles, title: "Skin profile", description: "Your skin type, goals and concerns", href: SKIN_PROFILE_PATH },
-  { icon: ScanFace, title: "AI skin analysis", description: "Your skin report and matching products", href: SKIN_ANALYSIS_PATH },
+  { icon: Sparkles, title: "Skin Profile", description: "Your skin type, goals and concerns", href: SKIN_PROFILE_PATH },
+  { icon: ScanFace, title: "Skin Analysis", description: "A summary of your answers and matching products", href: SKIN_ANALYSIS_PATH },
+  { icon: ListChecks, title: "My Skin Routine", description: "Morning and evening steps from your answers", href: ROUTINE_PATH, feature: "skinRoutine" },
+  { icon: WandSparkles, title: "Suggestions for you", description: "Products picked for you, and your viewing history", href: RECOMMENDATIONS_PATH, feature: "personalizedRecommendations" },
   { icon: Bell, title: "Notifications", description: "Order updates and beauty offers", href: NOTIFICATIONS_PATH },
 ];
 
@@ -59,6 +69,7 @@ export function AccountOverview() {
   const profile = useProfile();
   const unreadNotifications = useUnreadNotificationCount();
   const { logout, pending } = useLogout();
+  const features = useFeatures();
 
   if (profile.isPending) return <AccountOverviewSkeleton />;
 
@@ -117,7 +128,7 @@ export function AccountOverview() {
             <p className="text-sm text-muted">Everything about your orders, skin and preferences, in one place.</p>
           </div>
           <ul className="grid gap-4 sm:grid-cols-2">
-            {SHORTCUTS.map(({ icon: Icon, title, description, href }) => {
+            {SHORTCUTS.filter(({ feature }) => !feature || features.data?.[feature]).map(({ icon: Icon, title, description, href }) => {
               const unread = href === NOTIFICATIONS_PATH ? (unreadNotifications.data ?? 0) : 0;
               const body = (
                 <>

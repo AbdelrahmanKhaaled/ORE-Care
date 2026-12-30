@@ -1,5 +1,3 @@
-import type { AiMetricType } from '../../generated/prisma/enums.js';
-
 // -----------------------------------------------------------------------------
 // Engine contract (rule-based today, replaceable by an AI provider later)
 // -----------------------------------------------------------------------------
@@ -11,15 +9,10 @@ export interface SkinLabel {
 }
 
 export interface RecommendationSkinProfile {
-  skinType: SkinLabel;
-  concerns: SkinLabel[];
-  goals: SkinLabel[];
-}
-
-export interface RecommendationAnalysis {
+  /** Null when the customer is not sure or has not answered; the skin type is then left out of the ranking. */
   skinType: SkinLabel | null;
   concerns: SkinLabel[];
-  metrics: Array<{ metric: AiMetricType; score: number }>;
+  goals: SkinLabel[];
 }
 
 export interface RecommendationCandidate {
@@ -35,7 +28,6 @@ export interface RecommendationCandidate {
 
 export interface RecommendationEngineInput {
   profile: RecommendationSkinProfile;
-  analysis: RecommendationAnalysis | null;
   products: RecommendationCandidate[];
 }
 
@@ -50,12 +42,13 @@ export interface RecommendationProvider {
   generate(input: RecommendationEngineInput): RankedRecommendation[] | Promise<RankedRecommendation[]>;
 }
 
-/** Catalog ids/codes a candidate product must relate to at least one of. */
+/** Catalog ids a candidate product must relate to at least one of. */
 export interface CandidateTargets {
   skinTypeIds: string[];
   concernIds: string[];
   goalIds: string[];
-  goalCodes: string[];
+  /** Products recorded as containing (or possibly containing) one of these are left out. */
+  allergenIds: string[];
 }
 
 // -----------------------------------------------------------------------------
@@ -101,6 +94,7 @@ export interface RecommendationsResponse {
   items: RecommendationItem[];
   basedOn: {
     skinProfile: boolean;
+    /** Always false: kept for existing clients. Skin analysis results never influence the ranking. */
     skinAnalysis: boolean;
   };
   pagination: {

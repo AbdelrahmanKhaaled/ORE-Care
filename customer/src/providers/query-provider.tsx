@@ -3,6 +3,7 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { clearSkinProgress } from "@/features/skin-profile/lib/questionnaire";
 import { queryKeys } from "@/lib/query-keys";
 import { endSession } from "@/services/api";
 import { useAuthStore } from "@/stores/auth.store";
@@ -52,6 +53,7 @@ export function QueryProvider({ children }: { children: ReactNode }) {
       useAuthStore.subscribe((state, previous) => {
         if (state.status === "anonymous" && previous.status !== "anonymous") {
           client.removeQueries({ queryKey: queryKeys.customer.all });
+          clearSkinProgress();
         }
       }),
     [client],

@@ -27,19 +27,36 @@ export const queryKeys = {
     /** Under `orders()` so an order status event refreshes it too. */
     orderRefunds: (id: string) => ["customer", "orders", "refunds", id] as const,
     skinProfile: () => ["customer", "skin-profile"] as const,
+    ownedProducts: () => ["customer", "owned-products"] as const,
+    ownedProductSuggestions: () => ["customer", "owned-products", "suggestions"] as const,
+    skinPrivacy: () => ["customer", "skin-privacy"] as const,
     /** Prefix of every analysis list and detail key. */
     skinAnalyses: () => ["customer", "skin-analysis"] as const,
     skinAnalysisList: () => ["customer", "skin-analysis", "list"] as const,
     skinAnalysis: (id: string) => ["customer", "skin-analysis", "detail", id] as const,
+    /** Prefix of every list of recommendations, for guests too: signing in or out asks again. */
     recommendations: () => ["customer", "recommendations"] as const,
+    homeSections: (viewer: string | null) => ["customer", "recommendations", "home", viewer] as const,
+    productSections: (viewer: string | null, productId: string) => ["customer", "recommendations", "product", viewer, productId] as const,
+    section: (viewer: string | null, section: string) => ["customer", "recommendations", "section", viewer, section] as const,
+    /** Prefix of every routine key; each depends on the answers, owned products and privacy choice. */
+    routines: () => ["customer", "routines"] as const,
+    routine: () => ["customer", "routines", "current"] as const,
+    routineList: () => ["customer", "routines", "list"] as const,
+    routineDetails: () => ["customer", "routines", "detail"] as const,
+    routineById: (id: string) => ["customer", "routines", "detail", id] as const,
+    routineAlternatives: (id: string, stepId: string) => ["customer", "routines", "alternatives", id, stepId] as const,
     /** Prefix of every notification list and the unread count. */
     notifications: () => ["customer", "notifications"] as const,
     notificationLists: () => ["customer", "notifications", "list"] as const,
     notificationList: (filter: NotificationFilter, page: number) => ["customer", "notifications", "list", filter, page] as const,
     unreadNotifications: () => ["customer", "notifications", "unread-count"] as const,
   },
-  /** Skin types, concerns and goals customers choose from. */
-  skinProfileOptions: () => ["skin-profile", "options"] as const,
+  /** Which optional features have been released. */
+  features: () => ["features"] as const,
+  /** The published skin questionnaire. */
+  skinQuestionnaire: () => ["skin-questionnaire"] as const,
+  ingredientSearch: (search: string) => ["skin-questionnaire", "ingredients", search] as const,
   /** Public catalog data, shared by guests and customers. */
   catalog: {
     all: ["catalog"] as const,

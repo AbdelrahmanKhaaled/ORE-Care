@@ -16,7 +16,7 @@ import {
   Truck,
 } from "lucide-react";
 
-import { AI_ANALYSIS_HREF, SKIN_QUIZ_HREF } from "@/config/navigation";
+import { SKIN_ANALYSIS_HREF, SKIN_QUIZ_HREF } from "@/config/navigation";
 import type { BannerHighlightIcon, HomeBanner } from "@/types/banner";
 
 export const HIGHLIGHT_ICONS: Record<BannerHighlightIcon, LucideIcon> = {
@@ -39,20 +39,21 @@ export const HIGHLIGHT_ICONS: Record<BannerHighlightIcon, LucideIcon> = {
 /** Shown until the first banner is published from the dashboard, or when the API is unreachable. */
 export const DEFAULT_HOME_BANNER: HomeBanner = {
   id: "default-hero",
-  subheading: "Beauty powered by AI",
-  heading: "Your Personal\nAI Beauty Assistant",
+  subheading: "Skincare that starts with you",
+  heading: "Your Personal\nSkin Profile",
   description:
-    "Get to know your skin. Discover the right products. Build a routine that works for you — with the power of AI, expert insights, and trusted beauty brands.",
-  imageUrl: "/images/hero-girl.png",
+    "Answer a few questions about your skin, keep your answers in one place, and find products from trusted beauty brands.",
+  // Needs a cut-out photo; the ones in public/images show a face scan the store does not offer.
+  imageUrl: null,
   highlights: [
-    { icon: "scan-face", title: "AI Skin Analysis", text: "Get personalized recommendations" },
+    { icon: "scan-face", title: "Skin Analysis", text: "A summary of your own answers" },
     { icon: "leaf", title: "Curated Products", text: "Premium skincare & beauty essentials" },
     { icon: "heart", title: "Track Your Favorites", text: "Save products to your wishlist" },
     { icon: "truck", title: "Fast & Reliable Delivery", text: "Beauty at your doorstep" },
   ],
   ctaLabel: "Start Your Beauty Journey",
-  ctaUrl: AI_ANALYSIS_HREF,
-  secondaryCtaLabel: "Take a Skin Quiz",
+  ctaUrl: SKIN_ANALYSIS_HREF,
+  secondaryCtaLabel: "Build Your Skin Profile",
   secondaryCtaUrl: SKIN_QUIZ_HREF,
 };
 

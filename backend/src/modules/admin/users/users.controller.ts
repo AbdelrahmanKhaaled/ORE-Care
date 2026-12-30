@@ -21,6 +21,11 @@ export class AdminUsersController {
     sendSuccess(res, result, 'User retrieved successfully', 200);
   };
 
+  getSkinProfile = async (req: Request, res: Response): Promise<void> => {
+    const { id } = getValidated<IdParamInput>(req, 'params');
+    sendSuccess(res, await this.usersService.getSkinProfile(id, requestAudit(req)), 'Skin profile retrieved successfully', 200);
+  };
+
   updateStatus = async (req: Request, res: Response): Promise<void> => {
     const { id } = getValidated<IdParamInput>(req, 'params');
     const body = getValidated<UserStatusBodyInput>(req, 'body');

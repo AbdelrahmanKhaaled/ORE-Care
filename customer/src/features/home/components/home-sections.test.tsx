@@ -127,7 +127,7 @@ describe("HomeOffer", () => {
     catalog.listProducts.mockResolvedValue(page([spotlight[0]!]));
     renderWithClient(<HomeOffer />);
 
-    expect(await screen.findByText(/Dermatologist-trusted skincare/)).toBeTruthy();
+    expect(await screen.findByText(/Authentic skincare/)).toBeTruthy();
     expect(screen.queryByText(/Up to/)).toBeNull();
   });
 });
@@ -180,5 +180,12 @@ describe("HomeRoutine", () => {
     expect(screen.getByRole("tab", { name: "Evening Routine" }).getAttribute("aria-selected")).toBe("true");
     expect(within(screen.getByRole("tabpanel")).getByText("Night Moisturizer")).toBeTruthy();
     expect(steps()[1]!.getAttribute("href")).toBe("/search?search=treatment");
+  });
+
+  it("claims no analysis and shows no invented profile; it links to building one", () => {
+    renderWithClient(<HomeRoutine />);
+
+    expect(screen.queryByText(/skin analysis|personalized for you|just for your skin|combination skin|acne concern/i)).toBeNull();
+    expect(screen.getByRole("link", { name: "Build your skin profile" }).getAttribute("href")).toBe("/account/skin-profile");
   });
 });

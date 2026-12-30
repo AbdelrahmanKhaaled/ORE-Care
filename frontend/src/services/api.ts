@@ -53,8 +53,10 @@ api.interceptors.response.use(
  */
 export async function refreshAccessToken(): Promise<string | null> {
   if (!refreshInFlight) {
+    const startedAt = signOuts;
     refreshInFlight = restoreSession()
       .then((session) => {
+        if (startedAt !== signOuts) return null;
         if (!session) {
           useAuthStore.getState().clearSession();
           return null;
@@ -81,8 +83,10 @@ export async function bootstrapSession(): Promise<void> {
   const store = useAuthStore.getState();
   if (store.status === "unavailable") store.markRestoring();
 
+  const startedAt = signOuts;
   try {
     const session = await restoreSession();
+    if (startedAt !== signOuts) return;
     if (session) store.setSession(session.user, session.accessToken);
     else store.clearSession();
   } catch (error) {
@@ -92,11 +96,14 @@ export async function bootstrapSession(): Promise<void> {
 }
 
 let endSessionInFlight: Promise<void> | null = null;
+/** Counts sign-outs, so a renewal that was already on its way cannot sign the user in again. */
+let signOuts = 0;
 
 /** Ends the session everywhere: clears the refresh cookie first so the route proxy lets `/login` render. */
 export function endSession(): Promise<void> {
   if (!endSessionInFlight) {
-    endSessionInFlight = fetch("/api/auth/logout", { method: "POST" })
+    signOuts += 1;
+    endSessionInFlight = fetch("/api/auth/logout", { method: "POST", keepalive: true })
       .then(() => undefined, () => undefined)
       .finally(() => {
         useAuthStore.getState().clearSession();
@@ -123,7 +130,8 @@ export function restoreSession(): Promise<LoginResult | null> {
 }
 
 async function fetchSession(): Promise<LoginResult | null> {
-  const response = await fetch("/api/auth/session", { method: "GET", cache: "no-store" });
+  // The renewal replaces the cookie, so it has to finish even when the page is left.
+  const response = await fetch("/api/auth/session", { method: "GET", cache: "no-store", keepalive: true });
   if (response.status === 204 || response.status === 401) return null;
 
   const body: unknown = await response.json().catch(() => null);

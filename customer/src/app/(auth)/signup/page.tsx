@@ -14,7 +14,7 @@ export default function SignupPage() {
     <AuthCard
       eyebrow="Join ORÈ CARE"
       title="Create your account"
-      description="Personalised routines, AI skin analysis and faster checkout start here."
+      description="Your skin profile, wishlist and faster checkout start here."
       footer={
         <>
           Already have an account? <AuthSwitchLink href="/login">Sign in</AuthSwitchLink>

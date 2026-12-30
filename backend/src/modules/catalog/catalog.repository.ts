@@ -176,6 +176,11 @@ export class CatalogRepository {
     }) as Promise<BrandWithRelations | null>;
   }
 
+  async getProductsByIds(ids: string[]): Promise<ProductWithRelations[]> {
+    if (ids.length === 0) return [];
+    return this.prisma.product.findMany({ where: { ...visibleProductWhere, id: { in: ids } }, include: productListInclude }) as unknown as Promise<ProductWithRelations[]>;
+  }
+
   /**
    * Retrieves paginated products matching search and filtering criteria.
    */
@@ -312,7 +317,8 @@ export class CatalogRepository {
           select: { skinType: { select: targetLabelSelect } },
         },
         skinConcerns: {
-          where: { skinConcern: { isActive: true } },
+          // Merged concerns are represented by their canonical option, which every such product also carries.
+          where: { skinConcern: { isActive: true, canonicalId: null } },
           select: { skinConcern: { select: targetLabelSelect } },
         },
         beautyGoals: {

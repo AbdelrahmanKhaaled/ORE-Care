@@ -5,6 +5,7 @@ import { CategoryNavLinks } from "@/components/layout/category-nav-links";
 import { NavItem } from "@/components/layout/nav-item";
 import { NewsletterForm } from "@/components/layout/newsletter-form";
 import { FOOTER_COLUMNS, FOOTER_SHOP_LINKS, type NavLink } from "@/config/navigation";
+import { IfReleased } from "@/features/recommendations/components/feature-link";
 
 const linkClass = "text-sm font-medium text-ink-soft transition-colors hover:text-brand-700";
 const headingClass = "text-sm font-bold text-ink";
@@ -35,11 +36,14 @@ function FooterColumn({ title, links }: { title: string; links: NavLink[] }) {
     <nav aria-label={title} className="flex flex-col gap-4">
       <h2 className={headingClass}>{title}</h2>
       <ul className="flex flex-col gap-2.5">
-        {links.map((link) => (
-          <li key={link.label}>
-            <NavItem link={link} className={linkClass} />
-          </li>
-        ))}
+        {links.map((link) => {
+          const item = (
+            <li key={link.label}>
+              <NavItem link={link} className={linkClass} />
+            </li>
+          );
+          return link.feature ? <IfReleased key={link.label} feature={link.feature}>{item}</IfReleased> : item;
+        })}
       </ul>
     </nav>
   );
@@ -53,7 +57,7 @@ export function SiteFooter() {
           <div className="col-span-2 flex flex-col gap-4 sm:col-span-4 lg:col-span-1">
             <Logo size="lg" href="/" />
             <p className="max-w-xs text-sm leading-relaxed text-muted">
-              Your AI-powered beauty destination for authentic skincare, personalized routines and expert care.
+              Your beauty destination for authentic skincare, home delivery and branch pickup.
             </p>
             <ul aria-label="Social media (coming soon)" className="flex gap-2">
               {SOCIALS.map((social) => (

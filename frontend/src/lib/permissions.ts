@@ -13,6 +13,20 @@ export const PERMISSION_CODES = {
   "dashboard.view": "DASHBOARD_VIEW",
   "products.view": "PRODUCTS_VIEW",
   "products.update": "PRODUCTS_UPDATE",
+  // Approving puts skin, usage and compatibility data into force; editing it only needs products.update.
+  "products.approve_intelligence": "PRODUCT_INTELLIGENCE_APPROVE",
+  // Skin Intelligence has a page for each of these. The overview shows only the parts the admin may see.
+  "skin_intelligence.view": ["PRODUCTS_VIEW", "SKIN_QUESTIONNAIRE_MANAGE", "ANALYTICS_VIEW", "SETTINGS_VIEW", "SETTINGS_UPDATE", "SKIN_OPERATIONS_MANAGE"],
+  "skin_questionnaire.view": ["PRODUCTS_VIEW", "SKIN_QUESTIONNAIRE_MANAGE"],
+  // The page shows the questions, how they are used, or both.
+  "skin_questionnaire.open": ["PRODUCTS_VIEW", "SKIN_QUESTIONNAIRE_MANAGE", "ANALYTICS_VIEW"],
+  // Whoever may approve product intelligence may still publish the structure of routines.
+  "skin_routine.publish": ["ROUTINE_TEMPLATE_PUBLISH", "PRODUCT_INTELLIGENCE_APPROVE"],
+  "skin_operations.view": ["SETTINGS_VIEW", "SETTINGS_UPDATE", "SKIN_OPERATIONS_MANAGE"],
+  "skin_operations.manage": ["SKIN_OPERATIONS_MANAGE", "SETTINGS_UPDATE"],
+  "skin_questionnaire.manage": "SKIN_QUESTIONNAIRE_MANAGE",
+  // A customer's skin answers and allergies: explicit permission, every access audited.
+  "skin_profiles.view": "SKIN_PROFILES_VIEW",
   "categories.view": "CATEGORIES_VIEW",
   "brands.view": "BRANDS_VIEW",
   "branches.view": ["INVENTORY_VIEW", "ORDERS_VIEW"],

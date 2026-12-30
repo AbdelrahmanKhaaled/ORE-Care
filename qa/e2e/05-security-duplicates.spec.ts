@@ -98,11 +98,12 @@ test("f4. the ERP approval gate cannot be bypassed through either status endpoin
   await sendErpApproval({ id: "00000000-0000-7000-8000-000000000000", orderNumber: "ORE-UNKNOWN" });
   expect((await adminOrder(order.id)).erpApproval.status).toBe("PENDING");
 
-  // the real signal approves, never advances, is idempotent
+  // the real signal approves and moves the order on exactly once; repeating it changes nothing
   expect((await sendErpApproval(order)).status()).toBeLessThan(300);
   expect((await sendErpApproval(order)).status()).toBeLessThan(300);
   const after = await adminOrder(order.id);
-  expect(after.status).toBe("CONFIRMED");
+  expect(after.status).toBe("PREPARING");
   expect(after.erpApproval.status).toBe("APPROVED");
-  expect((await asAdmin("patch", `/admin/orders/${order.id}/status`, { status: "PREPARING" })).status).toBe(200);
+  expect(after.statusHistory.filter((h: { toStatus: string }) => h.toStatus === "PREPARING")).toHaveLength(1);
+  expect((await asAdmin("patch", `/admin/orders/${order.id}/status`, { status: "PREPARING" })).status).toBe(409);
 });

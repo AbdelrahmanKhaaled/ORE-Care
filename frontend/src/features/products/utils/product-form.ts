@@ -10,15 +10,12 @@ export function productToEnrichmentValues(product: ProductDetail): ProductEnrich
     howToUse: product.howToUse ?? "",
     ingredients: product.ingredients ?? "",
     tags: product.tags.map((tag) => tag.name),
-    skinTypeIds: product.skinTypes.map((item) => item.id),
-    skinConcernIds: product.skinConcerns.map((item) => item.id),
-    beautyGoalIds: product.beautyGoals.map((item) => item.id),
   };
 }
 
 const orNull = (value: string) => (value.trim() === "" ? null : value.trim());
 
-/** Only the enrichment keys the backend accepts; ERP-owned fields are never sent. */
+/** Only the enrichment keys this form edits; ERP-owned fields and skin targeting are never sent. */
 export function toEnrichmentPayload(values: ProductEnrichmentValues): ProductEnrichmentInput {
   return {
     isFeatured: values.isFeatured,
@@ -26,9 +23,6 @@ export function toEnrichmentPayload(values: ProductEnrichmentValues): ProductEnr
     howToUse: orNull(values.howToUse),
     ingredients: orNull(values.ingredients),
     tags: values.tags.map((tag) => tag.trim()).filter(Boolean),
-    skinTypeIds: values.skinTypeIds,
-    skinConcernIds: values.skinConcernIds,
-    beautyGoalIds: values.beautyGoalIds,
   };
 }
 

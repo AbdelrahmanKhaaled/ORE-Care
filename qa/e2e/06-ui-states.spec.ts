@@ -85,7 +85,7 @@ test("g2. admin refund screens: loading, error + retry, empty, filtered empty", 
   const gate = new Promise<void>((r) => (release = r));
   await page.route(list, async (route) => { await gate; await route.continue(); });
   await page.goto(`${ADMIN}/orders/refunds`, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: "Refund Requests" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "After-sales requests" })).toBeVisible();
   await shot(page, "admin", "admin-refund-list-loading", { fullPage: false });
   release();
   await expect(page.getByRole("article", { name: /^Refund request / }).first()).toBeVisible();

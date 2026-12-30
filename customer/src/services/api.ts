@@ -66,8 +66,10 @@ let refreshInFlight: Promise<string | null> | null = null;
  */
 export function refreshAccessToken(): Promise<string | null> {
   if (!refreshInFlight) {
+    const startedAt = signOuts;
     refreshInFlight = restoreSession()
       .then((session) => {
+        if (startedAt !== signOuts) return null;
         if (!session) {
           endLocalSession();
           return null;
@@ -94,22 +96,30 @@ export async function bootstrapSession(): Promise<void> {
   const store = useAuthStore.getState();
   if (store.status === "unavailable") store.markRestoring();
 
+  // On a slow connection the customer can sign in before this answers. The late answer must not undo that.
+  const startedAt = signOuts;
+  const changedMeanwhile = () => useAuthStore.getState().status === "authenticated" || startedAt !== signOuts;
   try {
     const session = await restoreSession();
+    if (changedMeanwhile()) return;
     if (session) store.setSession(session.user, session.accessToken);
     else store.clearSession();
   } catch (error) {
+    if (changedMeanwhile()) return;
     if (isSessionRejected(error)) endLocalSession();
     else store.markUnavailable();
   }
 }
 
 let endSessionInFlight: Promise<void> | null = null;
+/** Counts sign-outs, so a renewal that was already on its way cannot sign the user in again. */
+let signOuts = 0;
 
 /** Ends the session everywhere: the cookie is cleared server-side before local state is dropped. */
 export function endSession(): Promise<void> {
   if (!endSessionInFlight) {
-    endSessionInFlight = fetch("/api/auth/logout", { method: "POST" })
+    signOuts += 1;
+    endSessionInFlight = fetch("/api/auth/logout", { method: "POST", keepalive: true })
       .then(
         () => undefined,
         () => undefined,
@@ -213,7 +223,8 @@ export function restoreSession(): Promise<CustomerSession | null> {
 async function fetchSession(): Promise<CustomerSession | null> {
   let response: Response;
   try {
-    response = await fetch("/api/auth/session", { method: "GET", cache: "no-store" });
+    // The renewal replaces the cookie, so it has to finish even when the page is left.
+    response = await fetch("/api/auth/session", { method: "GET", cache: "no-store", keepalive: true });
   } catch {
     throw new ApiError(NETWORK_ERROR_MESSAGE, 0, "NETWORK_ERROR");
   }

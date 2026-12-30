@@ -4,10 +4,10 @@ import type {
   ProductSummary,
   ProductDetail,
   ProductStatus,
-  SkinOption,
 } from "@/types/admin";
+import type { IntelligenceListFilters } from "@/types/product-intelligence";
 
-export interface ProductListQuery {
+export interface ProductListQuery extends IntelligenceListFilters {
   page?: number;
   limit?: number;
   /** Name (Arabic/English), SKU or barcode. */
@@ -29,9 +29,6 @@ export interface ProductEnrichmentInput {
   isFeatured?: boolean;
   /** Tag names; replaces the whole set (max 30). */
   tags?: string[];
-  skinTypeIds?: string[];
-  skinConcernIds?: string[];
-  beautyGoalIds?: string[];
 }
 
 export async function getProducts(query?: ProductListQuery): Promise<PaginatedResult<ProductSummary>> {
@@ -44,16 +41,4 @@ export async function getProductById(id: string): Promise<ProductDetail> {
 
 export async function updateProductEnrichment(id: string, input: ProductEnrichmentInput): Promise<ProductDetail> {
   return patch<ProductDetail>(`/admin/products/${id}`, input);
-}
-
-export async function getSkinTypes(): Promise<SkinOption[]> {
-  return get<SkinOption[]>("/skin-profile/skin-types");
-}
-
-export async function getSkinConcerns(): Promise<SkinOption[]> {
-  return get<SkinOption[]>("/skin-profile/concerns");
-}
-
-export async function getBeautyGoals(): Promise<SkinOption[]> {
-  return get<SkinOption[]>("/skin-profile/goals");
 }

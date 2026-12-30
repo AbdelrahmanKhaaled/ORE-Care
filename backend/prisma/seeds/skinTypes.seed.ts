@@ -12,6 +12,7 @@ const SKIN_TYPES = [
   {
     code: 'OILY',
     name: 'Oily Skin',
+    nameAr: 'بشرة دهنية',
     description: 'Characterized by excess sebum production, visible pores, and frequent shine throughout the day.',
     iconUrl: '/assets/icons/skin-types/oily.svg',
     sortOrder: 1,
@@ -20,6 +21,7 @@ const SKIN_TYPES = [
   {
     code: 'DRY',
     name: 'Dry Skin',
+    nameAr: 'بشرة جافة',
     description: 'Prone to tightness, flaking, rough texture, and requires intensive moisture and lipid barrier support.',
     iconUrl: '/assets/icons/skin-types/dry.svg',
     sortOrder: 2,
@@ -28,6 +30,7 @@ const SKIN_TYPES = [
   {
     code: 'COMBINATION',
     name: 'Combination Skin',
+    nameAr: 'بشرة مختلطة',
     description: 'Oily T-zone (forehead, nose, chin) paired with normal or dry cheeks, requiring balanced care.',
     iconUrl: '/assets/icons/skin-types/combination.svg',
     sortOrder: 3,
@@ -36,6 +39,7 @@ const SKIN_TYPES = [
   {
     code: 'SENSITIVE',
     name: 'Sensitive Skin',
+    nameAr: 'بشرة حساسة',
     description: 'Easily irritated, reactive to environmental stressors or active ingredients, with redness and stinging.',
     iconUrl: '/assets/icons/skin-types/sensitive.svg',
     sortOrder: 4,
@@ -44,6 +48,7 @@ const SKIN_TYPES = [
   {
     code: 'NORMAL',
     name: 'Normal Skin',
+    nameAr: 'بشرة عادية',
     description: 'Well-balanced moisture and oil levels with minimal sensitivity, even tone, and fine pores.',
     iconUrl: '/assets/icons/skin-types/normal.svg',
     sortOrder: 5,
@@ -53,35 +58,25 @@ const SKIN_TYPES = [
 
 export async function seedSkinTypes(prisma: PrismaClient): Promise<SeedResult> {
   let created = 0;
-  let updated = 0;
 
   for (const item of SKIN_TYPES) {
     const existing = await prisma.skinType.findUnique({
       where: { code: item.code },
     });
 
-    if (existing) {
-      await prisma.skinType.update({
-        where: { code: item.code },
-        data: {
-          name: item.name,
-          description: item.description,
-          iconUrl: item.iconUrl,
-          sortOrder: item.sortOrder,
-          isActive: item.isActive,
-        },
-      });
-      updated++;
-    } else {
+    // Create-only: admins manage these options in the dashboard, so a re-run must never undo their edits.
+    if (!existing) {
       await prisma.skinType.create({
         data: {
           id: generateUuidV7(),
           ...item,
+          nameEn: item.name,
+          descriptionEn: item.description,
         },
       });
       created++;
     }
   }
 
-  return { entity: 'skin_types', total: SKIN_TYPES.length, created, updated };
+  return { entity: 'skin_types', total: SKIN_TYPES.length, created, updated: 0 };
 }

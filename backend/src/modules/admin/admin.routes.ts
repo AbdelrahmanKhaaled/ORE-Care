@@ -17,6 +17,13 @@ import { createAdminLoyaltyRoutes } from '../loyalty/loyalty.routes.js';
 import { PermissionCode } from '../permissions/permissions.catalog.js';
 import type { PermissionsController } from '../permissions/permissions.controller.js';
 import { createPermissionsRoutes } from '../permissions/permissions.routes.js';
+import { createSkinQuestionnaireAdminRoutes } from '../skin-questionnaire/questionnaire.admin.js';
+import type { QuestionnaireService } from '../skin-questionnaire/questionnaire.service.js';
+import type { ProductIntelligenceController } from '../product-intelligence/product-intelligence.controller.js';
+import { createProductIntelligenceRoutes } from '../product-intelligence/product-intelligence.routes.js';
+import { createRecommendationsAdminRoutes, type RecommendationsAdminService } from '../recommendations/recommendations.admin.js';
+import { createSkinIntelligenceRoutes, type SkinIntelligenceAdmin } from '../skin-intelligence/skin-intelligence.module.js';
+import { createRoutineAdminRoutes, type RoutineAdminService } from '../skin-routine/routine.admin.js';
 import type { AdminSettingsController } from '../settings/settings.controller.js';
 import { createAdminSettingsRoutes } from '../settings/settings.routes.js';
 import {
@@ -96,6 +103,12 @@ export interface AdminControllers {
   uploads: UploadsController;
   accountDeletion: AdminAccountDeletionController;
   settings: AdminSettingsController;
+  productIntelligence: ProductIntelligenceController;
+  skinQuestionnaire: QuestionnaireService;
+  skinRoutine: RoutineAdminService;
+  /** Absent when the admin module is built without the recommendations module. */
+  recommendations?: RecommendationsAdminService;
+  skinIntelligence?: SkinIntelligenceAdmin;
 }
 
 /**
@@ -133,6 +146,11 @@ export function createAdminRoutes(
     uploads,
     accountDeletion,
     settings,
+    productIntelligence,
+    skinQuestionnaire,
+    skinRoutine,
+    recommendations,
+    skinIntelligence,
   } = controllers;
 
   // Every admin endpoint requires an authenticated ADMIN or SUPER_ADMIN.
@@ -145,6 +163,11 @@ export function createAdminRoutes(
   router.use(createAdminBannersRoutes(banners, permit));
   router.use(createUploadsRoutes(uploads, permit));
   router.use(createAdminSettingsRoutes(settings, permit));
+  router.use('/product-intelligence', createProductIntelligenceRoutes(productIntelligence, permit));
+  router.use('/skin-questionnaire', createSkinQuestionnaireAdminRoutes(skinQuestionnaire, permit));
+  router.use('/skin-routine', createRoutineAdminRoutes(skinRoutine, permit));
+  if (recommendations) router.use('/recommendations', createRecommendationsAdminRoutes(recommendations, permit));
+  if (skinIntelligence) router.use('/skin-intelligence', createSkinIntelligenceRoutes(skinIntelligence, permit));
   router.use('/account-deletion-requests', createAdminAccountDeletionRoutes(accountDeletion, permit));
 
   // ---------------------------------------------------------------------------
@@ -545,6 +568,12 @@ export function createAdminRoutes(
    */
   router.get('/users', permit(PermissionCode.USERS_VIEW), validate({ query: userListQuerySchema }), users.list);
   router.get('/users/:id', permit(PermissionCode.USERS_VIEW), validate({ params: idParamSchema }), users.getById);
+  router.get(
+    '/users/:id/skin-profile',
+    permit(PermissionCode.SKIN_PROFILES_VIEW),
+    validate({ params: idParamSchema }),
+    users.getSkinProfile,
+  );
   router.patch(
     '/users/:id/status',
     permit(PermissionCode.USERS_UPDATE),

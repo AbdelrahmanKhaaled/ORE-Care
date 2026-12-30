@@ -21,7 +21,7 @@ describe("query error handling", () => {
     handleGlobalError(new ApiError("Token has expired", 401));
 
     await vi.waitFor(() => expect(useAuthStore.getState().status).toBe("anonymous"));
-    expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", { method: "POST", keepalive: true });
   });
 
   it("ignores other errors", () => {

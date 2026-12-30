@@ -8,6 +8,8 @@ import { ErpSyncService } from '@/modules/erp/inbuco.sync.js';
 import { parseReconciliationSchedule, ReconciliationScheduler } from '@/modules/erp/reconciliation.scheduler.js';
 import type { ShipmentService } from '@/modules/integrations/shipment.service.js';
 import { RealtimeGateway } from '@/modules/realtime/realtime.gateway.js';
+import type { RecommendationRefreshService } from '@/modules/recommendations/refresh.service.js';
+import type { OperationalCounters } from '@/modules/skin-intelligence/counters.js';
 import { type JobQueue, JobWorker, jobWorkerConfigFromEnv } from '@/modules/jobs/job-queue.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -48,6 +50,8 @@ function bootstrap(): void {
   const workerConfig = jobWorkerConfigFromEnv();
   const jobWorker = workerConfig.enabled ? new JobWorker(app.locals.jobs as JobQueue, workerConfig.intervalMs) : null;
   jobWorker?.start();
+  (app.locals.recommendationRefresh as RecommendationRefreshService).ensureScheduled()
+    .catch((error: unknown) => logger.warn('The refresh of the recommendation totals could not be scheduled', error instanceof Error ? error.message : undefined));
   if (!jobWorker) logger.warn('Background job poller disabled on this instance (JOB_WORKER_ENABLED=false); immediate runs still happen unless JOBS_PAUSED=true');
   if ((app.locals.jobs as JobQueue).paused) logger.warn('JOBS_PAUSED=true: no background job will execute in this process until it is removed');
 
@@ -70,6 +74,7 @@ function bootstrap(): void {
     realtime
       .close()
       .catch((error: unknown) => logger.error('Failed to close the HTTP server', error))
+      .then(() => (app.locals.counters as OperationalCounters).flush())
       .then(() => disconnectPrisma())
       .catch((error: unknown) => logger.error('Failed to disconnect Prisma', error))
       .finally(() => process.exit(0));

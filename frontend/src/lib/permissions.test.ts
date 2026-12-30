@@ -53,6 +53,17 @@ describe("requiredPermission", () => {
     ["/analytics", "analytics.view"],
     ["/products", "products.view"],
     ["/products/0190a000-0000-7000-8000-000000000001", "products.view"],
+    ["/skin-intelligence", "skin_intelligence.view"],
+    ["/skin-intelligence/library", "products.view"],
+    ["/skin-intelligence/readiness", "products.view"],
+    ["/skin-intelligence/approvals", "products.view"],
+    ["/skin-intelligence/routines", "products.view"],
+    ["/skin-intelligence/questionnaire", "skin_questionnaire.open"],
+    ["/skin-intelligence/routine-analytics", "analytics.view"],
+    ["/skin-intelligence/recommendation-analytics", "analytics.view"],
+    ["/skin-intelligence/recommendations", "settings.view"],
+    ["/skin-intelligence/health", "skin_operations.view"],
+    ["/skin-intelligence/history", "audit.view"],
     ["/categories", "categories.view"],
     ["/brands", "brands.view"],
     ["/branches", "branches.view"],
@@ -69,6 +80,7 @@ describe("requiredPermission", () => {
     ["/coupons/0190a000-0000-7000-8000-000000000001", "coupons.view"],
     ["/coupons/0190a000-0000-7000-8000-000000000001/edit", "coupons.update"],
     ["/settings/shipping", "settings.view"],
+    ["/settings/recommendations", "settings.view"],
   ])("%s requires %s", (path, permission) => {
     expect(requiredPermission(path)).toBe(permission);
   });

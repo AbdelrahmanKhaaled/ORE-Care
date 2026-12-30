@@ -19,7 +19,6 @@ Validated at boot (`src/config/env.ts`); the process refuses to start on an inva
 | `UPLOADS_DIR`, `PUBLIC_BASE_URL` | yes | persistent volume; public https origin (no path, no trailing slash) used in image URLs. |
 | `OTP_PROVIDER` | yes | `whatsapp_cloud` in production + `WHATSAPP_CLOUD_ACCESS_TOKEN`, `WHATSAPP_CLOUD_PHONE_NUMBER_ID` (+ template vars). |
 | `OTP_RATE_LIMIT_ENABLED` | yes | keep `true`. |
-| `AI_PROVIDER` | no | only `mock` exists: AI skin analysis is a mock in every environment. |
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | for push | file outside Git (`backend/.secrets/`). Unset = push disabled. |
 | `INBUCO_BASE_URL`, `INBUCO_STORE_API_KEY`, `INBUCO_CONNECTION_ID` | for ERP | outbound orders + catalog. |
 | `INBUCO_WEBHOOK_SECRET`, `INBUCO_NOTIFY_KEY` | for ERP | inbound notifications (503 while any of the three is empty). |

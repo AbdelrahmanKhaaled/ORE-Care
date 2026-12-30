@@ -17,8 +17,9 @@ const uniqueIdArray = (label: string, max: number) =>
     .max(max, `No more than ${max} ${label.toLowerCase()}s can be selected`)
     .refine((ids) => new Set(ids).size === ids.length, `${label}s must not contain duplicates`);
 
-const ageRangeValues = Object.values(AgeRange) as [AgeRange, ...AgeRange[]];
-const productPreferenceValues = Object.values(ProductPreference) as [ProductPreference, ...ProductPreference[]];
+// The values this contract has always had. Newer ones exist only in the questionnaire.
+const ageRangeValues = [AgeRange.AGE_18_25, AgeRange.AGE_25_35, AgeRange.AGE_35_PLUS] as const;
+const productPreferenceValues = [ProductPreference.NATURAL, ProductPreference.PREMIUM, ProductPreference.SIMPLE_ROUTINE] as const;
 
 const profileFields = {
   skinTypeId: uuid('Skin type ID'),

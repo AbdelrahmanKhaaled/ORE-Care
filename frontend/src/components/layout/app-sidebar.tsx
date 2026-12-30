@@ -3,6 +3,7 @@
 import {
   BarChart3Icon,
   BoxesIcon,
+  FlaskConicalIcon,
   FolderTreeIcon,
   GalleryHorizontalEndIcon,
   GiftIcon,
@@ -50,6 +51,7 @@ import { useAuthStore } from "@/stores/auth.store";
 const ICONS: Record<string, LucideIcon> = {
   Dashboard: LayoutDashboardIcon,
   Products: PackageIcon,
+  "Skin Intelligence": FlaskConicalIcon,
   Categories: FolderTreeIcon,
   Brands: TagsIcon,
   "Home Banners": GalleryHorizontalEndIcon,

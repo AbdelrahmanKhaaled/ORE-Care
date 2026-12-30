@@ -33,7 +33,7 @@ export function useSkinAnalysis(id: string | null) {
   });
 }
 
-/** `GET /recommendations`, loaded only for the latest completed analysis it is based on. */
+/** `GET /recommendations`: based on the current answers, never on an analysis. */
 export function useRecommendations(enabled: boolean) {
   const authenticated = useAuthenticated();
   return useQuery({
@@ -43,29 +43,14 @@ export function useRecommendations(enabled: boolean) {
   });
 }
 
-function wait(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * `POST /skin-analysis`. The backend answers once the analysis has finished (completed or failed);
- * the analyzing screen stays up for at least `minDurationMs` so customers can follow its steps.
- */
-export function useStartSkinAnalysis(minDurationMs: number) {
+/** `POST /skin-analysis`: a summary of the current answers. */
+export function useStartSkinAnalysis() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async () => {
-      const startedAt = Date.now();
-      try {
-        return await startSkinAnalysis();
-      } finally {
-        await wait(Math.max(0, minDurationMs - (Date.now() - startedAt)));
-      }
-    },
+    mutationFn: startSkinAnalysis,
     onSuccess: (analysis) => {
       client.setQueryData(queryKeys.customer.skinAnalysis(analysis.id), analysis);
       void client.invalidateQueries({ queryKey: queryKeys.customer.skinAnalysisList() });
-      void client.invalidateQueries({ queryKey: queryKeys.customer.recommendations() });
     },
   });
 }

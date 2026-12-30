@@ -52,6 +52,9 @@ test("k1. set up: gate order (confirmed, not approved), refund requested, refund
   const rid = (r2.data.request ?? r2.data).id as string;
   expect((await asAdmin("patch", `/orders/admin/refund-requests/${rid}`, { status: "APPROVED", note: "Approved - send IBAN" })).status).toBe(200);
   expect((await asCustomer("put", `/orders/${paying.id}/refund-requests/${rid}/payout`, { payoutMethod: "IBAN", destination: IBAN })).status).toBeLessThan(300);
+  // Returned goods are inspected before a payout can start.
+  const inspected = await asAdmin("post", `/orders/admin/refund-requests/${rid}/inspection`, { items: [{ orderItemId: paying.items[0]!.id, receivedQuantity: 1, inspectionOutcome: "DAMAGED" }] });
+  expect(inspected.status, JSON.stringify(inspected.body)).toBeLessThan(300);
   ids.paying = paying.id;
   ids.payingRequest = rid;
 });
@@ -72,7 +75,7 @@ test("k2. dark: order detail with ERP badge, gate dialog and timeline", async ({
   // timeline of a completed order
   const done = await receivedOrder("DELIVERY");
   await page.goto(`${ADMIN}/orders/${done.id}`, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: "Timeline" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Timeline", exact: true })).toBeVisible();
   await shot(page, "admin", "admin-dark-order-delivered-timeline");
   console.log("LOW CONTRAST delivered order:", JSON.stringify(await lowContrast(page, "main")));
 });

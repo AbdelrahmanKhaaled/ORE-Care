@@ -15,7 +15,8 @@ import { NavDropdown } from "@/components/layout/nav-dropdown";
 import { NavItem } from "@/components/layout/nav-item";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { Button, ButtonLink } from "@/components/ui/button";
-import { AI_BEAUTY_LINKS, PRIMARY_LINKS } from "@/config/navigation";
+import { SKIN_LINKS, PRIMARY_LINKS } from "@/config/navigation";
+import { useFeatures } from "@/features/recommendations/hooks/use-recommendations";
 import { cn } from "@/lib/utils";
 
 const navLinkClass =
@@ -27,6 +28,7 @@ export function SiteHeader() {
   const router = useRouter();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const features = useFeatures();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -50,7 +52,7 @@ export function SiteHeader() {
           <div className="flex items-center gap-2 overflow-hidden text-ellipsis whitespace-nowrap">
             <Sparkles aria-hidden="true" className="size-3.5 shrink-0 text-brand-600" />
             <span className="truncate">
-              AI-powered skincare • Personalized routines • Foundation finder • Smart skin protection
+              Authentic skincare • Your own skin profile • Home delivery • Branch pickup
             </span>
           </div>
           <span className="hidden shrink-0 text-muted sm:inline">
@@ -103,7 +105,7 @@ export function SiteHeader() {
                 Home
               </Link>
               <MegaMenu label="Categories" />
-              <NavDropdown label="AI Beauty" links={AI_BEAUTY_LINKS} />
+              <NavDropdown label="Your Skin" links={SKIN_LINKS.filter(({ feature }) => !feature || features.data?.[feature])} />
               {PRIMARY_LINKS.map((link) => (
                 <NavItem key={link.label} link={link} className={navLinkClass} />
               ))}

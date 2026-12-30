@@ -6,9 +6,12 @@ export const API = "http://localhost:4002/api/v1";
 export const API_ROOT = "http://localhost:4002";
 export const ADMIN = "http://localhost:3102";
 export const CUSTOMER = "http://localhost:3103";
-export const SHOTS = path.resolve(__dirname, "../../docs/screenshots");
+/** `QA_SHOTS` keeps a run from replacing the screenshots in the documentation. */
+export const SHOTS = process.env.QA_SHOTS ?? path.resolve(__dirname, "../../docs/screenshots");
 
 export const ADMIN_CREDS = { email: "admin@qa.test", password: "Admin@123456" };
+/** ADMIN with PRODUCTS_VIEW and PRODUCTS_UPDATE only. */
+export const EDITOR_CREDS = { email: "editor@qa.test", password: "Admin@123456" };
 export const SARAH = { phone: "+201000000011", password: "Customer@123456", local: "1000000011" };
 export const AHMED = { phone: "+201000000012", password: "Customer@123456", local: "1000000012" };
 const WEBHOOK = { key: "qa-notify-key", secret: "qa-webhook-secret", store: "qa-conn" };
@@ -111,6 +114,20 @@ export async function sendErpApproval(order: { id: string; orderNumber: string }
   return res;
 }
 
+/**
+ * INBUCO approves the invoice of a confirmed order. The approval itself moves the order to PREPARING, in one transaction
+ * and exactly once; no administrator does it (docs/order-lifecycle/ORDER_STATE_MACHINE.md).
+ */
+export async function approveInErp(order: { id: string; orderNumber: string }) {
+  const hook = await sendErpApproval(order);
+  expect(hook.status(), await hook.text()).toBeLessThan(300);
+  const after = await adminOrder(order.id);
+  expect(after.status).toBe("PREPARING");
+  expect(after.erpApproval.status).toBe("APPROVED");
+  const steps = (after.statusHistory as { toStatus: string; note: string | null }[]).filter((h) => h.toStatus === "PREPARING");
+  expect(steps, "one automatic step, without a note for the customer").toMatchObject([{ note: null }]);
+}
+
 /** Confirm -> (ERP approval) -> preparing -> ... through the real API, to reach a received order quickly. */
 export async function completeViaApi(order: { id: string; orderNumber: string }, type: "DELIVERY" | "PICKUP") {
   if (type === "PICKUP") {
@@ -120,7 +137,10 @@ export async function completeViaApi(order: { id: string; orderNumber: string },
   }
   const steps = type === "DELIVERY" ? ["CONFIRMED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"] : ["CONFIRMED", "PREPARING", "READY_FOR_PICKUP", "PICKED_UP"];
   for (const s of steps) {
-    if (s === "PREPARING") expect((await sendErpApproval(order)).status()).toBeLessThan(300);
+    if (s === "PREPARING") {
+      await approveInErp(order);
+      continue;
+    }
     const r = await adminStatus(order.id, s, `Note for ${s}`);
     expect(r.status, `${s}: ${JSON.stringify(r.body)}`).toBe(200);
   }
@@ -133,12 +153,12 @@ export async function receivedOrder(type: "DELIVERY" | "PICKUP", who: Who = SARA
 }
 
 // ---------- UI helpers ----------
-export async function adminLogin(page: Page) {
+export async function adminLogin(page: Page, creds = ADMIN_CREDS) {
   await page.goto(`${ADMIN}/login`, { waitUntil: "domcontentloaded" });
   const submit = page.getByRole("button", { name: /sign in|log in/i });
   await expect(submit).toBeEnabled(); // enabled only once the form is hydrated
-  await page.locator("#email").fill(ADMIN_CREDS.email);
-  await page.locator("#current-password").fill(ADMIN_CREDS.password);
+  await page.locator("#email").fill(creds.email);
+  await page.locator("#current-password").fill(creds.password);
   await submit.click();
   await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 150_000 });
 }

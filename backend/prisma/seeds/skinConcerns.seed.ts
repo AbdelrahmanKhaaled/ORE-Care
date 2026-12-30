@@ -12,6 +12,7 @@ const SKIN_CONCERNS = [
   {
     code: 'ACNE',
     name: 'Acne & Blemishes',
+    nameAr: 'حب الشباب والشوائب',
     description: 'Active breakouts, blackheads, whiteheads, and clogged pores requiring gentle chemical exfoliation.',
     iconUrl: '/assets/icons/skin-concerns/acne.svg',
     sortOrder: 1,
@@ -20,6 +21,7 @@ const SKIN_CONCERNS = [
   {
     code: 'DARK_SPOTS',
     name: 'Dark Spots & Hyperpigmentation',
+    nameAr: 'البقع الداكنة وفرط التصبغ',
     description: 'Post-inflammatory marks, sun spots, and uneven melanin patches requiring tyrosinase inhibitors.',
     iconUrl: '/assets/icons/skin-concerns/dark-spots.svg',
     sortOrder: 2,
@@ -28,6 +30,7 @@ const SKIN_CONCERNS = [
   {
     code: 'DRYNESS',
     name: 'Dryness & Dehydration',
+    nameAr: 'الجفاف ونقص الترطيب',
     description: 'Trans-epidermal water loss, tight skin sensation, and rough patches needing humectants and ceramides.',
     iconUrl: '/assets/icons/skin-concerns/dryness.svg',
     sortOrder: 3,
@@ -36,6 +39,7 @@ const SKIN_CONCERNS = [
   {
     code: 'WRINKLES',
     name: 'Fine Lines & Wrinkles',
+    nameAr: 'الخطوط الدقيقة والتجاعيد',
     description: 'Loss of elasticity, collagen reduction, and expression lines addressed with peptides and retinoids.',
     iconUrl: '/assets/icons/skin-concerns/wrinkles.svg',
     sortOrder: 4,
@@ -44,6 +48,7 @@ const SKIN_CONCERNS = [
   {
     code: 'REDNESS',
     name: 'Redness & Sensitivity',
+    nameAr: 'الاحمرار والحساسية',
     description: 'Flushing, rosacea-prone reactions, and inflammation needing soothing agents like Centella and Panthenol.',
     iconUrl: '/assets/icons/skin-concerns/redness.svg',
     sortOrder: 5,
@@ -52,6 +57,7 @@ const SKIN_CONCERNS = [
   {
     code: 'UNEVEN_TONE',
     name: 'Uneven Tone & Dullness',
+    nameAr: 'تفاوت لون البشرة والبهتان',
     description: 'Lack of radiant glow and rough surface texture requiring brightening antioxidants and Vitamin C.',
     iconUrl: '/assets/icons/skin-concerns/uneven-tone.svg',
     sortOrder: 6,
@@ -60,6 +66,7 @@ const SKIN_CONCERNS = [
   {
     code: 'LARGE_PORES',
     name: 'Enlarged Pores & Texture',
+    nameAr: 'المسام الواسعة وملمس البشرة',
     description: 'Visible pore dilation and excess sebum congestion best managed with Niacinamide and BHA.',
     iconUrl: '/assets/icons/skin-concerns/large-pores.svg',
     sortOrder: 7,
@@ -68,6 +75,7 @@ const SKIN_CONCERNS = [
   {
     code: 'BARRIER_DAMAGE',
     name: 'Damaged Skin Barrier',
+    nameAr: 'ضعف حاجز البشرة',
     description: 'Compromised stratum corneum prone to stinging, stinging from gentle products, needing lipid replenishment.',
     iconUrl: '/assets/icons/skin-concerns/barrier-damage.svg',
     sortOrder: 8,
@@ -76,6 +84,7 @@ const SKIN_CONCERNS = [
   {
     code: 'AGING',
     name: 'Premature Aging & Loss of Elasticity',
+    nameAr: 'الشيخوخة المبكرة وفقدان المرونة',
     description: 'Loss of firmness, structural collagen thinning, and deep expression contours.',
     iconUrl: '/assets/icons/skin-concerns/wrinkles.svg',
     sortOrder: 9,
@@ -84,6 +93,7 @@ const SKIN_CONCERNS = [
   {
     code: 'PIGMENTATION',
     name: 'Hyperpigmentation & Melasma',
+    nameAr: 'فرط التصبغ والكلف',
     description: 'Persistent dark patches, sun-induced pigmentation, and localized discoloration.',
     iconUrl: '/assets/icons/skin-concerns/dark-spots.svg',
     sortOrder: 10,
@@ -91,37 +101,39 @@ const SKIN_CONCERNS = [
   },
 ];
 
+/** Overlapping options merged into a canonical one (same mapping as the product intelligence migration). */
+const MERGED_CONCERNS = { AGING: 'WRINKLES', PIGMENTATION: 'DARK_SPOTS' } as const;
+
 export async function seedSkinConcerns(prisma: PrismaClient): Promise<SeedResult> {
   let created = 0;
-  let updated = 0;
+  const createdCodes = new Set<string>();
 
   for (const item of SKIN_CONCERNS) {
     const existing = await prisma.skinConcern.findUnique({
       where: { code: item.code },
     });
 
-    if (existing) {
-      await prisma.skinConcern.update({
-        where: { code: item.code },
-        data: {
-          name: item.name,
-          description: item.description,
-          iconUrl: item.iconUrl,
-          sortOrder: item.sortOrder,
-          isActive: item.isActive,
-        },
-      });
-      updated++;
-    } else {
+    // Create-only: admins manage these options in the dashboard, so a re-run must never undo their edits.
+    if (!existing) {
       await prisma.skinConcern.create({
         data: {
           id: generateUuidV7(),
           ...item,
+          nameEn: item.name,
+          descriptionEn: item.description,
         },
       });
       created++;
+      createdCodes.add(item.code);
     }
   }
 
-  return { entity: 'skin_concerns', total: SKIN_CONCERNS.length, created, updated };
+  // Only for rows created just now, so an admin decision on an existing installation is kept.
+  for (const [code, canonicalCode] of Object.entries(MERGED_CONCERNS)) {
+    if (!createdCodes.has(code)) continue;
+    const canonical = await prisma.skinConcern.findUnique({ where: { code: canonicalCode }, select: { id: true } });
+    if (canonical) await prisma.skinConcern.update({ where: { code }, data: { canonicalId: canonical.id } });
+  }
+
+  return { entity: 'skin_concerns', total: SKIN_CONCERNS.length, created, updated: 0 };
 }

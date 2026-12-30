@@ -1,16 +1,15 @@
 import { resolveProductPricing } from '../../common/utils/product-pricing.js';
-import type { Prisma } from '../../generated/prisma/client.js';
-import type { StoredAnalysisOutput } from '../skin-analysis/skin-analysis.types.js';
-import { METRIC_GOAL_CODES, SCORING_RULES } from './recommendation.engine.js';
+import type { ProductIntelligenceService } from '../product-intelligence/product-intelligence.service.js';
+import { isAdult } from '../skin-profile/activity-permission.js';
+import type { SkinProfileContext, SkinProfileContextService } from '../skin-profile/skin-profile-context.service.js';
+import type { CandidatesRepository } from './candidates.repository.js';
+import { personalExclusions } from './personal-eligibility.js';
 import type {
   CandidateProductRecord,
-  LatestAnalysisRecord,
-  RecommendationProfileRecord,
   RecommendationsRepository,
 } from './recommendations.repository.js';
 import type {
   CandidateTargets,
-  RecommendationAnalysis,
   RecommendationCandidate,
   RecommendationProvider,
   RecommendationSkinProfile,
@@ -23,31 +22,41 @@ export class RecommendationsService {
   constructor(
     private readonly recommendationsRepository: RecommendationsRepository,
     private readonly provider: RecommendationProvider,
+    private readonly profiles: SkinProfileContextService,
+    private readonly intelligence: Pick<ProductIntelligenceService, 'loadRoutineIntelligence'>,
+    private readonly candidates: Pick<CandidatesRepository, 'activeSkinTypeIds'>,
   ) {}
 
   /**
-   * Ranks ACTIVE products for the user from their skin profile and, when available,
-   * their latest completed skin analysis. Users without a skin profile get no items.
+   * Ranks ACTIVE products for the user from the answers in their skin profile. Users without a profile,
+   * who did not allow personal suggestions, or who are under 18 or of unknown age, get no items. Skin analyses are never read. Products must pass the same
+   * checks as in every other personal choice, so nothing is returned while a declared allergy cannot be checked.
    */
   async getRecommendations(userId: string, query: RecommendationsQueryInput): Promise<RecommendationsResponse> {
-    const profileRecord = await this.recommendationsRepository.getUserSkinProfile(userId);
-    if (!profileRecord) {
+    const context = await this.profiles.getContext(userId);
+    // This endpoint is older than the choice. Customers who were never asked keep it; the newer sections need a yes.
+    if (!context || !isAdult(context.ageRange) || !(context.personalization.allowed || context.personalization.neverAsked)) {
       return this.paginate([], new Map(), query, { skinProfile: false, skinAnalysis: false });
     }
 
-    const profile = toEngineProfile(profileRecord);
-    const analysisRecord = await this.recommendationsRepository.getLatestAnalysis(userId);
-    const analysis = analysisRecord ? toEngineAnalysis(analysisRecord) : null;
-
-    const products = await this.fetchCandidates(buildTargets(profile, analysis), query);
+    const profile = toEngineProfile(context);
+    const products = await this.suitable(await this.fetchCandidates(buildTargets(profile, context.allergies.ingredientIds), query), context);
     const ranked = await this.provider.generate({
       profile,
-      analysis,
       products: products.map(toEngineCandidate),
     });
 
     const productsById = new Map(products.map((p) => [p.id, p]));
-    return this.paginate(ranked, productsById, query, { skinProfile: true, skinAnalysis: analysis !== null });
+    return this.paginate(ranked, productsById, query, { skinProfile: true, skinAnalysis: false });
+  }
+
+  private async suitable(products: CandidateProductRecord[], context: SkinProfileContext): Promise<CandidateProductRecord[]> {
+    if (products.length === 0) return [];
+    const [{ products: known }, skinTypeIds] = await Promise.all([this.intelligence.loadRoutineIntelligence(products.map((p) => p.id)), this.candidates.activeSkinTypeIds()]);
+    return products.filter(({ id }) => {
+      const data = known.get(id);
+      return data !== undefined && personalExclusions(data, context, skinTypeIds).length === 0;
+    });
   }
 
   private fetchCandidates(targets: CandidateTargets, query: RecommendationsQueryInput) {
@@ -92,44 +101,16 @@ export class RecommendationsService {
   }
 }
 
-function toEngineProfile(record: RecommendationProfileRecord): RecommendationSkinProfile {
-  const response = record.currentResponse;
-  return {
-    skinType: response.skinType,
-    concerns: response.concerns.map((c) => c.skinConcern),
-    goals: response.goals.map((g) => g.beautyGoal),
-  };
+function toEngineProfile({ skinType, concerns, goals }: SkinProfileContext): RecommendationSkinProfile {
+  return { skinType: skinType.value, concerns: concerns.values, goals: goals.values };
 }
 
-function toEngineAnalysis(record: LatestAnalysisRecord): RecommendationAnalysis {
-  const result = parseStoredResult(record.rawOutput);
+function buildTargets(profile: RecommendationSkinProfile, allergenIds: string[]): CandidateTargets {
   return {
-    skinType: result?.skinType ?? null,
-    concerns: result?.concerns ?? [],
-    metrics: record.metrics,
-  };
-}
-
-function parseStoredResult(raw: Prisma.JsonValue | null): StoredAnalysisOutput['result'] | null {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
-  const result = (raw as Record<string, unknown>).result;
-  if (typeof result !== 'object' || result === null) return null;
-  const { skinType, concerns } = result as Record<string, unknown>;
-  if (typeof skinType !== 'object' || skinType === null || !Array.isArray(concerns)) return null;
-  return result as StoredAnalysisOutput['result'];
-}
-
-function buildTargets(profile: RecommendationSkinProfile, analysis: RecommendationAnalysis | null): CandidateTargets {
-  const unique = (values: string[]) => [...new Set(values)];
-  return {
-    skinTypeIds: unique([profile.skinType.id, ...(analysis?.skinType ? [analysis.skinType.id] : [])]),
-    concernIds: unique([...profile.concerns, ...(analysis?.concerns ?? [])].map((c) => c.id)),
-    goalIds: unique(profile.goals.map((g) => g.id)),
-    goalCodes: unique(
-      (analysis?.metrics ?? [])
-        .filter((m) => m.score < SCORING_RULES.weakMetricThreshold)
-        .map((m) => METRIC_GOAL_CODES[m.metric]),
-    ),
+    skinTypeIds: profile.skinType ? [profile.skinType.id] : [],
+    concernIds: profile.concerns.map((c) => c.id),
+    goalIds: profile.goals.map((g) => g.id),
+    allergenIds,
   };
 }
 

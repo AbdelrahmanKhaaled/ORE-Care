@@ -20,7 +20,7 @@ import { InventoryView } from "@/features/inventory/components/inventory-view";
 import { InventoryDetailView } from "@/features/inventory/components/inventory-detail-view";
 import { BranchesView } from "@/features/branches/components/branches-view";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/", useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("sonner", () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
 vi.mock("@/services/api/permissions.api", () => ({ getMyPermissions: vi.fn(() => new Promise(() => undefined)) }));
 vi.mock("@/services/api/erp.api", () => ({ getErpStatus: vi.fn(() => new Promise(() => undefined)), getErpRuns: vi.fn(), startErpSync: vi.fn() }));
@@ -28,10 +28,8 @@ vi.mock("@/services/api/products.api", () => ({
   getProducts: vi.fn(),
   getProductById: vi.fn(),
   updateProductEnrichment: vi.fn(),
-  getSkinTypes: vi.fn(async () => [{ id: "st1", code: "OILY", name: "Oily" }]),
-  getSkinConcerns: vi.fn(async () => []),
-  getBeautyGoals: vi.fn(async () => []),
 }));
+vi.mock("@/services/api/product-intelligence.api", () => ({ getIntelligenceSummaries: vi.fn(async () => []), getIntelligenceOptions: vi.fn(async () => null) }));
 vi.mock("@/services/api/catalog.api", () => ({
   getCategories: vi.fn(),
   getCategoryById: vi.fn(),
@@ -254,7 +252,7 @@ describe("Products (ERP owned)", () => {
     expect(id).toBe(PRODUCT_ID);
     expect(body).toMatchObject({ isFeatured: true, tags: ["vegan"], howToUse: "Apply at night" });
     expect(Object.keys(body).sort()).toEqual(
-      ["beautyGoalIds", "howToUse", "ingredients", "isFeatured", "keyIngredient", "skinConcernIds", "skinTypeIds", "tags"]
+      ["howToUse", "ingredients", "isFeatured", "keyIngredient", "tags"]
     );
   });
 });

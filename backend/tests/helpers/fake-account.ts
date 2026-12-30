@@ -24,6 +24,7 @@ export function createAccountPrisma() {
   const personal: Record<string, Row[]> = {
     address: [], cart: [], wishlistItem: [], notification: [], routine: [], skinProfile: [],
     aiAnalysisSession: [], skinQuestionnaireResponse: [],
+    customerOwnedProduct: [], skinPersonalizationConsent: [], recommendationEvent: [], backgroundJob: [],
   };
 
   const whereMatches = (row: Row, where: Row = {}): boolean =>
@@ -179,7 +180,10 @@ export function createAccountPrisma() {
         return { count: rows.length };
       })),
     },
-    ...Object.fromEntries(Object.entries(personal).map(([name, rows]) => [name, { deleteMany: vi.fn(async ({ where }: Row) => deleteWhere(rows, where)) }])),
+    ...Object.fromEntries(Object.entries(personal).map(([name, rows]) => [name, {
+      findMany: vi.fn(async ({ where }: Row) => rows.filter((row) => Object.entries(where as Row).every(([key, value]) => (typeof value === 'object' ? row[key] : row[key] === value)))),
+      deleteMany: vi.fn(async ({ where }: Row) => deleteWhere(rows, where)),
+    }])),
   };
   const snapshotState = () => {
     const tables: Row[][] = [users, profiles, refreshTokens, deviceTokens, otps, orders, loyaltyAccounts, accountDeletionRequests,
@@ -223,6 +227,9 @@ export function seedCustomer(store: AccountDb, phoneE164: string, fullName = 'Sa
   store.personal.wishlistItem!.push({ id: generateUuidV7(), userId: id });
   store.personal.notification!.push({ id: generateUuidV7(), userId: id, title: 'Order received' });
   store.personal.skinQuestionnaireResponse!.push({ id: generateUuidV7(), userId: id });
+  store.personal.customerOwnedProduct!.push({ id: generateUuidV7(), userId: id });
+  store.personal.recommendationEvent!.push({ id: generateUuidV7(), userId: id });
+  store.personal.skinPersonalizationConsent!.push({ id: generateUuidV7(), userId: id });
   store.personal.aiAnalysisSession!.push({ id: generateUuidV7(), userId: id });
   store.otps.push({ id: generateUuidV7(), userId: null, phoneE164, purpose: 'REGISTRATION' });
   // Historical records owned by the account (not touched by deletion).

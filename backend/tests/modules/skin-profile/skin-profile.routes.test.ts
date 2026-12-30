@@ -9,6 +9,8 @@ import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
 import type { PrismaClient } from '@/database/prisma.js';
 
+import { unansweredColumns } from '../../helpers/skin-answers.js';
+
 interface OptionFixture {
   id: string;
   code: string;
@@ -38,6 +40,7 @@ interface ProfileFixture {
   currentResponseId: string;
   createdAt: Date;
   updatedAt: Date;
+  version: number;
 }
 
 function createInMemorySkinProfilePrisma() {
@@ -72,7 +75,11 @@ function createInMemorySkinProfilePrisma() {
       userId: profile.userId,
       createdAt: profile.createdAt,
       updatedAt: profile.updatedAt,
+      version: profile.version,
+      user: { profile: null },
       currentResponse: {
+        ...unansweredColumns(),
+        aiAnalysisSession: response.analyzed ? { id: 'analysis' } : null,
         id: response.id,
         skinTypeId: response.skinTypeId,
         ageRange: response.ageRange,
@@ -136,6 +143,7 @@ function createInMemorySkinProfilePrisma() {
         });
         return { id: data.id };
       }),
+      updateMany: vi.fn(async () => ({ count: 0 })),
       deleteMany: vi.fn(async ({ where }) => {
         const keep = responses.filter((r) => r.userId !== where.userId || (where.aiAnalysisSession?.is === null && r.analyzed));
         const count = responses.length - keep.length;
@@ -143,6 +151,12 @@ function createInMemorySkinProfilePrisma() {
         return { count };
       }),
     },
+    questionnaireResponseAllergy: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+    customerOwnedProduct: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+    routine: { findMany: vi.fn(async () => []), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    recommendationEvent: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+    userProfile: { findUnique: vi.fn(async () => null) },
+    notification: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     skinProfile: {
       findUnique: vi.fn(async ({ where }) => {
         const profile = profiles.find((p) => p.userId === where.userId);
@@ -153,13 +167,14 @@ function createInMemorySkinProfilePrisma() {
           throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
         }
         const now = tick();
-        profiles.push({ ...data, createdAt: now, updatedAt: now });
+        profiles.push({ ...data, version: 1, createdAt: now, updatedAt: now });
         return { id: data.id };
       }),
       update: vi.fn(async ({ where, data }) => {
         const profile = profiles.find((p) => p.userId === where.userId);
         if (!profile) throw Object.assign(new Error('Record not found'), { code: 'P2025' });
-        Object.assign(profile, data, { updatedAt: tick() });
+        const { version, ...columns } = data;
+        Object.assign(profile, columns, { updatedAt: tick(), version: profile.version + (version?.increment ?? 0) });
         return { id: profile.id };
       }),
       delete: vi.fn(async ({ where }) => {

@@ -15,7 +15,7 @@ import { BackgroundJobStatus } from '../../generated/prisma/enums.js';
  *    committed change always has its follow-up recorded and a rolled-back change never leaves an orphan job.
  *  - `dedupe_key` is unique and enqueueing is an upsert that never updates: a duplicate webhook, a retried request or two
  *    concurrent transactions cannot schedule the same logical work twice, and an existing deadline is never moved.
- *  - Workers CLAIM a due job with a compare-and-swap on (status, attempts) and a lease (`locked_until`). Only one claim can
+ *  - Workers CLAIM a due job with a compare-and-swap on (status, attempts, run_at) and a lease (`locked_until`). Only one claim can
  *    succeed; a worker that crashes leaves an expired lease that another worker reclaims (the job runs again, so handlers are
  *    idempotent and re-check the current business state). Every claim writes a UNIQUE claim token to `locked_by`
  *    (`<worker>#<uuid>`), and every completion / failure / reschedule is fenced by that token: a stale attempt whose lease
@@ -45,6 +45,10 @@ export const JobType = {
   LOGESTECHS_WEBHOOK: 'LOGESTECHS_WEBHOOK',
   /** Complete a delivered order 24 hours after the verified delivery unless the customer confirmed earlier. */
   ORDER_AUTO_COMPLETE: 'ORDER_AUTO_COMPLETE',
+  /** Remind a customer who asked for it of their morning or evening routine; reschedules itself for the next day. */
+  ROUTINE_REMINDER: 'ROUTINE_REMINDER',
+  /** Popularity, products bought together, section totals and the sales counter; one row that reschedules itself. */
+  RECOMMENDATION_REFRESH: 'RECOMMENDATION_REFRESH',
 } as const;
 export type JobType = (typeof JobType)[keyof typeof JobType];
 
@@ -73,13 +77,35 @@ export interface JobContext {
   claimToken: string;
   /** true while this attempt still owns the job (its lease was not reclaimed). Check it before long or irreversible work. */
   ownsClaim(): Promise<boolean>;
+  /**
+   * For work that takes longer than one lease: call it between steps. Starts the lease again, or throws `ClaimLostError` when
+   * another worker has taken the job over.
+   */
+  renewClaim(): Promise<void>;
+  /**
+   * First statement of a transaction that stores results: throws when the job was taken over, and otherwise keeps it from
+   * being taken over until the transaction ends. A slow attempt can so never overwrite what a newer one has stored.
+   */
+  holdClaim(tx: Prisma.TransactionClient): Promise<void>;
+}
+
+/** Another worker runs this job now. Whatever this attempt still does is discarded. */
+export class ClaimLostError extends Error {
+  constructor() {
+    super('The job was taken over by another worker');
+    this.name = 'ClaimLostError';
+  }
 }
 
 /** What a handler may return; returning nothing means DONE. Throwing means "retry with backoff". */
 export type JobOutcome =
   | { kind: 'done'; result?: Prisma.InputJsonValue }
   /** Not a failure: run again at `runAt` (e.g. waiting for another step). Does not consume a retry once `free` is true. */
-  | { kind: 'reschedule'; runAt: Date; note?: string; free?: boolean };
+  | {
+      kind: 'reschedule'; runAt: Date; note?: string; free?: boolean; result?: Prisma.InputJsonValue;
+      /** For work that repeats: this run is finished and `runAt` is the next one, which starts with all its attempts. */
+      repeats?: boolean;
+    };
 
 export type JobHandler = (job: JobRecord, context: JobContext) => Promise<JobOutcome | void>;
 
@@ -233,10 +259,11 @@ export class JobQueue {
     const handler = this.handlers.get(job.type);
     if (!handler) return 'skipped'; // another deployment version may own it; never dead-letter work we do not understand
 
-    // Compare-and-swap claim: exactly one worker matches the (status, attempts) it read. The token is unique per claim.
+    // Compare-and-swap claim: exactly one worker matches the (status, attempts, runAt) it read. `runAt` tells a job that is
+    // still due from one that another worker has run and rescheduled in the meantime. The token is unique per claim.
     const token = `${this.workerId}#${generateUuidV7()}`;
     const claimed = await this.db.backgroundJob.updateMany({
-      where: { id: job.id, status: job.status, attempts: job.attempts },
+      where: { id: job.id, status: job.status, attempts: job.attempts, runAt: job.runAt },
       data: {
         status: BackgroundJobStatus.PROCESSING, attempts: { increment: 1 }, lockedBy: token,
         lockedUntil: new Date(now.getTime() + this.leaseMs),
@@ -247,9 +274,20 @@ export class JobQueue {
     const current: JobRecord = { ...job, attempts: attempt, status: BackgroundJobStatus.PROCESSING, lockedBy: token };
     const ownsClaim = async () => (await this.db.backgroundJob.count({ where: { id: job.id, status: BackgroundJobStatus.PROCESSING, lockedBy: token } })) === 1;
 
+    const renewClaim = async () => {
+      const renewed = await this.db.backgroundJob.updateMany({
+        where: { id: job.id, status: BackgroundJobStatus.PROCESSING, lockedBy: token }, data: { lockedUntil: new Date(this.clock().getTime() + this.leaseMs) },
+      });
+      if (renewed.count !== 1) throw new ClaimLostError();
+    };
+    const holdClaim = async (tx: Prisma.TransactionClient) => {
+      const rows = await tx.$queryRaw<unknown[]>`SELECT id FROM background_jobs WHERE id = ${job.id} AND status = 'PROCESSING' AND locked_by = ${token} FOR SHARE`;
+      if (rows.length === 0) throw new ClaimLostError();
+    };
+
     let outcome: JobOutcome | void;
     try {
-      outcome = await handler(current, { now, queue: this, claimToken: token, ownsClaim });
+      outcome = await handler(current, { now, queue: this, claimToken: token, ownsClaim, renewClaim, holdClaim });
     } catch (error) {
       const dead = error instanceof NonRetryableJobError || attempt >= job.maxAttempts;
       const delay = Math.min(this.maxBackoffMs, this.baseBackoffMs * 2 ** (attempt - 1));
@@ -266,6 +304,8 @@ export class JobQueue {
         status: BackgroundJobStatus.PENDING, runAt: outcome.runAt, lastError: outcome.note?.slice(0, 900) ?? null,
         // A "free" reschedule (waiting for another step) gives the attempt back.
         ...(outcome.free && { attempts: job.attempts }),
+        ...(outcome.repeats && { attempts: 0 }),
+        ...(outcome.result !== undefined && { result: outcome.result }),
       });
       return fenced ? 'rescheduled' : 'skipped';
     }
@@ -312,8 +352,11 @@ export class JobQueue {
    * Administrator retry of a DEAD (or CANCELLED) job: back to PENDING with a fresh retry budget. Handlers re-check the business
    * state, so a retry can never duplicate a provider call that is already recorded (e.g. shipment creation refuses an UNKNOWN
    * outcome until it is reconciled).
+   *
+   * `keepRunAt` is for jobs whose time means something, such as a reminder: they are due at once, and decide with the
+   * original time whether it is too late.
    */
-  async retry(id: string): Promise<JobRecord> {
+  async retry(id: string, { keepRunAt = false }: { keepRunAt?: boolean } = {}): Promise<JobRecord> {
     const job = (await this.db.backgroundJob.findUnique({ where: { id } })) as JobRecord | null;
     if (!job) throw AppError.notFound('Job not found');
     if (job.status !== BackgroundJobStatus.DEAD && job.status !== BackgroundJobStatus.CANCELLED) {
@@ -321,7 +364,7 @@ export class JobQueue {
     }
     const updated = await this.db.backgroundJob.updateMany({
       where: { id, status: job.status, attempts: job.attempts },
-      data: { status: BackgroundJobStatus.PENDING, attempts: 0, runAt: this.clock(), completedAt: null, lockedBy: null, lockedUntil: null },
+      data: { status: BackgroundJobStatus.PENDING, attempts: 0, ...(!keepRunAt && { runAt: this.clock() }), completedAt: null, lockedBy: null, lockedUntil: null },
     });
     if (updated.count !== 1) throw AppError.conflict('The job changed while it was being retried; reload and try again');
     this.kick(job.dedupeKey);

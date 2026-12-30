@@ -120,6 +120,11 @@ export class CatalogService {
     };
   }
 
+  /** These products in the shape of the catalogue list; ones that are not on sale are left out. */
+  async getProductsByIds(ids: string[]): Promise<ProductListItem[]> {
+    return (await this.catalogRepository.getProductsByIds(ids)).map((product) => this.toProductListItem(product));
+  }
+
   /** Active on-sale products (same item shape as the catalog list), paginated. */
   async listFlashDeals(page: number, limit: number): Promise<PaginatedResult<ProductListItem>> {
     const { items, total } = await this.catalogRepository.getFlashDeals(page, limit);

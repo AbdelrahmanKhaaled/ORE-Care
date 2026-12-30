@@ -1,5 +1,7 @@
 "use client";
 
+import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeftIcon, BoxesIcon, DatabaseIcon, FileTextIcon, ImageIcon, RotateCwIcon, TagIcon } from "lucide-react";
@@ -13,6 +15,9 @@ import { CardHeading, SurfaceCard } from "@/design-system/components/cards";
 import { StatusBadge } from "@/design-system/components/badges";
 import { ErpSyncIndicator } from "@/features/erp/components/erp-sync-indicator";
 import { ManagedByInbucoNotice } from "@/features/erp/components/managed-by-inbuco";
+import { ProductIntelligenceTab } from "@/features/product-intelligence/components/product-intelligence-tab";
+import { useIntelligenceLanguage } from "@/features/product-intelligence/language";
+import { cn } from "@/lib/utils";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { ProductDetail } from "@/types/admin";
 import { useProductDetail } from "../hooks/use-products";
@@ -66,8 +71,61 @@ export function ProductDetailView({ id }: { id: string }) {
       ) : error ? (
         <ApiErrorState error={error} resource="product" onRetry={() => refetch()} isRetrying={isFetching} />
       ) : (
-        <ProductDetailBody product={product} />
+        <ProductTabs product={product} />
       )}
+    </div>
+  );
+}
+
+const TABS = ["catalogue", "intelligence"] as const;
+
+/** Both panels stay mounted once opened, so switching tabs never loses unsaved changes. */
+function ProductTabs({ product }: { product: ProductDetail }) {
+  const { t, locale } = useIntelligenceLanguage();
+  /** `?tab=intelligence`: from a list of products that need something there. */
+  const linked = useSearchParams()?.get("tab") === "intelligence";
+  const [active, setActive] = React.useState<(typeof TABS)[number]>(linked ? "intelligence" : "catalogue");
+  const [opened, setOpened] = React.useState(linked);
+
+  function select(tab: (typeof TABS)[number]) {
+    setActive(tab);
+    if (tab === "intelligence") setOpened(true);
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div role="tablist" aria-label={t.tabs.label} lang={locale} className="flex gap-1 border-b border-border">
+        {TABS.map((tab, index) => (
+          <button
+            key={tab}
+            id={`product-tab-${tab}`}
+            type="button"
+            role="tab"
+            aria-selected={active === tab}
+            aria-controls={`product-panel-${tab}`}
+            tabIndex={active === tab ? 0 : -1}
+            onClick={() => select(tab)}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+              const next = TABS[(index + 1) % TABS.length];
+              select(next);
+              document.getElementById(`product-tab-${next}`)?.focus();
+            }}
+            className={cn(
+              "-mb-px border-b-2 px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              active === tab ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {t.tabs[tab]}
+          </button>
+        ))}
+      </div>
+      <div id="product-panel-catalogue" role="tabpanel" aria-labelledby="product-tab-catalogue" hidden={active !== "catalogue"}>
+        <ProductDetailBody product={product} />
+      </div>
+      <div id="product-panel-intelligence" role="tabpanel" aria-labelledby="product-tab-intelligence" hidden={active !== "intelligence"}>
+        {opened ? <ProductIntelligenceTab productId={product.id} isDeleted={Boolean(product.deletedAt)} /> : null}
+      </div>
     </div>
   );
 }

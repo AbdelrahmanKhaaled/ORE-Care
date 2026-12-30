@@ -37,6 +37,11 @@ export class SettingsRepository {
     });
   }
 
+  /** Fails with a unique constraint error when the key exists, so a first save cannot overwrite another first save. */
+  create(key: string, value: Prisma.InputJsonObject, updatedBy: string, db: PrismaClient | Prisma.TransactionClient = this.prisma): Promise<AppSettingRecord> {
+    return db.appSetting.create({ data: { key, value, updatedBy }, select: settingSelect });
+  }
+
   runInTransaction<T>(callback: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
     return this.prisma.$transaction(callback);
   }

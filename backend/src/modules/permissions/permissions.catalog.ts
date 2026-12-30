@@ -48,6 +48,35 @@ export const PERMISSION_CATALOG: readonly CatalogModule[] = [
       { code: 'PRODUCTS_CREATE', name: 'Create Products', description: 'Create products' },
       { code: 'PRODUCTS_UPDATE', name: 'Update Products', description: 'Update products' },
       { code: 'PRODUCTS_DELETE', name: 'Delete Products', description: 'Archive products' },
+      {
+        code: 'PRODUCT_INTELLIGENCE_APPROVE',
+        name: 'Approve Product Intelligence',
+        description: 'Approve product intelligence and compatibility rules',
+      },
+    ],
+  },
+  {
+    code: 'SKIN_PROFILES',
+    name: 'Skin Profiles',
+    description: 'Skin questionnaire and customer skin profiles',
+    sortOrder: 35,
+    permissions: [
+      { code: 'SKIN_QUESTIONNAIRE_MANAGE', name: 'Manage Skin Questionnaire', description: 'Edit and publish the skin questionnaire' },
+      {
+        code: 'SKIN_PROFILES_VIEW',
+        name: 'View Customer Skin Profiles',
+        description: 'Read the sensitive skin profile of a customer; every view is audited',
+      },
+      {
+        code: 'ROUTINE_TEMPLATE_PUBLISH',
+        name: 'Publish Routine Template',
+        description: 'Put a new routine structure into force for every customer',
+      },
+      {
+        code: 'SKIN_OPERATIONS_MANAGE',
+        name: 'Run Skin Intelligence Jobs',
+        description: 'Refresh recommendation totals and retry failed background jobs',
+      },
     ],
   },
   {
@@ -209,6 +238,11 @@ export const PermissionCode = {
   PRODUCTS_CREATE: 'PRODUCTS_CREATE',
   PRODUCTS_UPDATE: 'PRODUCTS_UPDATE',
   PRODUCTS_DELETE: 'PRODUCTS_DELETE',
+  PRODUCT_INTELLIGENCE_APPROVE: 'PRODUCT_INTELLIGENCE_APPROVE',
+  SKIN_QUESTIONNAIRE_MANAGE: 'SKIN_QUESTIONNAIRE_MANAGE',
+  SKIN_PROFILES_VIEW: 'SKIN_PROFILES_VIEW',
+  ROUTINE_TEMPLATE_PUBLISH: 'ROUTINE_TEMPLATE_PUBLISH',
+  SKIN_OPERATIONS_MANAGE: 'SKIN_OPERATIONS_MANAGE',
   CATEGORIES_VIEW: 'CATEGORIES_VIEW',
   CATEGORIES_CREATE: 'CATEGORIES_CREATE',
   CATEGORIES_UPDATE: 'CATEGORIES_UPDATE',

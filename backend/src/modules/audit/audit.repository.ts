@@ -28,11 +28,22 @@ export interface AuditListFilters {
   take: number;
   search?: string;
   module?: string;
+  area?: 'SKIN_INTELLIGENCE';
   action?: string;
   actorId?: string;
   from?: Date;
   to?: Date;
 }
+
+/** Settings and reports are recorded under modules they share with the rest of the shop, so those are named one by one. */
+const AREAS: Record<NonNullable<AuditListFilters['area']>, Prisma.AdminAuditLogWhereInput> = {
+  SKIN_INTELLIGENCE: {
+    OR: [
+      { module: { in: ['PRODUCT_INTELLIGENCE', 'SKIN_PROFILES'] } },
+      { action: { in: ['RECOMMENDATION_SETTINGS_UPDATED', 'ROUTINE_SETTINGS_UPDATED', 'RECOMMENDATION_REFRESH_REQUESTED', 'INTELLIGENCE_JOB_RETRIED', 'INTELLIGENCE_REPORT_EXPORTED'] } },
+    ],
+  },
+};
 
 export class AuditRepository {
   constructor(private readonly prisma: PrismaClient) {}
@@ -86,6 +97,7 @@ function buildWhere(filters: AuditListFilters): Prisma.AdminAuditLogWhereInput {
 
   return {
     ...(filters.module && { module: filters.module }),
+    ...(filters.area && { AND: [AREAS[filters.area]] }),
     ...(filters.action && { action: filters.action }),
     ...(filters.actorId && { adminId: filters.actorId }),
     ...((filters.from || filters.to) && { createdAt }),

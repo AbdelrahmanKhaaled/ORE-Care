@@ -38,6 +38,8 @@ export const NOTIFICATION_TEMPLATE_KEYS = [
   'CANCELLATION_REQUEST_APPROVED',
   'CANCELLATION_REQUEST_REJECTED',
   'RETURN_ITEMS_INSPECTED',
+  'ROUTINE_REMINDER_MORNING',
+  'ROUTINE_REMINDER_EVENING',
 ] as const;
 
 /**
@@ -110,6 +112,15 @@ const noteEn = (x: NotificationTemplateParams): string => (x.note ? ` Note from 
 const noteAr = (x: NotificationTemplateParams): string => (x.note ? ` ملاحظة من ORE Care: ${x.note}` : '');
 
 const TEMPLATES: Record<NotificationTemplateKey, Template> = {
+  // Shown on a locked phone, so they never name a product or anything about the customer's skin.
+  ROUTINE_REMINDER_MORNING: {
+    en: { title: 'Morning routine', body: () => 'It is time for your morning routine. Open ORE Care to see your steps.' },
+    ar: { title: 'الروتين الصباحي', body: () => 'حان وقت روتينك الصباحي. افتح ORE Care لعرض خطواتك.' },
+  },
+  ROUTINE_REMINDER_EVENING: {
+    en: { title: 'Evening routine', body: () => 'It is time for your evening routine. Open ORE Care to see your steps.' },
+    ar: { title: 'الروتين المسائي', body: () => 'حان وقت روتينك المسائي. افتح ORE Care لعرض خطواتك.' },
+  },
   ORDER_CREATED: {
     en: { title: 'Order received', body: (x) => `We have received your order ${p(x, 'orderNumber')} and will confirm it shortly.` },
     ar: { title: 'استلمنا طلبك', body: (x) => `استلمنا طلبك رقم ${p(x, 'orderNumber')} وسنقوم بتأكيده قريبًا.` },

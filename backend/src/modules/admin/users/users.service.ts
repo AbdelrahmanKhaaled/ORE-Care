@@ -2,6 +2,9 @@ import { AppError } from '../../../common/errors/AppError.js';
 import { UserRole, UserStatus } from '../../../generated/prisma/enums.js';
 import type { AuditService } from '../../audit/audit.service.js';
 import type { AuditActorContext } from '../../audit/audit.types.js';
+import { assessAnswers } from '../../skin-analysis/skin-assessment.js';
+import { effectiveAge } from '../../skin-profile/questionnaire-answers.service.js';
+import type { SkinProfileRepository } from '../../skin-profile/skin-profile.repository.js';
 import type {
   AdminActor,
   AdminUserDetail,
@@ -12,7 +15,6 @@ import type {
 import { toPagination, toSkipTake } from '../admin.utils.js';
 import type { UserListQueryInput, UserStatusBodyInput } from '../admin.validation.js';
 import type {
-  AdminSkinProfileRecord,
   AdminUserDetailRecord,
   AdminUserSummaryRecord,
   AdminUsersRepository,
@@ -29,6 +31,7 @@ export class AdminUsersService {
   constructor(
     private readonly usersRepository: AdminUsersRepository,
     private readonly auditService: AuditService,
+    private readonly skinProfiles: SkinProfileRepository,
   ) {}
 
   async listUsers(query: UserListQueryInput): Promise<Paginated<AdminUserSummary>> {
@@ -43,12 +46,38 @@ export class AdminUsersService {
 
   async getUser(id: string): Promise<AdminUserDetail> {
     const user = await this.findOrThrow(id);
-    const [orderStats, reviewStats, skinProfile] = await Promise.all([
+    const [orderStats, reviewStats] = await Promise.all([
       this.usersRepository.getCompletedOrderStats(id),
       this.usersRepository.getReviewStats(id),
-      user.skinProfile ? this.usersRepository.findSkinProfileSummary(id) : Promise.resolve(null),
     ]);
-    return toDetail(user, orderStats, reviewStats, skinProfile);
+    return toDetail(user, orderStats, reviewStats);
+  }
+
+  /**
+   * A customer's skin profile, for the few admins allowed to see it. The view is recorded before the data is returned
+   * and refused when it cannot be. The record names the customer only: skin answers are never copied into the audit log.
+   */
+  async getSkinProfile(id: string, audit: AuditActorContext): Promise<AdminUserSkinProfile> {
+    const user = await this.findOrThrow(id);
+    const record = user.role === UserRole.CUSTOMER ? await this.skinProfiles.getSkinProfileByUserId(id) : null;
+    if (!record) throw AppError.notFound('This customer has no skin profile');
+    await this.auditService.logOrThrow({
+      ...audit,
+      action: 'SKIN_PROFILE_VIEWED',
+      module: 'SKIN_PROFILES',
+      entityType: 'User',
+      entityId: id,
+      oldValue: null,
+      newValue: null,
+    });
+    const answers = record.currentResponse;
+    const age = effectiveAge(answers.ageRange, record.user.profile?.dateOfBirth ?? null);
+    return {
+      age,
+      profile: assessAnswers({ ...answers, ageRange: age.range }).assessment,
+      submittedAt: answers.submittedAt,
+      updatedAt: record.updatedAt,
+    };
   }
 
   async updateStatus(
@@ -109,7 +138,6 @@ function toDetail(
   user: AdminUserDetailRecord,
   orderStats: { count: number; totalSpent: number },
   reviewStats: UserReviewStats,
-  skinProfile: AdminSkinProfileRecord | null,
 ): AdminUserDetail {
   return {
     ...toSummary(user),
@@ -119,33 +147,13 @@ function toDetail(
       : null,
     addressCount: user._count.addresses,
     hasSkinProfile: user.skinProfile !== null,
-    skinProfile: skinProfile ? toSkinProfile(skinProfile) : null,
+    skinProfile: null,
     orderStats: { completedOrders: orderStats.count, totalSpent: orderStats.totalSpent },
     reviewStats: {
       ...reviewStats,
       averageProductRating: roundRating(reviewStats.averageProductRating),
       averageOrderRating: roundRating(reviewStats.averageOrderRating),
     },
-  };
-}
-
-function toSkinProfile(record: AdminSkinProfileRecord): AdminUserSkinProfile {
-  const response = record.currentResponse;
-  return {
-    skinType: response.skinType.name,
-    ageRange: response.ageRange,
-    productPreference: response.productPreference,
-    concerns: response.concerns.map((c) => c.skinConcern.name),
-    goals: response.goals.map((g) => g.beautyGoal.name),
-    submittedAt: response.submittedAt,
-    updatedAt: record.updatedAt,
-    latestAnalysis: record.latestSession
-      ? {
-          status: record.latestSession.status,
-          headlineGoal: record.latestSession.headlineGoal,
-          completedAt: record.latestSession.completedAt,
-        }
-      : null,
   };
 }
 

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { adminLogin, adminOrder, dialog, openAdminOrder, placeOrder, sendErpApproval, shot, submitStatusDialog } from "./helpers";
+import { adminLogin, adminOrder, approveInErp, dialog, openAdminOrder, placeOrder, shot, submitStatusDialog } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -33,23 +33,18 @@ test("a. delivery order lifecycle with the ERP approval gate", async ({ page }) 
   expect((await adminOrder(order.id)).erpApproval.status).toBe("PENDING");
   await shot(page, "admin", "admin-order-erp-pending");
 
-  // ERP approval arrives while the page is open: the badge flips through polling, the order is still Confirmed
-  const hook = await sendErpApproval(order);
-  expect(hook.status(), await hook.text()).toBeLessThan(300);
+  // ERP approval arrives while the page is open: the order moves on by itself and the page follows through polling
+  await approveInErp(order);
   await expect(page.getByText("Pending Approval", { exact: true })).toHaveCount(0, { timeout: 75_000 });
   await expect(page.getByText("Approved", { exact: true }).first()).toBeVisible();
   await expect(page.getByText(/INV-/).first()).toBeVisible();
   const afterHook = await adminOrder(order.id);
-  expect(afterHook.status).toBe("CONFIRMED");
+  expect(afterHook.status).toBe("PREPARING");
   expect(afterHook.erpApproval.status).toBe("APPROVED");
   await shot(page, "admin", "admin-order-erp-approved");
 
   // Manual transitions, each with its own note
-  await page.getByRole("button", { name: "Start preparing" }).click();
-  await expect(popup.getByText("Awaiting ERP Approval")).toHaveCount(0);
-  await submitStatusDialog(page, "Start preparing", "We are packing your order");
-  await expect.poll(async () => (await adminOrder(order.id)).status).toBe("PREPARING");
-
+  await expect(page.getByRole("button", { name: "Start preparing" })).toHaveCount(0);
   await page.getByRole("button", { name: "Out for delivery" }).click();
   await submitStatusDialog(page, "Mark out for delivery", "Courier is on the way");
   await expect.poll(async () => (await adminOrder(order.id)).status).toBe("OUT_FOR_DELIVERY");
@@ -62,13 +57,13 @@ test("a. delivery order lifecycle with the ERP approval gate", async ({ page }) 
   const notes = Object.fromEntries(final.statusHistory.map((h: { toStatus: string; note: string | null }) => [h.toStatus, h.note]));
   expect(notes).toMatchObject({
     CONFIRMED: "Order confirmed - thank you for shopping with us",
-    PREPARING: "We are packing your order",
+    PREPARING: null,
     OUT_FOR_DELIVERY: "Courier is on the way",
     DELIVERED: "Delivered to the front door",
   });
   // No duplicated shipment from the manual status changes (shipment creation is disabled in QA; none must exist)
   expect(final.shipment ?? null).toBeNull();
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.getByText("Delivered to the front door")).toBeVisible();
+  await expect(page.getByText("Delivered to the front door", { exact: true })).toBeVisible();
   await shot(page, "admin", "admin-order-delivered-timeline");
 });

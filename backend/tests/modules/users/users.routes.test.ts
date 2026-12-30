@@ -269,6 +269,9 @@ function createInMemoryUsersPrisma() {
       areas,
       cities,
     },
+    skinProfile: { findUnique: vi.fn(async (): Promise<{ currentResponse: { ageRange: string | null } } | null> => null) },
+    recommendationEvent: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+    $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(mockPrisma)),
   };
 
   return mockPrisma;
@@ -448,6 +451,22 @@ describe('Users Module Integration Tests', () => {
       expect(res.body.data.fullName).toBe('Sarah Mohamed Nour');
       expect(res.body.data.gender).toBe('PREFER_NOT_TO_SAY');
       expect(res.body.data.dateOfBirth).toBe('1996-08-20');
+      expect(mockPrisma.recommendationEvent.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('deletes recorded activity when the date of birth says the customer is under 18, or when the age is no longer known', async () => {
+      const change = (dateOfBirth: string | null) => request(app).patch('/api/v1/users/me').set('Authorization', `Bearer ${primaryUserToken}`).send({ dateOfBirth });
+      expect((await change(`${new Date().getUTCFullYear() - 15}-01-01`)).status).toBe(200);
+      expect(mockPrisma.recommendationEvent.deleteMany).toHaveBeenCalledWith({ where: { userId: primaryUserId } });
+
+      expect((await change(null)).status).toBe(200);
+      expect(mockPrisma.recommendationEvent.deleteMany).toHaveBeenCalledTimes(2);
+
+      // Nothing to delete when the skin profile says otherwise, and none of it when the date does not change.
+      mockPrisma.skinProfile.findUnique.mockResolvedValue({ currentResponse: { ageRange: 'AGE_25_35' } });
+      expect((await change(null)).status).toBe(200);
+      expect((await request(app).patch('/api/v1/users/me').set('Authorization', `Bearer ${primaryUserToken}`).send({ fullName: 'Sarah M. Nour' })).status).toBe(200);
+      expect(mockPrisma.recommendationEvent.deleteMany).toHaveBeenCalledTimes(2);
     });
 
     it('rejects email update when email already belongs to another user with 409 Conflict', async () => {

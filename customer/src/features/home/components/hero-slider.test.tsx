@@ -35,11 +35,11 @@ describe("HeroSlider", () => {
     render(<HeroSlider slides={[DEFAULT_HOME_BANNER]} />);
 
     const heading = screen.getByRole("heading", { level: 1 });
-    expect(heading.textContent).toBe("Your PersonalAI Beauty Assistant");
+    expect(heading.textContent).toBe("Your PersonalSkin Profile");
     expect(heading.lastElementChild?.className).toContain("text-brand-600");
     expect(screen.getByRole("link", { name: /Start Your Beauty Journey/ }).getAttribute("href")).toBe("/account/skin-analysis");
-    expect(screen.getByRole("link", { name: "Take a Skin Quiz" })).toBeTruthy();
-    expect(screen.getByText("AI Skin Analysis")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Build Your Skin Profile" })).toBeTruthy();
+    expect(screen.getByText("Skin Analysis")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Next slide" })).toBeNull();
   });
 

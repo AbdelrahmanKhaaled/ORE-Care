@@ -1,5 +1,5 @@
 import { devices, expect, test } from "@playwright/test";
-import { adminOrder, adminStatus, asCustomer, customerLogin, openCustomerOrder, placeOrder, sendErpApproval, shot, CUSTOMER } from "./helpers";
+import { adminOrder, adminStatus, approveInErp, asCustomer, customerLogin, openCustomerOrder, placeOrder, shot, CUSTOMER } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -18,9 +18,8 @@ test("c1. set up a delivery order whose statuses carry different notes (and one 
   const order = await placeOrder({ type: "DELIVERY" });
   orderId = order.id; orderNumber = order.orderNumber;
   expect((await adminStatus(orderId, "CONFIRMED", MULTILINE)).status).toBe(200);
-  expect((await sendErpApproval(order)).status()).toBeLessThan(300);
-  expect((await adminStatus(orderId, "PREPARING", ARABIC)).status).toBe(200);
-  expect((await adminStatus(orderId, "OUT_FOR_DELIVERY")).status).toBe(200); // no note
+  await approveInErp(order); // no note: the ERP moved it, not a person
+  expect((await adminStatus(orderId, "OUT_FOR_DELIVERY", ARABIC)).status).toBe(200);
   // customer receipt confirmation: an internal system note is stored, it must never be shown
   const received = await asCustomer("post", `/orders/${orderId}/received`);
   expect(received.status, JSON.stringify(received.body)).toBeLessThan(300);
@@ -34,10 +33,10 @@ test("c2. API: customer history carries each status' own note and never the inte
   const hist = res.data.statusHistory as { toStatus: string; note: string | null }[];
   const note = (s: string) => hist.find((h) => h.toStatus === s)?.note ?? null;
   expect(note("CONFIRMED")).toBe(MULTILINE_STORED);
-  expect(note("PREPARING")).toBe(ARABIC);
-  expect(note("OUT_FOR_DELIVERY")).toBeNull();
+  expect(note("PREPARING")).toBeNull();
+  expect(note("OUT_FOR_DELIVERY")).toBe(ARABIC);
   expect(note("DELIVERED")).toBeNull();
-  expect(JSON.stringify(res.body)).not.toContain("Customer confirmed receipt");
+  expect(JSON.stringify(res.body)).not.toMatch(/Customer confirmed receipt|INBUCO approved the invoice/);
   expect(JSON.stringify(res.body)).not.toMatch(/internalNote/);
 });
 
@@ -57,12 +56,12 @@ test("c3. customer tracking page shows each note under its own status (desktop +
   await expect(confirmed.getByTestId("status-note")).toContainText("Line three - thank you");
   await expect(confirmed.locator("time")).toBeVisible();
 
-  const preparing = entry("Preparing");
-  await expect(preparing.getByTestId("status-note")).toContainText(ARABIC);
-  await expect(preparing.getByTestId("status-note")).toHaveAttribute("dir", "auto");
+  const onItsWay = entry("Out for delivery");
+  await expect(onItsWay.getByTestId("status-note")).toContainText(ARABIC);
+  await expect(onItsWay.getByTestId("status-note")).toHaveAttribute("dir", "auto");
 
   // statuses without a note render no empty box, and notes are not leaked across statuses
-  for (const label of ["Out for delivery", "Delivered", "Pending"]) {
+  for (const label of ["Preparing", "Delivered", "Pending"]) {
     const e = entry(label).first();
     if (await e.count()) {
       await expect(e.getByTestId("status-note")).toHaveCount(0);
@@ -70,11 +69,11 @@ test("c3. customer tracking page shows each note under its own status (desktop +
     }
   }
   await expect(confirmed).not.toContainText("جاري");
-  await expect(preparing).not.toContainText("Line one");
+  await expect(onItsWay).not.toContainText("Line one");
 
   // internal / system notes never appear anywhere on the page
   await expect(page.getByText("Customer confirmed receipt")).toHaveCount(0);
-  expect(await page.locator("body").innerText()).not.toMatch(/Customer confirmed receipt|internal/i);
+  expect(await page.locator("body").innerText()).not.toMatch(/Customer confirmed receipt|INBUCO|internal/i);
   await shot(page, "customer", "customer-order-tracking-notes");
   await shot(history, "customer", "customer-order-tracking-notes-history");
 
@@ -114,7 +113,8 @@ test("d. notifications carry the admin note (API + customer UI)", async ({ page 
   expect(mine.some((n) => text(n).includes(ARABIC))).toBe(true);
   expect(mine.map(text).join("\n")).not.toContain("Customer confirmed receipt");
   // notification of a status without a note has no note suffix
-  const noNote = mine.filter((n) => /out for delivery/i.test(`${n.title} ${text(n)}`));
+  const noNote = mine.filter((n) => /being prepared/i.test(`${n.title} ${text(n)}`));
+  expect(noNote.length).toBeGreaterThan(0);
   for (const n of noNote) expect(text(n)).not.toContain("Note from ORE Care");
 
   await customerLogin(page);

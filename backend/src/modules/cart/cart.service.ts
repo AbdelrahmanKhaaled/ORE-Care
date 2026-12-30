@@ -26,6 +26,8 @@ export class CartService {
     private readonly inventoryService: InventoryService,
     private readonly couponsService: CouponsService,
     private readonly now: () => Date = () => new Date(),
+    /** Told about each new line after it is saved. It must not fail and is not waited for. */
+    private readonly onLineAdded: (userId: string, productId: string, lineId: string) => void = () => undefined,
   ) {}
 
   /**
@@ -57,11 +59,9 @@ export class CartService {
     if (existingItem) {
       await this.cartRepository.increaseCartItemQuantity(cart.id, existingItem.id, requestedQuantity, this.now());
     } else {
-      await this.cartRepository.addCartItem(
-        cart.id,
-        { id: generateUuidV7(), productId: input.productId, quantity: requestedQuantity },
-        this.now(),
-      );
+      const id = generateUuidV7();
+      await this.cartRepository.addCartItem(cart.id, { id, productId: input.productId, quantity: requestedQuantity }, this.now());
+      this.onLineAdded(userId, input.productId, id);
     }
 
     return this.loadCart(cart);
@@ -70,11 +70,13 @@ export class CartService {
   /**
    * Adds several lines at once (e.g. a reorder) without failing on the first problem: each line
    * is capped by stock and the per-item limit, and unavailable products are skipped. Prices are
-   * always the product's current price, as for any cart item.
+   * always the product's current price, as for any cart item. `onlyIfAbsent` leaves products that are already in the cart
+   * as they are, for callers whose request may be repeated.
    */
   async addLines(
     userId: string,
     lines: ReadonlyArray<CartLineRequest>,
+    { onlyIfAbsent = false }: { onlyIfAbsent?: boolean } = {},
   ): Promise<{ cart: CartResponse; outcomes: Map<string, CartLineOutcome> }> {
     const requested = new Map<string, number>();
     for (const line of lines) requested.set(line.productId, (requested.get(line.productId) ?? 0) + line.quantity);
@@ -94,6 +96,10 @@ export class CartService {
       }
 
       const existingItem = await this.cartRepository.getCartItemByProductId(cart.id, productId);
+      if (existingItem && onlyIfAbsent) {
+        outcomes.set(productId, { added: 0, reason: null });
+        continue;
+      }
       const current = existingItem?.quantity ?? 0;
       const target = Math.min(current + quantity, MAX_CART_ITEM_QUANTITY, Math.max(available, current));
       const added = target - current;
@@ -101,7 +107,9 @@ export class CartService {
         if (existingItem) {
           await this.cartRepository.increaseCartItemQuantity(cart.id, existingItem.id, target, this.now());
         } else {
-          await this.cartRepository.addCartItem(cart.id, { id: generateUuidV7(), productId, quantity: target }, this.now());
+          const id = generateUuidV7();
+          await this.cartRepository.addCartItem(cart.id, { id, productId, quantity: target }, this.now());
+          this.onLineAdded(userId, productId, id);
         }
       }
       outcomes.set(productId, { added, reason: added < quantity ? 'OUT_OF_STOCK' : null });

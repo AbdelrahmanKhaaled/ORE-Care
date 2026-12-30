@@ -18,6 +18,8 @@ export interface CartModuleDependencies {
   authMiddleware?: RequestHandler;
   /** Clock for the product-addition timestamp; tests pass a fixed one. */
   now?: () => Date;
+  /** See `CartService`. */
+  onLineAdded?: (userId: string, productId: string, lineId: string) => void;
 }
 
 export interface CartModule {
@@ -36,11 +38,12 @@ export function createCartModule({
   couponsService,
   authMiddleware,
   now,
+  onLineAdded,
 }: CartModuleDependencies): CartModule {
   const repository = new CartRepository(database);
   const inventory = inventoryService ?? new InventoryService(new InventoryRepository(database));
   const coupons = couponsService ?? new CouponsService(new CouponsRepository(database));
-  const service = new CartService(repository, inventory, coupons, now);
+  const service = new CartService(repository, inventory, coupons, now, onLineAdded);
   const controller = new CartController(service);
 
   const auth = authMiddleware ?? createAuthMiddleware({ prisma: database });

@@ -3,12 +3,13 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { signIn } from "./support/session";
+
 /**
  * Runs against the real backend and the customer's seeded notifications (seeded password Customer@123456).
  * Test data: the notifications this spec reads are put back to their original read state afterwards
  * (the API can't mark a notification unread, so `support/notification-read-state.mts` does it in the database).
  */
-const CUSTOMER_PASSWORD = "Customer@123456";
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
 const BACKEND_DIR = path.resolve(__dirname, "../../backend");
 const READ_STATE_SCRIPT = path.resolve(__dirname, "support/notification-read-state.mts");
@@ -21,15 +22,6 @@ function notificationsCustomerPhone(projectName: string) {
 }
 
 const toE164 = (phone: string) => `+20${phone.slice(1)}`;
-
-async function signIn(page: Page, phone: string, next?: string) {
-  await page.goto(`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`);
-  await page.getByLabel("Mobile number").fill(phone);
-  await page.getByLabel("Password", { exact: true }).fill(CUSTOMER_PASSWORD);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page).toHaveURL(next ? new RegExp(`${next.replace(/\//g, "\\/")}$`) : /\/account$/);
-  await page.waitForLoadState("networkidle");
-}
 
 /** Calls the API with the signed-in customer's token; resolves with the HTTP status and data. */
 async function api<T = unknown>(page: Page, path: string): Promise<{ status: number; data: T }> {

@@ -36,12 +36,12 @@ function useOverlayBehavior(isOpen: boolean, onClose: () => void) {
   return surfaceRef;
 }
 
-function CloseButton({ onClose }: { onClose: () => void }) {
+function CloseButton({ onClose, label = "Close" }: { onClose: () => void; label?: string }) {
   return (
     <button
       type="button"
       onClick={onClose}
-      aria-label="Close"
+      aria-label={label}
       className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <XIcon className="size-4" aria-hidden="true" />
@@ -56,7 +56,9 @@ export interface ModalDialogProps {
   description?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
-  maxWidth?: "sm" | "md" | "lg" | "xl" | "2xl";
+  maxWidth?: "sm" | "md" | "lg" | "xl" | "2xl" | "4xl";
+  /** Accessible name of the close button, for screens in another language. */
+  closeLabel?: string;
 }
 
 export function ModalDialog({
@@ -67,6 +69,7 @@ export function ModalDialog({
   children,
   footer,
   maxWidth = "md",
+  closeLabel,
 }: ModalDialogProps) {
   const surfaceRef = useOverlayBehavior(isOpen, onClose);
   const titleId = React.useId();
@@ -80,6 +83,7 @@ export function ModalDialog({
     lg: "max-w-lg",
     xl: "max-w-xl",
     "2xl": "max-w-2xl",
+    "4xl": "max-w-4xl",
   }[maxWidth];
 
   return (
@@ -109,7 +113,7 @@ export function ModalDialog({
               <p id={descriptionId} className="mt-1 text-xs text-muted-foreground">{description}</p>
             )}
           </div>
-          <CloseButton onClose={onClose} />
+          <CloseButton onClose={onClose} label={closeLabel} />
         </div>
 
         <div className="my-5 min-h-0 flex-1 overflow-y-auto pr-1">{children}</div>

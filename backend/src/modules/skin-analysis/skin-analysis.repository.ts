@@ -1,12 +1,10 @@
-import type { Prisma } from '../../generated/prisma/client.js';
-import type { AiMetricType, AiSessionStatus } from '../../generated/prisma/enums.js';
+import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type { PrismaClient } from '../../database/prisma.js';
+import type { Prisma } from '../../generated/prisma/client.js';
+import { AiSessionStatus } from '../../generated/prisma/enums.js';
+import { answersSelect, snapshotCreateData, type AnswersSnapshot } from '../skin-profile/skin-answers.js';
 
 export type SkinAnalysisDbClient = PrismaClient | Prisma.TransactionClient;
-
-const labelSelect = { id: true, code: true, name: true } satisfies Prisma.SkinTypeSelect;
-
-const activeOrder = [{ sortOrder: 'asc' }, { name: 'asc' }] as const;
 
 const analysisSummarySelect = {
   id: true,
@@ -15,53 +13,34 @@ const analysisSummarySelect = {
   createdAt: true,
 } satisfies Prisma.AiAnalysisSessionSelect;
 
+/**
+ * Stored scores, summaries and results are deliberately not selected: versions before Phase 02 filled them with made-up
+ * values. The rows are kept unchanged, but nothing reads them.
+ */
 const analysisDetailsSelect = {
   ...analysisSummarySelect,
+  questionnaireResponse: { select: answersSelect },
   userId: true,
-  headlineGoal: true,
-  reportSummary: true,
   startedAt: true,
   completedAt: true,
-  metrics: { select: { metric: true, score: true } },
 } satisfies Prisma.AiAnalysisSessionSelect;
 
 const analysisProfileSelect = {
-  currentResponse: {
-    select: {
-      id: true,
-      skinTypeId: true,
-      ageRange: true,
-      productPreference: true,
-      concerns: { select: { skinConcernId: true } },
-      goals: { select: { beautyGoalId: true } },
-      aiAnalysisSession: { select: { id: true } },
-    },
-  },
+  user: { select: { profile: { select: { dateOfBirth: true } } } },
+  currentResponse: { select: { ...answersSelect, id: true, aiAnalysisSession: { select: { id: true } } } },
 } satisfies Prisma.SkinProfileSelect;
 
 export type AnalysisSummaryRecord = Prisma.AiAnalysisSessionGetPayload<{ select: typeof analysisSummarySelect }>;
 export type AnalysisDetailsRecord = Prisma.AiAnalysisSessionGetPayload<{ select: typeof analysisDetailsSelect }>;
 export type AnalysisProfileRecord = Prisma.SkinProfileGetPayload<{ select: typeof analysisProfileSelect }>;
-export type QuestionnaireResponseRecord = AnalysisProfileRecord['currentResponse'];
 
-export interface CreateAnalysisSessionData {
+export interface CompletedAnalysisData {
   id: string;
   userId: string;
   questionnaireResponseId: string;
-  status: AiSessionStatus;
   provider: string;
   modelVersion: string;
-  startedAt: Date;
-  rawOutput: Prisma.InputJsonValue;
-}
-
-export interface UpdateAnalysisSessionData {
-  status?: AiSessionStatus;
-  headlineGoal?: string;
-  reportSummary?: string;
-  rawOutput?: Prisma.InputJsonValue;
-  errorMessage?: string;
-  completedAt?: Date;
+  imageUrl: string | null;
 }
 
 export class SkinAnalysisRepository {
@@ -71,37 +50,14 @@ export class SkinAnalysisRepository {
     return this.prisma.$transaction(callback);
   }
 
-  // ---------------------------------------------------------------------------
-  // Analysis sessions
-  // ---------------------------------------------------------------------------
-
-  async createAnalysisSession(
-    data: CreateAnalysisSessionData,
-    db: SkinAnalysisDbClient = this.prisma,
-  ): Promise<{ id: string }> {
-    return db.aiAnalysisSession.create({ data, select: { id: true } });
-  }
-
-  async updateAnalysisSession(
-    id: string,
-    data: UpdateAnalysisSessionData,
-    db: SkinAnalysisDbClient = this.prisma,
-  ): Promise<void> {
-    await db.aiAnalysisSession.update({ where: { id }, data, select: { id: true } });
-  }
-
-  /**
-   * Stores the per-metric scores of an analysis.
-   */
-  async createAnalysisResult(
-    sessionId: string,
-    metrics: Array<{ metric: AiMetricType; score: number }>,
-    db: SkinAnalysisDbClient = this.prisma,
-  ): Promise<void> {
-    if (metrics.length === 0) return;
-    await db.aiAnalysisMetric.createMany({
-      data: metrics.map(({ metric, score }) => ({ sessionId, metric, score })),
+  /** Stores a finished assessment and makes it the profile's latest one. */
+  async createCompletedAnalysis({ imageUrl, ...data }: CompletedAnalysisData, tx: Prisma.TransactionClient): Promise<void> {
+    const now = new Date();
+    await tx.aiAnalysisSession.create({
+      data: { ...data, status: AiSessionStatus.COMPLETED, startedAt: now, completedAt: now, rawOutput: { imageUrl } },
+      select: { id: true },
     });
+    await tx.skinProfile.update({ where: { userId: data.userId }, data: { latestSessionId: data.id }, select: { id: true } });
   }
 
   async getUserAnalysisSessions(
@@ -131,8 +87,11 @@ export class SkinAnalysisRepository {
     });
   }
 
-  async getAnalysisOwnership(id: string): Promise<{ userId: string; questionnaireResponseId: string } | null> {
-    return this.prisma.aiAnalysisSession.findUnique({
+  async getAnalysisOwnership(
+    id: string,
+    db: SkinAnalysisDbClient = this.prisma,
+  ): Promise<{ userId: string; questionnaireResponseId: string } | null> {
+    return db.aiAnalysisSession.findUnique({
       where: { id },
       select: { userId: true, questionnaireResponseId: true },
     });
@@ -147,10 +106,6 @@ export class SkinAnalysisRepository {
     await db.skinQuestionnaireResponse.delete({ where: { id }, select: { id: true } });
   }
 
-  // ---------------------------------------------------------------------------
-  // Skin profile / questionnaire (analysis input)
-  // ---------------------------------------------------------------------------
-
   async getSkinProfileByUserId(
     userId: string,
     db: SkinAnalysisDbClient = this.prisma,
@@ -161,61 +116,10 @@ export class SkinAnalysisRepository {
     });
   }
 
-  /**
-   * Copies a questionnaire response (answers + selections) into a new response row.
-   */
-  async copyQuestionnaireResponse(
-    source: QuestionnaireResponseRecord,
-    data: { id: string; userId: string },
-    db: SkinAnalysisDbClient = this.prisma,
-  ): Promise<{ id: string }> {
-    return db.skinQuestionnaireResponse.create({
-      data: {
-        id: data.id,
-        userId: data.userId,
-        skinTypeId: source.skinTypeId,
-        ageRange: source.ageRange,
-        productPreference: source.productPreference,
-        concerns: {
-          createMany: { data: source.concerns.map(({ skinConcernId }) => ({ skinConcernId })) },
-        },
-        goals: {
-          createMany: { data: source.goals.map(({ beautyGoalId }) => ({ beautyGoalId })) },
-        },
-      },
-      select: { id: true },
-    });
-  }
-
-  async setLatestAnalysisSession(
-    userId: string,
-    sessionId: string,
-    db: SkinAnalysisDbClient = this.prisma,
-  ): Promise<void> {
-    await db.skinProfile.update({
-      where: { userId },
-      data: { latestSessionId: sessionId },
-      select: { id: true },
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Master data (analyzer candidates)
-  // ---------------------------------------------------------------------------
-
-  async getActiveSkinTypes() {
-    return this.prisma.skinType.findMany({
-      where: { isActive: true },
-      orderBy: [...activeOrder],
-      select: labelSelect,
-    });
-  }
-
-  async getActiveSkinConcerns() {
-    return this.prisma.skinConcern.findMany({
-      where: { isActive: true },
-      orderBy: [...activeOrder],
-      select: labelSelect,
-    });
+  /** An assessment keeps its own copy of the answers. */
+  async createAnswersCopy(userId: string, snapshot: AnswersSnapshot, tx: Prisma.TransactionClient): Promise<string> {
+    const id = generateUuidV7();
+    await tx.skinQuestionnaireResponse.create({ data: snapshotCreateData(id, userId, snapshot), select: { id: true } });
+    return id;
   }
 }

@@ -3,6 +3,14 @@ import { Router, type RequestHandler } from 'express';
 import { authenticate as defaultAuthenticate } from '../../common/middlewares/auth.middleware.js';
 import { validate } from '../../common/middlewares/validation.middleware.js';
 import type { SkinProfileController } from './skin-profile.controller.js';
+import { versionParamSchema } from '../skin-questionnaire/questionnaire.validation.js';
+import {
+  ingredientSearchSchema,
+  ownedProductParamSchema,
+  ownedProductSchema,
+  personalizationSchema,
+  submitAnswersSchema,
+} from './questionnaire-answers.validation.js';
 import { createSkinProfileSchema, updateSkinProfileSchema } from './skin-profile.validation.js';
 
 export function createSkinProfileRoutes(
@@ -154,6 +162,29 @@ export function createSkinProfileRoutes(
    *         description: Profile not created yet
    */
   router.delete('/', authMiddleware, controller.deleteProfile);
+
+  // ---- Questionnaire, owned products and privacy: docs/api/skin-profile.md ----
+
+  router.get('/questionnaire', controller.getQuestionnaire);
+  router.get('/questionnaire/versions/:version', validate({ params: versionParamSchema }), controller.getQuestionnaireVersion);
+  router.get('/ingredients', validate({ query: ingredientSearchSchema }), controller.searchIngredients);
+
+  router.get('/details', authMiddleware, controller.getDetails);
+  router.put('/answers', authMiddleware, validate({ body: submitAnswersSchema }), controller.submitAnswers);
+  router.delete('/data', authMiddleware, controller.deleteAllSkinData);
+
+  router.get('/owned-products', authMiddleware, controller.listOwnedProducts);
+  router.get('/owned-products/suggestions', authMiddleware, controller.suggestOwnedProducts);
+  router.put(
+    '/owned-products/:productId',
+    authMiddleware,
+    validate({ params: ownedProductParamSchema, body: ownedProductSchema }),
+    controller.putOwnedProduct,
+  );
+  router.delete('/owned-products/:productId', authMiddleware, validate({ params: ownedProductParamSchema }), controller.removeOwnedProduct);
+
+  router.get('/privacy', authMiddleware, controller.getPrivacy);
+  router.put('/privacy', authMiddleware, validate({ body: personalizationSchema }), controller.setPersonalization);
 
   return router;
 }

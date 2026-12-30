@@ -1,5 +1,7 @@
 import type { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaClient } from '../../../database/prisma.js';
+import { intelligenceListWhere, replacedConcernsWhere } from '../../product-intelligence/product-intelligence.repository.js';
+import type { IntelligenceListFilters } from '../../product-intelligence/product-intelligence.validation.js';
 
 export type AdminDbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -57,7 +59,8 @@ const productDetailSelect = {
   categories: { select: { category: { select: { id: true, name: true, slug: true } } } },
   tags: { select: { tag: { select: { id: true, name: true, slug: true } } } },
   skinTypes: { select: { skinType: { select: labelSelect } } },
-  skinConcerns: { select: { skinConcern: { select: labelSelect } } },
+  // Merged concerns are represented by their canonical option, which every such product also carries.
+  skinConcerns: { where: { skinConcern: { canonicalId: null } }, select: { skinConcern: { select: labelSelect } } },
   beautyGoals: { select: { beautyGoal: { select: labelSelect } } },
   branchStock: {
     select: { branchId: true, erpAvailable: true, branch: { select: { name: true } } },
@@ -76,6 +79,7 @@ export interface ProductListFilters {
   brandId?: string;
   categoryId?: string;
   includeDeleted: boolean;
+  intelligence?: IntelligenceListFilters;
 }
 
 /** Local enrichment columns: the only product scalars the admin may write. */
@@ -86,6 +90,29 @@ export interface ProductEnrichmentData {
   isFeatured?: boolean;
 }
 
+/** The filters of the product list, shared with the catalogue export so that both contain the same products. */
+export function productListWhere(filters: Omit<ProductListFilters, 'skip' | 'take'>): Prisma.ProductWhereInput {
+  const intelligence = intelligenceListWhere(filters.intelligence ?? {});
+  return {
+    ...(intelligence.length > 0 && { AND: intelligence }),
+    ...(!filters.includeDeleted && { deletedAt: null }),
+    ...(filters.status !== undefined && { status: filters.status }),
+    ...(filters.brandId !== undefined && { brandId: filters.brandId }),
+    ...(filters.categoryId !== undefined && { categories: { some: { categoryId: filters.categoryId } } }),
+    ...(filters.search !== undefined && {
+      OR: [
+        { name: { contains: filters.search } },
+        { nameAr: { contains: filters.search } },
+        { nameEn: { contains: filters.search } },
+        { slug: { contains: filters.search } },
+        { sku: { contains: filters.search } },
+        { barcode: { contains: filters.search } },
+        { erpExternalId: { contains: filters.search } },
+      ],
+    }),
+  };
+}
+
 export class AdminProductsRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -94,23 +121,7 @@ export class AdminProductsRepository {
   }
 
   async listProducts(filters: ProductListFilters): Promise<{ items: AdminProductSummaryRecord[]; total: number }> {
-    const where: Prisma.ProductWhereInput = {
-      ...(!filters.includeDeleted && { deletedAt: null }),
-      ...(filters.status !== undefined && { status: filters.status }),
-      ...(filters.brandId !== undefined && { brandId: filters.brandId }),
-      ...(filters.categoryId !== undefined && { categories: { some: { categoryId: filters.categoryId } } }),
-      ...(filters.search !== undefined && {
-        OR: [
-          { name: { contains: filters.search } },
-          { nameAr: { contains: filters.search } },
-          { nameEn: { contains: filters.search } },
-          { slug: { contains: filters.search } },
-          { sku: { contains: filters.search } },
-          { barcode: { contains: filters.search } },
-          { erpExternalId: { contains: filters.search } },
-        ],
-      }),
-    };
+    const where = productListWhere(filters);
 
     const [items, total] = await Promise.all([
       this.prisma.product.findMany({
@@ -138,10 +149,14 @@ export class AdminProductsRepository {
     return rows.map((r) => r.id);
   }
 
-  async findExistingSkinConcernIds(ids: string[]): Promise<string[]> {
-    if (ids.length === 0) return [];
-    const rows = await this.prisma.skinConcern.findMany({ where: { id: { in: ids } }, select: { id: true } });
-    return rows.map((r) => r.id);
+  /** Maps each existing concern id to the option to store: itself, or the one it was merged into. */
+  async findCanonicalConcernIds(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.prisma.skinConcern.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, canonicalId: true },
+    });
+    return new Map(rows.map((r) => [r.id, r.canonicalId ?? r.id]));
   }
 
   async findExistingBeautyGoalIds(ids: string[]): Promise<string[]> {
@@ -164,7 +179,7 @@ export class AdminProductsRepository {
   }
 
   async replaceSkinConcerns(productId: string, concernIds: string[], db: AdminDbClient = this.prisma): Promise<void> {
-    await db.productSkinConcern.deleteMany({ where: { productId } });
+    await db.productSkinConcern.deleteMany({ where: replacedConcernsWhere(productId, concernIds) });
     if (concernIds.length > 0) {
       await db.productSkinConcern.createMany({
         data: concernIds.map((skinConcernId) => ({ productId, skinConcernId })),

@@ -16,13 +16,10 @@ const product = {
 } as unknown as ProductDetail;
 
 const ALLOWED_KEYS = [
-  "beautyGoalIds",
   "howToUse",
   "ingredients",
   "isFeatured",
   "keyIngredient",
-  "skinConcernIds",
-  "skinTypeIds",
   "tags",
 ];
 
@@ -34,13 +31,10 @@ describe("product enrichment form", () => {
       howToUse: "",
       ingredients: "Aqua, Glycerin",
       tags: ["Vegan"],
-      skinTypeIds: ["st1"],
-      skinConcernIds: [],
-      beautyGoalIds: ["bg1"],
     });
   });
 
-  it("sends only the enrichment keys the backend accepts, with blanks as null", () => {
+  it("sends only the enrichment keys this form edits, with blanks as null", () => {
     const payload = toEnrichmentPayload({ ...productToEnrichmentValues(product), keyIngredient: "  ", howToUse: " Apply daily " });
     expect(Object.keys(payload).sort()).toEqual(ALLOWED_KEYS);
     expect(payload.keyIngredient).toBeNull();

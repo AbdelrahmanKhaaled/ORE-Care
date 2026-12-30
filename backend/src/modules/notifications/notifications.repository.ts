@@ -27,6 +27,10 @@ export interface NotificationListFilters {
 export class NotificationsRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
+  transaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    return this.prisma.$transaction(work);
+  }
+
   async createNotification(
     data: {
       id: string;

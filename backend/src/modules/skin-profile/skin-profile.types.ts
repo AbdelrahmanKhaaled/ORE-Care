@@ -17,8 +17,9 @@ export interface BeautyGoalOption {
 }
 
 export interface QuestionnaireAnswers {
-  ageRange: AgeRange;
-  productPreference: ProductPreference;
+  /** Null when not answered, or answered with a value only the questionnaire offers. */
+  ageRange: AgeRange | null;
+  productPreference: ProductPreference | null;
   submittedAt: Date | string;
 }
 

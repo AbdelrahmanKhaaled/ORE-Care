@@ -74,6 +74,8 @@ export class AuthRepository {
 
   /**
    * Issues a new OTP and, in the same transaction, retires every unconsumed code for that phone.
+   * READ COMMITTED: with MySQL's default the update also locks the gap next to the phone number, and two different
+   * customers who ask for a code at the same moment then block each other's insert until one of them fails.
    */
   async replaceActiveOtp(data: Prisma.OtpVerificationCreateInput): Promise<OtpVerification> {
     const [, created] = await this.prisma.$transaction([
@@ -82,7 +84,7 @@ export class AuthRepository {
         data: retireOtp(),
       }),
       this.prisma.otpVerification.create({ data }),
-    ]);
+    ], { isolationLevel: 'ReadCommitted' });
     return created;
   }
 

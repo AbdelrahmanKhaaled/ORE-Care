@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { ProductCard, ProductCardSkeleton } from "@/features/catalog/components/product-card";
+import { productHref } from "@/features/catalog/lib/catalog-routes";
 import { cn } from "@/lib/utils";
 import type { ProductListItem } from "@/types/catalog";
 
@@ -15,6 +16,8 @@ interface ProductGridProps {
   "aria-label"?: string;
   renderFooter?: (product: ProductListItem) => ReactNode;
   onWishlistToggle?: (product: ProductListItem, wasSaved: boolean) => void;
+  /** The product page is being opened from this list. */
+  onOpen?: (product: ProductListItem) => void;
 }
 
 export function ProductGrid({
@@ -25,11 +28,17 @@ export function ProductGrid({
   "aria-label": label,
   renderFooter,
   onWishlistToggle,
+  onOpen,
 }: ProductGridProps) {
   return (
     <ul className={cn(gridClass, className)} aria-label={label}>
       {products.map((product, index) => (
-        <li key={product.id}>
+        <li
+          key={product.id}
+          onClickCapture={onOpen ? (event) => {
+            if ((event.target as HTMLElement).closest("a")?.getAttribute("href") === productHref(product.slug)) onOpen(product);
+          } : undefined}
+        >
           <ProductCard
             product={product}
             dealTone={dealTone}

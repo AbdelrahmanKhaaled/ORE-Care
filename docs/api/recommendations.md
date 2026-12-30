@@ -1,10 +1,40 @@
 # ORÈ CARE — Recommendations Module API Specification
 
-**Document Version:** 1.0.0  
+**Document Version:** 2.0.0  
 **Status:** Implemented (Rule-based)  
-**Date:** 2026-09-28  
+**Date:** 2026-12-29  
 **Base Path:** `/api/recommendations` (also mounted under `/api/v1/recommendations`)  
-**Security:** Bearer JWT access token required  
+**Security:** Bearer JWT access token required for `GET /recommendations`; the endpoints below say what they need  
+
+> **New in 2.0.0: sections for the home and product pages, events and feedback.**
+>
+> | Method and path | Purpose |
+> |---|---|
+> | `GET /features` | Which features are released |
+> | `GET /recommendations/home` | Sections for the home page |
+> | `GET /recommendations/products/:productId` | Sections for a product page |
+> | `GET /recommendations/sections/:section` | One section |
+> | `POST /recommendations/events` | Views, impressions and clicks |
+> | `PUT`, `DELETE /recommendations/feedback/:productId` | "Not interested", and undo |
+> | `DELETE /recommendations/history` | Delete the recorded activity |
+> | `/admin/recommendations/*` | Settings, trial run, status, refresh |
+>
+> - Requests, answers and errors: [Phase 04 API contracts](../skin-intelligence/phase-04/PHASE_04_API_CONTRACTS.md)
+> - Rules and scoring: [Recommendation engine specification](../skin-intelligence/phase-04/PHASE_04_RECOMMENDATION_ENGINE_SPEC.md)
+>
+> **Added in Phase 05 (nothing was removed):**
+>
+> - Section answers have `activity`: `ALLOWED`, `AGE_RESTRICTED`, `NOT_ALLOWED`, `NOTICE_OUTDATED`, or `null` for guests. Send `PRODUCT_VIEW` only when it is `ALLOWED`. Nothing is linked to customers under 18 or of unknown age.
+> - `PUT /recommendations/feedback/:productId` can answer 409 `AGE_RESTRICTED`.
+> - See [Phase 05 API contracts](../skin-intelligence/phase-05/PHASE_05_API_CONTRACTS.md#11-changes-to-customer-endpoints). Analytics for the dashboard: [skin-intelligence-admin.md](skin-intelligence-admin.md).
+>
+> **Changed in Phase 06:**
+>
+> - Only customers who said they are 18 or older get anything chosen from their answers or activity. This now also covers `GET /recommendations`: for a customer under 18 or of unknown age it answers with an empty list. Sections still answer, with general lists only; `personalization` can be `ON` while `activity` is `AGE_RESTRICTED`.
+> - Products with a declared allergen stay hidden from these customers in every section.
+> - The mobile contract with examples: [Phase 06 mobile API contracts](../skin-intelligence/phase-06/PHASE_06_MOBILE_API_CONTRACTS.md).
+>
+> The rest of this document describes `GET /recommendations`, which stays for existing apps. New clients use the sections.
 
 ---
 
@@ -18,7 +48,16 @@ It uses a **rule-based scoring engine**, with no AI, machine learning or externa
 createRecommendationsModule({ database, provider: myAiProvider });
 ```
 
-Recommendations are computed on demand and are **not persisted**. `AiRecommendation` exists in the schema but is not written to. No schema or migration changes were made.
+Recommendations are computed on demand and are **not persisted**. `AiRecommendation` exists in the schema but is not written to.
+
+> **Changed in 2.0.0.** Only products that pass every personal check are returned: approved and complete data, allergies, sensitivity, skin type and general care. A customer who is not sure about allergies, or named an unlisted one, gets an empty list. Request and response are unchanged.
+>
+> **Changed in 1.2.0.** The request and response are unchanged.
+>
+> - Customers who used the new questionnaire get suggestions only after allowing them (`PUT /api/skin-profile/privacy`). Customers of the older form keep them until they decline.
+> - Products with an allergen the customer declared are left out.
+> - Since 1.1.0, ranking uses only the customer's declared answers, never a skin analysis.
+> - They are only as reliable as the product data. Never describe them as safe or as medical advice.
 
 ### Models used
 
@@ -26,10 +65,9 @@ Recommendations are computed on demand and are **not persisted**. `AiRecommendat
 |---|---|
 | `User` | Authenticated requester |
 | `SkinProfile` → `SkinQuestionnaireResponse` | Skin type, concerns and beauty goals |
-| `AiAnalysisSession` | Latest `COMPLETED` session; detected skin type and concerns are read from `rawOutput.result` |
-| `AiAnalysisMetric` | Metric scores of that session |
 | `Product` | Candidates (`status = ACTIVE`, `deletedAt = null`) plus rating, featured flag and purchase count for tie-breaks |
 | `ProductSkinType`, `ProductSkinConcern`, `ProductBeautyGoal` | Product targeting metadata used for matching |
+| `ProductIntelligence` | Approval, ingredients, allergens, suitability and `recommendationEnabled`. Products without approved data are not candidates |
 | `Inventory` | Stock status (sellable = `erpAvailable − reservedQuantity`); prices come from the product's ERP price fields |
 | `Category`, `Brand`, `ProductImage` | Response data and optional filters |
 
@@ -51,15 +89,18 @@ Recommendations are computed on demand and are **not persisted**. `AiRecommendat
 ## 3. Recommendation Flow
 
 1. Take the user from the access token. No user id is accepted from the client.
-2. Load the user's skin profile. If there is **no profile**, return an empty `items` list.
-3. Load the user's latest `COMPLETED` skin analysis, if one exists. Pending and failed sessions are ignored.
-4. Fetch candidate products. A candidate must meet all of these:
+2. Load the user's skin profile. If there is **no profile**, the customer did not allow suggestions, or is under 18 or of unknown age, return an empty `items` list with `basedOn.skinProfile: false`.
+3. Fetch candidate products. A candidate must meet all of these:
    - `ACTIVE` and not soft-deleted
    - linked to at least one of the target skin types, concerns or goals
+   - not switched off for recommendations by an admin
+   - passes the [personal safety checks](../skin-intelligence/phase-04/PHASE_04_RECOMMENDATION_ENGINE_SPEC.md#3-personal-safety-checks)
    - matches the optional category and brand filters
 
    At most 500 candidates are loaded per request.
-5. Score and rank the candidates with the engine, then paginate.
+4. Score and rank the candidates with the engine, then paginate.
+
+Concerns that were merged (for example `AGING` into `WRINKLES`) count as the concern they were merged into, for the customer and for the product.
 
 ---
 
@@ -67,30 +108,17 @@ Recommendations are computed on demand and are **not persisted**. `AiRecommendat
 
 ### Inputs
 
-- **Primary skin type.** The skin type detected by the latest analysis, or the profile's skin type if there is no analysis.
-- **Secondary skin type.** The profile's skin type, used only when the analysis detected a different one.
-- **Concerns.** Profile concerns combined with concerns detected by the analysis.
-- **Goals.** Profile beauty goals.
-- **Weak metrics.** Analysis metrics scoring below 60. Each one maps to the beauty goal that addresses it:
-
-| Metric | Beauty goal code |
-|---|---|
-| HYDRATION | HYDRATION |
-| BRIGHTNESS | BRIGHTENING |
-| PORES | OIL_CONTROL |
-| SENSITIVITY | SOOTHING |
-| TEXTURE | SKIN_REPAIR |
+- **Skin type.** The profile's skin type.
+- **Concerns.** The profile's concerns.
+- **Goals.** The profile's beauty goals.
 
 ### Points
 
 | Rule | Points | Max counted |
 |---|---|---|
-| Matches primary skin type | +30 | 1 |
-| Matches secondary skin type | +15 | 1 |
-| Matches a concern (profile *or* analysis) | +20 | 3 concerns |
-| Matches a concern in profile *and* analysis | +25 | (within the 3) |
+| Matches the skin type in the profile | +30 | 1 |
+| Matches a concern in the profile | +20 | 3 concerns |
 | Matches a profile beauty goal | +15 | 2 goals |
-| Has the goal for a weak metric | +10 | 2 metrics |
 
 ### Normalisation and ranking
 
@@ -99,13 +127,8 @@ Recommendations are computed on demand and are **not persisted**. `AiRecommendat
 - **Order.** Sorted by score, then featured flag, then rating, then purchase count, then name.
 - **Reasons.** Every matched rule adds one reason, for example:
   - `Matches oily skin`
-  - `Matches your dry skin detected by skin analysis`
-  - `Also suits the oily skin in your profile`
   - `Targets acne concern`
-  - `Targets acne concern (confirmed by skin analysis)`
-  - `Targets dryness detected by skin analysis`
   - `Supports your hydration goal`
-  - `Helps improve hydration based on your skin analysis`
 
 ---
 
@@ -150,11 +173,13 @@ Recommendations are computed on demand and are **not persisted**. `AiRecommendat
         ]
       }
     ],
-    "basedOn": { "skinProfile": true, "skinAnalysis": true },
+    "basedOn": { "skinProfile": true, "skinAnalysis": false },
     "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
   }
 }
 ```
+
+`basedOn.skinAnalysis` is kept for compatibility and is always `false`.
 
 ### Without a skin profile (`200`)
 
@@ -175,8 +200,8 @@ Recommendations are computed on demand and are **not persisted**. `AiRecommendat
 ## 6. Security
 
 - The `authenticate` middleware is required.
-- The profile and analysis are always loaded for the token's user, so no other user's data is used or returned.
-- Each item contains only `product`, `score` and `reasons`. Internal scoring inputs are not exposed: raw points, product targeting ids, featured flag, purchase count, analysis ids and metric values.
+- The profile is always loaded for the token's user, so no other user's data is used or returned.
+- Each item contains only `product`, `score` and `reasons`. Internal scoring inputs are not exposed: raw points, product targeting ids, featured flag, purchase count, and anything from product intelligence (review state, notes, admin priority).
 
 ---
 

@@ -1,135 +1,54 @@
 import { AppError } from '../../common/errors/AppError.js';
 import { generateUuidV7 } from '../../common/utils/uuid.js';
 import type { Prisma } from '../../generated/prisma/client.js';
-import { AiMetricType, AiSessionStatus } from '../../generated/prisma/enums.js';
-import type {
-  AnalysisDetailsRecord,
-  AnalysisSummaryRecord,
-  SkinAnalysisRepository,
-} from './skin-analysis.repository.js';
-import type {
-  AnalysisDetailsResponse,
-  AnalysisLabel,
-  AnalyzerQuestionnaire,
-  AnalysisSummaryResponse,
-  PaginatedAnalysesResponse,
-  SkinAnalyzer,
-  SkinAnalyzerOutput,
-  StoredAnalysisOutput,
-  StoredAnalysisResult,
-} from './skin-analysis.types.js';
+import { AiSessionStatus } from '../../generated/prisma/enums.js';
+import { ageRangeFromBirthDate, toSnapshot } from '../skin-profile/skin-answers.js';
+import { lockCustomer } from '../skin-profile/skin-data-erasure.js';
+import type { AnalysisDetailsRecord, AnalysisSummaryRecord, SkinAnalysisRepository } from './skin-analysis.repository.js';
+import type { AnalysisDetailsResponse, AnalysisSummaryResponse, PaginatedAnalysesResponse } from './skin-analysis.types.js';
 import type { AnalysisListQueryInput, CreateAnalysisBodyInput } from './skin-analysis.validation.js';
-
-const METRIC_ORDER = Object.values(AiMetricType);
-const MAX_ERROR_MESSAGE_LENGTH = 500;
+import { assessAnswers, ASSESSMENT_PROVIDER, ASSESSMENT_RULES_VERSION } from './skin-assessment.js';
 
 export class SkinAnalysisService {
-  constructor(
-    private readonly skinAnalysisRepository: SkinAnalysisRepository,
-    private readonly analyzer: SkinAnalyzer,
-  ) {}
+  constructor(private readonly skinAnalysisRepository: SkinAnalysisRepository) {}
 
   /**
-   * Starts an analysis for the current user and runs the analyzer synchronously.
-   * The user's current skin questionnaire is the analysis input alongside the image.
+   * Records an assessment of the customer's current answers. The result is worked out from the stored answers whenever
+   * it is read, so there is nothing to compute, wait for or fail here. An image URL is accepted and echoed for older
+   * clients but never used.
    */
   async createAnalysis(userId: string, input: CreateAnalysisBodyInput): Promise<AnalysisDetailsResponse> {
-    const profile = await this.skinAnalysisRepository.getSkinProfileByUserId(userId);
-    if (!profile) {
-      throw AppError.badRequest('Complete your skin profile before starting a skin analysis');
-    }
+    const id = generateUuidV7();
+    await this.skinAnalysisRepository.runInTransaction(async (tx) => {
+      await lockCustomer(tx, userId);
+      const profile = await this.skinAnalysisRepository.getSkinProfileByUserId(userId, tx);
+      if (!profile) {
+        throw AppError.badRequest('Complete your skin profile before starting a skin analysis');
+      }
 
-    const sessionId = generateUuidV7();
-    const imageUrl = input.imageUrl ?? null;
-    const storedInput: StoredAnalysisOutput = { imageUrl };
-    const answers = profile.currentResponse;
-    const questionnaire: AnalyzerQuestionnaire = {
-      skinTypeId: answers.skinTypeId,
-      ageRange: answers.ageRange,
-      productPreference: answers.productPreference,
-      concernIds: answers.concerns.map((c) => c.skinConcernId),
-      goalIds: answers.goals.map((g) => g.beautyGoalId),
-    };
-
-    try {
-      await this.skinAnalysisRepository.runInTransaction(async (tx) => {
-        // Each session requires its own questionnaire response (unique FK), so a
-        // response already used by an earlier analysis is copied first.
-        const current = profile.currentResponse;
-        const questionnaireResponseId = current.aiAnalysisSession
-          ? (await this.skinAnalysisRepository.copyQuestionnaireResponse(current, { id: generateUuidV7(), userId }, tx))
-              .id
+      const current = profile.currentResponse;
+      const ageRange = ageRangeFromBirthDate(profile.user.profile?.dateOfBirth) ?? current.ageRange;
+      // Each assessment has its own answers. A copy is needed when the current ones already belong to an earlier
+      // assessment, or when the account's date of birth now says something else than the answer did.
+      const questionnaireResponseId =
+        current.aiAnalysisSession || ageRange !== current.ageRange
+          ? await this.skinAnalysisRepository.createAnswersCopy(userId, { ...toSnapshot(current), ageRange }, tx)
           : current.id;
 
-        await this.skinAnalysisRepository.createAnalysisSession(
-          {
-            id: sessionId,
-            userId,
-            questionnaireResponseId,
-            status: AiSessionStatus.PROCESSING,
-            provider: this.analyzer.provider,
-            modelVersion: this.analyzer.modelVersion,
-            startedAt: new Date(),
-            rawOutput: toJson(storedInput),
-          },
-          tx,
-        );
-      });
-    } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        throw AppError.conflict('Another skin analysis is being started. Please try again.');
-      }
-      throw error;
-    }
-
-    let output: SkinAnalyzerOutput;
-    try {
-      const [skinTypes, concerns] = await Promise.all([
-        this.skinAnalysisRepository.getActiveSkinTypes(),
-        this.skinAnalysisRepository.getActiveSkinConcerns(),
-      ]);
-      output = await this.analyzer.analyze({ imageUrl, questionnaire, skinTypes, concerns });
-    } catch (error) {
-      await this.markFailed(sessionId, error);
-      return this.getAnalysisDetails(userId, sessionId);
-    }
-
-    const result: StoredAnalysisResult = {
-      skinType: toLabel(output.skinType),
-      concerns: output.concerns.map(toLabel),
-      confidenceScore: output.confidenceScore,
-    };
-
-    try {
-      await this.skinAnalysisRepository.runInTransaction(async (tx) => {
-        await this.skinAnalysisRepository.updateAnalysisSession(
-          sessionId,
-          {
-            status: AiSessionStatus.COMPLETED,
-            headlineGoal: output.headlineGoal,
-            reportSummary: output.summary,
-            rawOutput: toJson({ ...storedInput, result }),
-            completedAt: new Date(),
-          },
-          tx,
-        );
-        await this.skinAnalysisRepository.createAnalysisResult(sessionId, output.metrics, tx);
-        await this.skinAnalysisRepository.setLatestAnalysisSession(userId, sessionId, tx);
-      });
-    } catch (error) {
-      await this.markFailed(sessionId, error).catch(() => undefined);
-      throw error;
-    }
-
-    return this.getAnalysisDetails(userId, sessionId);
-  }
-
-  private async markFailed(sessionId: string, error: unknown): Promise<void> {
-    await this.skinAnalysisRepository.updateAnalysisSession(sessionId, {
-      status: AiSessionStatus.FAILED,
-      errorMessage: errorText(error),
-      completedAt: new Date(),
+      await this.skinAnalysisRepository.createCompletedAnalysis(
+        {
+          id,
+          userId,
+          questionnaireResponseId,
+          provider: ASSESSMENT_PROVIDER,
+          modelVersion: ASSESSMENT_RULES_VERSION,
+          imageUrl: input.imageUrl ?? null,
+        },
+        tx,
+      );
     });
+
+    return this.getAnalysisDetails(userId, id);
   }
 
   async getAnalysisHistory(userId: string, query: AnalysisListQueryInput): Promise<PaginatedAnalysesResponse> {
@@ -166,12 +85,12 @@ export class SkinAnalysisService {
    * copied for the analysis goes with it; the profile's current answers stay.
    */
   async deleteAnalysis(userId: string, analysisId: string): Promise<{ message: string }> {
-    const session = await this.skinAnalysisRepository.getAnalysisOwnership(analysisId);
-    if (!session || session.userId !== userId) {
-      throw AppError.notFound('Skin analysis not found');
-    }
-
     await this.skinAnalysisRepository.runInTransaction(async (tx) => {
+      await lockCustomer(tx, userId);
+      const session = await this.skinAnalysisRepository.getAnalysisOwnership(analysisId, tx);
+      if (!session || session.userId !== userId) {
+        throw AppError.notFound('Skin analysis not found');
+      }
       const profile = await this.skinAnalysisRepository.getSkinProfileByUserId(userId, tx);
       if (profile?.currentResponse.id === session.questionnaireResponseId) {
         await this.skinAnalysisRepository.deleteAnalysisSession(analysisId, tx);
@@ -187,63 +106,24 @@ export class SkinAnalysisService {
   private toSummaryResponse(session: AnalysisSummaryRecord): AnalysisSummaryResponse {
     return {
       id: session.id,
-      imageUrl: parseStoredOutput(session.rawOutput)?.imageUrl ?? null,
+      imageUrl: storedImageUrl(session.rawOutput),
       status: session.status,
       createdAt: session.createdAt,
     };
   }
 
+  /** Older sessions are answered the same way: from the answers they were made with, never from what was stored. */
   private toDetailsResponse(session: AnalysisDetailsRecord): AnalysisDetailsResponse {
-    const stored = parseStoredOutput(session.rawOutput);
-    const result =
-      session.status === AiSessionStatus.COMPLETED && stored?.result
-        ? {
-            skinType: stored.result.skinType,
-            concerns: stored.result.concerns,
-            confidenceScore: stored.result.confidenceScore,
-            metrics: [...session.metrics].sort(
-              (a, b) => METRIC_ORDER.indexOf(a.metric) - METRIC_ORDER.indexOf(b.metric),
-            ),
-            headlineGoal: session.headlineGoal,
-            summary: session.reportSummary,
-            recommendations: [] as [],
-          }
-        : null;
-
     return {
       ...this.toSummaryResponse(session),
       startedAt: session.startedAt,
       completedAt: session.completedAt,
-      result,
+      result: session.status === AiSessionStatus.COMPLETED ? assessAnswers(session.questionnaireResponse) : null,
     };
   }
 }
 
-function toLabel(label: AnalysisLabel): AnalysisLabel {
-  return { id: label.id, code: label.code, name: label.name };
-}
-
-function toJson(value: StoredAnalysisOutput): Prisma.InputJsonValue {
-  return value as unknown as Prisma.InputJsonValue;
-}
-
-function parseStoredOutput(raw: Prisma.JsonValue | null): StoredAnalysisOutput | null {
+function storedImageUrl(raw: Prisma.JsonValue | null): string | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
-  const value = raw as Record<string, unknown>;
-  if (typeof value.imageUrl !== 'string' && value.imageUrl !== null) return null;
-  return value as unknown as StoredAnalysisOutput;
-}
-
-function errorText(error: unknown): string {
-  const message = error instanceof Error ? error.message : 'Unknown analyzer error';
-  return message.slice(0, MAX_ERROR_MESSAGE_LENGTH);
-}
-
-function isUniqueConstraintError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code: unknown }).code === 'P2002'
-  );
+  return typeof raw.imageUrl === 'string' ? raw.imageUrl : null;
 }

@@ -8,6 +8,9 @@ import { generateUuidV7 } from '@/common/utils/uuid.js';
 import { appInfo } from '@/config/app-info.js';
 import { env } from '@/config/env.js';
 import type { PrismaClient } from '@/database/prisma.js';
+
+import { unansweredColumns } from '../../helpers/skin-answers.js';
+import { EMPTY_STATE } from '@/modules/product-intelligence/product-intelligence.rules.js';
 import { generateRecommendations } from '@/modules/recommendations/recommendation.engine.js';
 
 interface Label {
@@ -37,6 +40,8 @@ interface ProductFixture {
   skinTypeIds: string[];
   concernIds: string[];
   goals: Label[];
+  /** Overrides of the approved data every fixture has; null when nobody has entered any. */
+  intelligence: Record<string, unknown> | null;
 }
 
 interface ProfileFixture {
@@ -67,6 +72,17 @@ interface ProductWhere {
   brand?: { slug: string };
 }
 
+/** The row `findForEvaluation` reads. */
+const toEvaluationRow = (p: ProductFixture) => ({
+  id: p.id, status: p.status, deletedAt: p.deletedAt, skinTypeIds: p.skinTypeIds, concernIds: p.concernIds, goalIds: p.goals.map(({ id }) => id),
+  ingredients: [{ id: 'base', key: 0, at: 0 }], allergens: null,
+});
+const toIntelligenceRow = (p: ProductFixture) => ({
+  ...EMPTY_STATE, productId: p.id, careClass: 'FACE_SKINCARE', routineStepId: 'step', routineStep: { id: 'step', code: 'SERUM', nameAr: '', nameEn: '', isActive: true }, useMorning: true, useEvening: true,
+  usageFrequency: 'DAILY', instructionsAr: 'x', instructionsEn: 'x', ingredientsDeclaration: 'COMPLETE', allergenDeclaration: 'NONE_DECLARED', sensitiveSkin: 'SUITABLE',
+  generalCare: 'SUITABLE', restrictionStatus: 'NONE', recommendationEnabled: true, reviewStatus: 'APPROVED', version: 1, safetyVersion: 1, approvedSafetyVersion: 1, ...p.intelligence,
+});
+
 function createInMemoryRecommendationsPrisma() {
   const users: Array<{ id: string; fullName: string; phoneE164: string; role: string; status: string; deletedAt: null }> =
     [];
@@ -86,7 +102,13 @@ function createInMemoryRecommendationsPrisma() {
   };
 
   const mockPrisma = {
-    $queryRaw: vi.fn().mockResolvedValue([{ 1: 1 }]),
+    $queryRaw: vi.fn(async (query?: { sql?: string; values?: unknown[] }) =>
+      query?.sql?.includes('product_ingredients') ? products.filter((p) => query.values!.includes(p.id)).map(toEvaluationRow) : [{ 1: 1 }]),
+    productIntelligence: {
+      findMany: vi.fn(async ({ where }: { where: { productId: { in: string[] } } }) => products.filter((p) => p.intelligence && where.productId.in.includes(p.id)).map(toIntelligenceRow)),
+    },
+    ingredientGroupMember: { findMany: vi.fn(async () => []) },
+    userProfile: { findUnique: vi.fn(async () => null) },
     user: {
       findUnique: vi.fn(async ({ where }) => users.find((u) => u.id === where.id) ?? null),
     },
@@ -95,7 +117,14 @@ function createInMemoryRecommendationsPrisma() {
         const profile = profiles.find((p) => p.userId === where.userId);
         if (!profile) return null;
         return {
+          version: 1,
+          user: { profile: null },
           currentResponse: {
+            ...unansweredColumns(),
+            ageRange: 'AGE_25_35',
+            sensitivity: 'LOW',
+            allergyStatus: 'NONE',
+            skinTypeId: profile.skinType.id,
             skinType: profile.skinType,
             concerns: profile.concerns.map((skinConcern) => ({ skinConcern })),
             goals: profile.goals.map((beautyGoal) => ({ beautyGoal })),
@@ -103,6 +132,8 @@ function createInMemoryRecommendationsPrisma() {
         };
       }),
     },
+    skinPersonalizationConsent: { findFirst: vi.fn(async (): Promise<{ granted: boolean } | null> => null) },
+    customerOwnedProduct: { findMany: vi.fn(async () => []) },
     aiAnalysisSession: {
       findFirst: vi.fn(async ({ where }) => {
         const latest = sessions
@@ -111,6 +142,8 @@ function createInMemoryRecommendationsPrisma() {
         return latest ? { id: latest.id, rawOutput: latest.rawOutput, metrics: latest.metrics } : null;
       }),
     },
+    skinType: { findMany: vi.fn(async () => [...new Set(products.flatMap((p) => p.skinTypeIds))].map((id) => ({ id }))) },
+    compatibilityRule: { findMany: vi.fn(async () => []) },
     product: {
       findMany: vi.fn(async ({ where, take }: { where: ProductWhere; take: number }) =>
         products
@@ -212,6 +245,7 @@ describe('Recommendations Module Integration Tests', () => {
       skinTypeIds: [],
       concernIds: [],
       goals: [],
+      intelligence: {},
       ...overrides,
     });
   };
@@ -257,7 +291,8 @@ describe('Recommendations Module Integration Tests', () => {
       brand: brandB,
       categories: [creams],
     });
-    addProduct('acneSpot', { concernIds: [C.acne.id], regularPrice: 90, erpAvailable: 0 });
+    // Body care: what is known about it does not depend on the skin type of the face.
+    addProduct('acneSpot', { concernIds: [C.acne.id], regularPrice: 90, erpAvailable: 0, intelligence: { careClass: 'BODY_CARE' } });
     addProduct('glowSerum', { goals: [G.brightening] });
     const matchesEverything = {
       skinTypeIds: [T.oily.id, T.dry.id],
@@ -341,6 +376,7 @@ describe('Recommendations Module Integration Tests', () => {
       db.fixtures.products.splice(0, db.fixtures.products.length);
       addProduct('oilGel', {
         skinTypeIds: [T.oily.id],
+        concernIds: [C.acne.id],
         isFeatured: true,
         regularPrice: 300,
         salePrice: 220,
@@ -366,7 +402,7 @@ describe('Recommendations Module Integration Tests', () => {
 
     it('returns products without a brand or SKU with null values', async () => {
       db.fixtures.products.splice(0, db.fixtures.products.length);
-      addProduct('bare', { skinTypeIds: [T.oily.id], brand: null, sku: null });
+      addProduct('bare', { skinTypeIds: [T.oily.id], concernIds: [C.acne.id], brand: null, sku: null });
 
       const res = await getRecs(userA.token);
 
@@ -409,60 +445,120 @@ describe('Recommendations Module Integration Tests', () => {
   });
 
   // ===========================================================================
-  // 2. LATEST SKIN ANALYSIS
+  // 2. SKIN ANALYSES HAVE NO INFLUENCE (regression: their values are placeholders, not measurements)
   // ===========================================================================
-  describe('Latest skin analysis', () => {
-    it('uses the latest completed analysis to change recommendations', async () => {
+  describe('Skin analyses', () => {
+    it.each([
+      ['contradicts the profile', () => addAnalysis(userA.id, 'COMPLETED', T.dry, [C.dryness], [{ metric: 'HYDRATION', score: 45 }])],
+      ['agrees with the profile', () => addAnalysis(userA.id, 'COMPLETED', T.oily, [C.acne], [])],
+      ['reports weak metrics', () => addAnalysis(userA.id, 'COMPLETED', T.oily, [], [{ metric: 'BRIGHTNESS', score: 30 }])],
+      ['failed', () => addAnalysis(userA.id, 'FAILED', T.dry, [], [])],
+    ])('returns exactly the same response when an analysis %s', async (_case, analyse) => {
       const before = await getRecs(userA.token);
-      expect(itemIds(before)).not.toContain(ids.hydraCream);
-
-      addAnalysis(userA.id, 'COMPLETED', T.dry, [C.dryness], [
-        { metric: 'HYDRATION', score: 45 },
-        { metric: 'BRIGHTNESS', score: 80 },
-      ]);
+      analyse();
       const after = await getRecs(userA.token);
 
-      expect(after.body.data.basedOn).toEqual({ skinProfile: true, skinAnalysis: true });
-      expect(itemIds(after)).toContain(ids.hydraCream);
-      const hydra = after.body.data.items.find((i: { product: { id: string } }) => i.product.id === ids.hydraCream);
-      expect(hydra.reasons).toEqual([
-        'Matches your dry skin detected by skin analysis',
-        'Targets dryness detected by skin analysis',
-        'Helps improve hydration based on your skin analysis',
-      ]);
-
-      const gel = after.body.data.items.find((i: { product: { id: string } }) => i.product.id === ids.oilGel);
-      expect(gel.reasons[0]).toBe('Also suits the oily skin in your profile');
-      expect(gel.score).toBeLessThan(100);
+      expect(after.status).toBe(200);
+      expect(after.body.data).toEqual(before.body.data);
+      expect(after.body.data.basedOn).toEqual({ skinProfile: true, skinAnalysis: false });
+      expect(JSON.stringify(after.body)).not.toMatch(/detected|analysis\b.*skin type/i);
     });
 
-    it('boosts concerns confirmed by the analysis', async () => {
-      addAnalysis(userA.id, 'COMPLETED', T.oily, [C.acne], []);
-
-      const res = await getRecs(userA.token);
-      const spot = res.body.data.items.find((i: { product: { id: string } }) => i.product.id === ids.acneSpot);
-
-      expect(spot.reasons).toEqual(['Targets acne concern (confirmed by skin analysis)']);
-    });
-
-    it('recommends products for weak metrics through beauty goals', async () => {
-      addAnalysis(userA.id, 'COMPLETED', T.oily, [], [{ metric: 'BRIGHTNESS', score: 30 }]);
-
-      const res = await getRecs(userA.token);
-      const glow = res.body.data.items.find((i: { product: { id: string } }) => i.product.id === ids.glowSerum);
-
-      expect(glow.reasons).toEqual(['Helps improve brightness based on your skin analysis']);
-    });
-
-    it('ignores analyses that are not completed and uses the newest completed one', async () => {
+    it('never reads the stored analyses', async () => {
       addAnalysis(userA.id, 'COMPLETED', T.dry, [C.dryness], []);
-      addAnalysis(userA.id, 'FAILED', T.oily, [], []);
+      await getRecs(userA.token);
+
+      expect(db.aiAnalysisSession.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Personal choices', () => {
+    it('returns nothing to a customer who declined personal suggestions', async () => {
+      db.skinPersonalizationConsent.findFirst.mockResolvedValueOnce({ granted: false });
 
       const res = await getRecs(userA.token);
 
-      expect(res.body.data.basedOn.skinAnalysis).toBe(true);
-      expect(itemIds(res)).toContain(ids.hydraCream);
-      expect(db.aiAnalysisSession.findFirst.mock.calls[0]?.[0].where).toEqual({ userId: userA.id, status: 'COMPLETED' });
+      expect(res.body.data).toMatchObject({ items: [], basedOn: { skinProfile: false, skinAnalysis: false } });
+      expect(db.product.findMany).not.toHaveBeenCalled();
+    });
+
+    it('needs permission once the answers come from the questionnaire, which asks for it', async () => {
+      const answers = (version: number | null) => async () => ({
+        version: 1,
+        user: { profile: null },
+        currentResponse: {
+          ...unansweredColumns(), ageRange: 'AGE_25_35' as string, sensitivity: 'LOW', allergyStatus: 'NONE', questionnaireVersion: version, skinTypeId: T.oily.id, skinType: T.oily, concerns: [], goals: [],
+        },
+      });
+      db.skinProfile.findUnique.mockImplementation(answers(1) as never);
+      expect((await getRecs(userA.token)).body.data.items).toEqual([]);
+
+      db.skinPersonalizationConsent.findFirst.mockResolvedValueOnce({ granted: true });
+      expect((await getRecs(userA.token)).body.data.items.length).toBeGreaterThan(0);
+    });
+
+    it('ignores an unknown skin type instead of guessing one, and leaves out declared allergens', async () => {
+      db.skinProfile.findUnique.mockImplementation((async () => ({
+        version: 1,
+        user: { profile: null },
+        currentResponse: {
+          ...unansweredColumns(), ageRange: 'AGE_25_35', sensitivity: 'LOW', skinTypeUnknown: true, skinType: null,
+          concerns: [{ skinConcern: C.acne }], goals: [], allergyStatus: 'DECLARED',
+          allergies: [{ ingredient: { id: 'i1', nameEn: 'QA', nameAr: null, isActive: true } }],
+        },
+      })) as never);
+
+      const res = await getRecs(userA.token);
+
+      expect(res.body.data.items[0].score).toBe(100);
+      expect(JSON.stringify(res.body)).not.toMatch(/Matches/);
+      const where = db.product.findMany.mock.calls[0]![0].where as unknown as Record<string, unknown>;
+      expect(JSON.stringify(where.OR)).not.toContain('skinTypes');
+      expect(where.NOT).toEqual({
+        OR: [
+          { allergens: { some: { ingredientId: { in: ['i1'] } } } },
+          { intelligenceIngredients: { some: { ingredientId: { in: ['i1'] } } } },
+        ],
+      });
+    });
+  });
+
+  describe('Merged concerns and admin opt-out', () => {
+    it('treats a stored answer of a merged concern as its canonical option, once', async () => {
+      const legacy = { ...label('OLD_ACNE', 'Old acne'), canonical: C.acne };
+      db.fixtures.profiles.splice(0, db.fixtures.profiles.length, {
+        userId: userA.id,
+        skinType: T.oily,
+        concerns: [legacy, C.acne],
+        goals: [],
+      });
+
+      const res = await getRecs(userA.token);
+      const gel = res.body.data.items.find((i: { product: { id: string } }) => i.product.id === ids.oilGel);
+
+      expect(gel.score).toBe(100);
+      expect(gel.reasons).toEqual(['Matches oily skin', 'Targets acne concern']);
+    });
+
+    it('never chooses a product without approved data, one an admin switched off, or one that is not meant for the customer', async () => {
+      const { oilGel } = Object.fromEntries(db.fixtures.products.map((p) => [p.name, p])) as Record<string, ProductFixture>;
+      expect(itemIds(await getRecs(userA.token))).toContain(ids.oilGel);
+      for (const intelligence of [
+        null, { careClass: 'UNCLASSIFIED' }, { recommendationEnabled: false }, { reviewStatus: 'DRAFT' },
+        // Approved, but the ingredients changed afterwards.
+        { safetyVersion: 2 },
+      ]) {
+        oilGel!.intelligence = intelligence;
+        expect(itemIds(await getRecs(userA.token)), JSON.stringify(intelligence)).not.toContain(ids.oilGel);
+      }
+      Object.assign(oilGel!, { intelligence: {}, skinTypeIds: [T.dry.id] });
+      expect(itemIds(await getRecs(userA.token))).not.toContain(ids.oilGel);
+    });
+
+    it('chooses nothing while an allergy is unknown', async () => {
+      const profile = await db.skinProfile.findUnique({ where: { userId: userA.id } });
+      db.skinProfile.findUnique.mockResolvedValue({ ...profile!, currentResponse: { ...profile!.currentResponse, allergyStatus: 'NOT_SURE' } } as never);
+      expect((await getRecs(userA.token)).body.data).toMatchObject({ items: [], basedOn: { skinProfile: true } });
     });
   });
 
@@ -565,7 +661,6 @@ describe('Recommendations Module Integration Tests', () => {
     it('breaks score ties by featured flag, rating and popularity', () => {
       const ranked = generateRecommendations({
         profile,
-        analysis: null,
         products: [
           candidate('plain'),
           candidate('popular', { purchaseCount: 50 }),
@@ -580,7 +675,6 @@ describe('Recommendations Module Integration Tests', () => {
     it('drops products without any match', () => {
       const ranked = generateRecommendations({
         profile,
-        analysis: null,
         products: [candidate('none', { skinTypeIds: [T.dry.id] })],
       });
 
@@ -590,7 +684,6 @@ describe('Recommendations Module Integration Tests', () => {
     it('keeps scores within 1–100', () => {
       const ranked = generateRecommendations({
         profile,
-        analysis: null,
         products: [candidate('full', { concernIds: [C.acne.id] }), candidate('partial')],
       });
 

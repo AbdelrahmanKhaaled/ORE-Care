@@ -9,13 +9,17 @@ import {
   ShoppingBagIcon,
   SparklesIcon,
 } from "lucide-react";
-import { Can } from "@/components/shared/can";
+import { useMutation } from "@tanstack/react-query";
+import { Can, useCan } from "@/components/shared/can";
+import { BrandButton } from "@/design-system/components/buttons";
 import { CardHeading, SurfaceCard } from "@/design-system/components/cards";
 import { RatingBadge, StatusBadge } from "@/design-system/components/badges";
 import { formatDate, formatMoney, formatTime, humanizeEnum } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { UserDetail } from "@/types/admin";
-import { AGE_RANGE_LABEL, GENDER_LABEL, PREFERENCE_LABEL, formatRating } from "../utils/user-format";
+import { getUserSkinProfile } from "@/services/api/users.api";
+import type { UserDetail, UserSkinProfile } from "@/types/admin";
+import { isApiError } from "@/types/api-error";
+import { AGE_RANGE_LABEL, GENDER_LABEL, formatRating } from "../utils/user-format";
 import { RoleBadge, UserStatusBadge } from "./user-badges";
 import { UserStatusAction } from "./user-status-action";
 
@@ -117,8 +121,14 @@ export function UserOrdersCard({ user }: { user: UserDetail }) {
   );
 }
 
+const NO_ANSWER = { NOT_ANSWERED: "Not answered", UNKNOWN: "Not sure", NONE: "None", NO_PREFERENCE: "No preference", SELECTED: "—" };
+
+/** Opened on purpose only: the answers include allergies, and every opening is recorded. Nothing here can be edited. */
 export function UserSkinProfileCard({ user }: { user: UserDetail }) {
-  const skin = user.skinProfile;
+  const canView = useCan("skin_profiles.view");
+  // Not cached, so the answers are gone when the page is left.
+  const reveal = useMutation({ mutationFn: () => getUserSkinProfile(user.id), gcTime: 0 });
+  const skin = reveal.data;
 
   return (
     <SurfaceCard className="flex flex-col gap-4">
@@ -126,48 +136,84 @@ export function UserSkinProfileCard({ user }: { user: UserDetail }) {
         icon={SparklesIcon}
         tone="violet"
         title="Skin profile"
-        description={skin ? `Updated ${formatDate(skin.updatedAt)}` : "From the skin questionnaire"}
+        description={skin ? `Updated ${formatDate(skin.updatedAt)}` : "What the customer told us about their skin"}
         action={
-          <StatusBadge variant={skin ? "active" : "draft"} dot={false}>
-            {skin ? "Completed" : "Not completed"}
+          <StatusBadge variant={user.hasSkinProfile ? "active" : "draft"} dot={false}>
+            {user.hasSkinProfile ? "Started" : "Not started"}
           </StatusBadge>
         }
       />
-      {skin ? (
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Stat label="Skin type" value={<span className="text-sm">{skin.skinType}</span>} />
-            <Stat label="Age range" value={<span className="text-sm">{AGE_RANGE_LABEL[skin.ageRange]}</span>} />
-            <Stat label="Preference" value={<span className="text-sm">{PREFERENCE_LABEL[skin.productPreference]}</span>} />
-          </div>
-          <ChipGroup label="Concerns" items={skin.concerns} tone="rose" />
-          <ChipGroup label="Beauty goals" items={skin.goals} tone="violet" />
-          {skin.latestAnalysis ? (
-            <p className="rounded-lg bg-[#8B5CF6]/10 px-3 py-2 text-[11px] text-foreground/85">
-              <span className="font-semibold">AI analysis: </span>
-              {humanizeEnum(skin.latestAnalysis.status)}
-              {skin.latestAnalysis.headlineGoal ? ` · Focus on ${skin.latestAnalysis.headlineGoal}` : ""}
-              {skin.latestAnalysis.completedAt ? ` · ${formatDate(skin.latestAnalysis.completedAt)}` : ""}
+      {!user.hasSkinProfile ? (
+        <p className="text-xs text-muted-foreground">
+          {user.role === "CUSTOMER" ? "This customer hasn't answered the skin questionnaire yet." : "Skin profiles are only collected from customers."}
+        </p>
+      ) : !canView ? (
+        <p className="text-xs text-muted-foreground">You need the &ldquo;View skin profiles&rdquo; permission to see the answers.</p>
+      ) : skin ? (
+        <SkinAnswers skin={skin} />
+      ) : (
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-xs text-muted-foreground">These are personal answers, including allergies. Opening them is recorded in the audit log.</p>
+          <BrandButton variant="outline" size="sm" isLoading={reveal.isPending} onClick={() => reveal.mutate()}>
+            Show answers
+          </BrandButton>
+          {reveal.isError ? (
+            <p role="alert" className="text-xs font-medium text-destructive">
+              {isApiError(reveal.error) && reveal.error.status === 404
+                ? "This customer no longer has a skin profile."
+                : isApiError(reveal.error) && reveal.error.status === 403
+                  ? "You don't have permission to see these answers."
+                  : "The answers could not be opened. Please try again."}
             </p>
           ) : null}
         </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          {user.role === "CUSTOMER"
-            ? "This customer hasn't completed the skin questionnaire yet."
-            : "Skin profiles are only collected from customers."}
-        </p>
       )}
     </SurfaceCard>
   );
 }
 
-function ChipGroup({ label, items, tone }: { label: string; items: string[]; tone: "rose" | "violet" }) {
+function SkinAnswers({ skin }: { skin: UserSkinProfile }) {
+  const { profile, age } = skin;
+  const text = (value: string | null) => (value ? humanizeEnum(value) : "Not answered");
+  const names = (items: Array<{ nameEn: string }>) => items.map((item) => item.nameEn);
+  const { preferences } = profile;
+  return (
+    <div className="flex flex-col gap-4">
+      {profile.completion.status === "INCOMPLETE" ? <p className="text-xs text-muted-foreground">Some questions are not answered yet.</p> : null}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Stat label="Skin type" value={<span className="text-sm">{profile.skinType.value?.nameEn ?? NO_ANSWER[profile.skinType.status]}</span>} />
+        <Stat
+          label="Age range"
+          value={<span className="text-sm">{age.range ? AGE_RANGE_LABEL[age.range] : "Not answered"}</span>}
+          hint={age.source === "DATE_OF_BIRTH" ? "From the date of birth" : undefined}
+        />
+        <Stat label="Sensitivity" value={<span className="text-sm">{profile.sensitivity.value ? humanizeEnum(profile.sensitivity.value) : NO_ANSWER[profile.sensitivity.status]}</span>} />
+      </div>
+      <ChipGroup
+        label="Allergies the customer told us about"
+        items={[...names(profile.allergies.ingredients), ...(profile.allergies.hasUnlisted ? ["An ingredient that is not in the list"] : [])]}
+        empty={NO_ANSWER[profile.allergies.status]}
+        tone="rose"
+      />
+      <ChipGroup label="Concerns" items={names(profile.concerns.values)} empty={NO_ANSWER[profile.concerns.status]} tone="rose" />
+      <ChipGroup label="Goals" items={names(profile.goals.values)} empty={NO_ANSWER[profile.goals.status]} tone="violet" />
+      <dl className="flex flex-col gap-2">
+        <InfoRow label="Current routine">{text(preferences.currentRoutine)}</InfoRow>
+        <InfoRow label="Preferred routine">{text(preferences.routineComplexity)}</InfoRow>
+        <InfoRow label="Textures">{preferences.textures?.map(humanizeEnum).join(", ") ?? "Not answered"}</InfoRow>
+        <InfoRow label="Fragrance">{text(preferences.fragrance)}</InfoRow>
+        <InfoRow label="Kind of products">{text(preferences.productPreference)}</InfoRow>
+      </dl>
+    </div>
+  );
+}
+
+function ChipGroup({ label, items, empty, tone }: { label: string; items: string[]; empty: string; tone: "rose" | "violet" }) {
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-[11px] font-semibold text-muted-foreground">{label}</span>
       {items.length === 0 ? (
-        <span className="text-xs text-muted-foreground">None selected</span>
+        <span className="text-xs text-muted-foreground">{empty}</span>
       ) : (
         <ul className="flex flex-wrap gap-1.5">
           {items.map((item) => (

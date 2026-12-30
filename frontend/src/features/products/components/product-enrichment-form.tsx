@@ -6,24 +6,20 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { PencilLineIcon, XIcon } from "lucide-react";
 import { BrandButton } from "@/design-system/components/buttons";
 import { CardHeading, SurfaceCard } from "@/design-system/components/cards";
-import { ChipMultiSelect, FormField, ToggleSwitch, describedBy, fieldClass } from "@/components/shared/form-fields";
+import { FormField, ToggleSwitch, describedBy, fieldClass } from "@/components/shared/form-fields";
 import { isApiError } from "@/types/api-error";
 import type { ProductDetail } from "@/types/admin";
 import { MAX_TAGS, productEnrichmentSchema } from "../schemas/product-enrichment.schema";
 import type { ProductEnrichmentValues } from "../types/product.types";
-import { useSkinOptions } from "../hooks/use-products";
 import { useUpdateProductEnrichment } from "../hooks/use-update-product";
 import { addTags, productToEnrichmentValues } from "../utils/product-form";
 
 const FIELDS = new Set<string>(Object.keys(productEnrichmentSchema.shape));
 
-const SKIN_GROUPS = [
-  { kind: "skinTypes", name: "skinTypeIds", label: "Skin types" },
-  { kind: "skinConcerns", name: "skinConcernIds", label: "Skin concerns" },
-  { kind: "beautyGoals", name: "beautyGoalIds", label: "Beauty goals" },
-] as const;
-
-/** Edits the local enrichment only; every ERP-owned field stays read-only. */
+/**
+ * Edits the local enrichment only; every ERP-owned field stays read-only. Skin types, concerns and goals are edited in
+ * the Product Intelligence tab, so that two forms can never overwrite each other's selection.
+ */
 export function ProductEnrichmentForm({ product }: { product: ProductDetail }) {
   const form = useForm<ProductEnrichmentValues>({
     resolver: zodResolver(productEnrichmentSchema),
@@ -42,7 +38,6 @@ export function ProductEnrichmentForm({ product }: { product: ProductDetail }) {
   const mutation = useUpdateProductEnrichment();
   const isFeatured = useWatch({ control, name: "isFeatured" });
   const tags = useWatch({ control, name: "tags" });
-  const skinValues = useWatch({ control, name: ["skinTypeIds", "skinConcernIds", "beautyGoalIds"] });
   const [tagInput, setTagInput] = React.useState("");
 
   function commitTags() {
@@ -156,15 +151,9 @@ export function ProductEnrichmentForm({ product }: { product: ProductDetail }) {
           ) : null}
         </FormField>
 
-        {SKIN_GROUPS.map((group, index) => (
-          <SkinGroup
-            key={group.kind}
-            {...group}
-            value={skinValues[index]}
-            error={errors[group.name]?.message}
-            onChange={(next) => setValue(group.name, next, { shouldDirty: true, shouldValidate: true })}
-          />
-        ))}
+        <p className="text-[11px] text-muted-foreground">
+          Skin types, concerns and goals are managed in the Product Intelligence tab.
+        </p>
 
         <div className="flex items-center justify-end gap-2 border-t border-border/60 pt-4">
           <BrandButton
@@ -185,25 +174,5 @@ export function ProductEnrichmentForm({ product }: { product: ProductDetail }) {
         </div>
       </form>
     </SurfaceCard>
-  );
-}
-
-function SkinGroup({
-  kind,
-  label,
-  value,
-  error,
-  onChange,
-}: (typeof SKIN_GROUPS)[number] & { value: string[]; error?: string; onChange: (next: string[]) => void }) {
-  const query = useSkinOptions(kind);
-  return (
-    <ChipMultiSelect
-      label={label}
-      options={query.data ?? []}
-      value={value}
-      onChange={onChange}
-      isLoading={query.isPending}
-      error={error ?? (query.isError ? `Could not load ${label.toLowerCase()}` : undefined)}
-    />
   );
 }

@@ -6,6 +6,7 @@ import { HomeJourney } from "@/features/home/components/home-journey";
 import { HomeOffer } from "@/features/home/components/home-offer";
 import { HomeRoutine } from "@/features/home/components/home-routine";
 import { HomeSteps } from "@/features/home/components/home-steps";
+import { HomeRecommendations } from "@/features/recommendations/components/sections";
 
 /** Keeps the hero banners in step with the dashboard (matches `BANNERS_REVALIDATE_SECONDS`). */
 export const revalidate = 60;
@@ -18,6 +19,7 @@ export default function HomePage() {
         <HomeCategories />
         <HomeOffer />
         <HomeFeatured />
+        <HomeRecommendations />
       </div>
       <HomeSteps />
       <HomeRoutine />

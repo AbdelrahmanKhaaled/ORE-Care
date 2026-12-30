@@ -17,6 +17,7 @@ import {
   type ServiceMocks,
   type UserFixture,
 } from './admin.test-helpers.js';
+import { unansweredColumns } from '../../helpers/skin-answers.js';
 
 describe('Admin Module – operations', () => {
   let app: Express;
@@ -169,16 +170,22 @@ describe('Admin Module – operations', () => {
       db.productReview!.count!.mockResolvedValue(1);
       db.orderReview!.aggregate!.mockResolvedValue({ _count: { _all: 0 }, _avg: { rating: null } });
       db.skinProfile!.findUnique!.mockResolvedValue({
+        version: 2,
         updatedAt: new Date('2026-08-02T00:00:00Z'),
+        user: { profile: null },
         currentResponse: {
+          ...unansweredColumns(),
+          skinTypeId: 't1',
           ageRange: 'AGE_25_35',
-          productPreference: 'NATURAL',
           submittedAt: new Date('2026-08-01T00:00:00Z'),
-          skinType: { name: 'Combination' },
-          concerns: [{ skinConcern: { name: 'Acne' } }, { skinConcern: { name: 'Dark spots' } }],
-          goals: [{ beautyGoal: { name: 'Glow' } }],
+          skinType: { id: 't1', code: 'COMBINATION', name: 'Combination', nameEn: null, nameAr: 'مختلطة' },
+          allergyStatus: 'DECLARED',
+          allergies: [{ ingredient: { id: 'i1', nameEn: 'QA Ingredient', nameAr: null, isActive: true } }],
+          morningTime: '07:30',
+          routineBudget: 300,
+          concerns: [],
+          goals: [],
         },
-        latestSession: { status: 'COMPLETED', headlineGoal: 'Even tone', completedAt: new Date('2026-08-02T00:00:00Z') },
       });
       db.user!.update!.mockImplementation(async ({ where, data }: { where: { id: string }; data: Partial<UserFixture> }) => {
         Object.assign(users.find((u) => u.id === where.id)!, data);
@@ -238,20 +245,13 @@ describe('Admin Module – operations', () => {
       expect(JSON.stringify(res.body)).not.toContain(customer.passwordHash);
     });
 
-    it('includes the skin profile summary and review stats', async () => {
+    it('includes review stats but never skin answers, whatever the customer declared', async () => {
       const res = await as(admin.token).get(`/users/${customer.id}`);
 
       expect(res.status).toBe(200);
-      expect(res.body.data.skinProfile).toEqual({
-        skinType: 'Combination',
-        ageRange: 'AGE_25_35',
-        productPreference: 'NATURAL',
-        concerns: ['Acne', 'Dark spots'],
-        goals: ['Glow'],
-        submittedAt: '2026-08-01T00:00:00.000Z',
-        updatedAt: '2026-08-02T00:00:00.000Z',
-        latestAnalysis: { status: 'COMPLETED', headlineGoal: 'Even tone', completedAt: '2026-08-02T00:00:00.000Z' },
-      });
+      expect(res.body.data).toMatchObject({ hasSkinProfile: true, skinProfile: null });
+      expect(JSON.stringify(res.body)).not.toMatch(/Combination|QA Ingredient/);
+      expect(db.skinProfile!.findUnique).not.toHaveBeenCalled();
       expect(res.body.data.reviewStats).toEqual({
         productReviews: 3,
         hiddenProductReviews: 1,
@@ -259,16 +259,44 @@ describe('Admin Module – operations', () => {
         orderReviews: 0,
         averageOrderRating: null,
       });
-      expect(db.skinProfile!.findUnique!.mock.calls[0]![0].where).toEqual({ userId: customer.id });
     });
 
-    it('skips the skin profile lookup for users without one', async () => {
-      customer.skinProfile = null;
-
-      const res = await as(admin.token).get(`/users/${customer.id}`);
+    it('shows a skin profile only with its own permission, and records the view without the answers', async () => {
+      const res = await as(admin.token).get(`/users/${customer.id}/skin-profile`);
 
       expect(res.status).toBe(200);
-      expect(res.body.data).toMatchObject({ hasSkinProfile: false, skinProfile: null });
+      expect(res.body.data).toMatchObject({
+        age: { range: 'AGE_25_35', source: 'ANSWER' },
+        profile: {
+          skinType: { status: 'SELECTED', value: { nameEn: 'Combination', nameAr: 'مختلطة' } },
+          allergies: { status: 'SELECTED', ingredients: [{ nameEn: 'QA Ingredient' }] },
+        },
+      });
+      expect(JSON.stringify(res.body)).not.toMatch(/07:30|300/);
+      const logged = db.adminAuditLog!.create!.mock.calls.map((call) => call[0].data);
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toMatchObject({ action: 'SKIN_PROFILE_VIEWED', entityId: customer.id });
+      expect(JSON.stringify(logged)).not.toMatch(/Combination|QA Ingredient|DECLARED/);
+      expect(db.adminPermission!.findFirst!.mock.calls.at(-1)![0].where.permission.code).toEqual(
+        'SKIN_PROFILES_VIEW',
+      );
+    });
+
+    it('does not show the profile when the view cannot be recorded', async () => {
+      db.adminAuditLog!.create!.mockRejectedValueOnce(new Error('audit down'));
+
+      const res = await as(admin.token).get(`/users/${customer.id}/skin-profile`);
+
+      expect(res.status).toBe(503);
+      expect(JSON.stringify(res.body)).not.toMatch(/Combination|QA Ingredient/);
+    });
+
+    it('refuses an admin without the permission and never reads the profile', async () => {
+      db.adminPermission!.findFirst!.mockResolvedValue(null);
+
+      const res = await as(admin.token).get(`/users/${customer.id}/skin-profile`);
+
+      expect(res.status).toBe(403);
       expect(db.skinProfile!.findUnique).not.toHaveBeenCalled();
     });
 

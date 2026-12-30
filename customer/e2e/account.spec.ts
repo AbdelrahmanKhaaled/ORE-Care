@@ -1,27 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { API_URL, inStockProducts } from "./support/catalog";
+import { signIn } from "./support/session";
 
 /**
  * Runs against the real backend (seeded password Customer@123456) and the catalog synced from INBUCO.
  * Test data: the profile is restored, and addresses, wishlist and cart are emptied afterwards.
  */
-const CUSTOMER_PASSWORD = "Customer@123456";
 
 test.describe.configure({ mode: "serial" });
 
 function accountCustomerPhone(projectName: string) {
   // Separate from the other specs' customers so parallel runs never share a profile, cart or wishlist.
   return projectName === "mobile" ? "01000000023" : "01000000022";
-}
-
-async function signIn(page: Page, phone: string, next?: string) {
-  await page.goto(`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`);
-  await page.getByLabel("Mobile number").fill(phone);
-  await page.getByLabel("Password", { exact: true }).fill(CUSTOMER_PASSWORD);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page).toHaveURL(next ? new RegExp(`${next.replace(/\//g, "\\/")}$`) : /\/account$/);
-  await page.waitForLoadState("networkidle");
 }
 
 /** Calls the API with the signed-in customer's token, exactly as the app does. */
@@ -107,7 +98,6 @@ test.describe("account", () => {
       const saved = await api<Profile>(page, "GET", "/users/me");
       expect(saved).toMatchObject({ fullName: "Salma Account", email, gender: "FEMALE", dateOfBirth: "1995-04-12" });
 
-      await page.waitForLoadState("networkidle");
       await page.reload();
       await expect(details.getByText("Salma Account")).toBeVisible();
     } finally {
@@ -133,8 +123,10 @@ test.describe("account", () => {
       const addAddress = async (label: string, street: string) => {
         await page.getByRole("button", { name: "Add new address" }).click();
         const form = page.getByRole("form", { name: "Add a new address" });
-        await form.getByLabel("City").selectOption({ label: "Cairo" });
-        await form.getByLabel("Area").selectOption({ label: "Nasr City" });
+        // Typed, with the delivery areas as suggestions; the short address (SPL) is required.
+        await form.getByLabel("City").fill("Cairo");
+        await form.getByLabel("Area").fill("Nasr City");
+        await form.getByLabel("Short Address (SPL)").fill("NCEA1234");
         await form.getByLabel("Street address").fill(street);
         await form.getByLabel("Building").fill("15");
         await form.getByLabel("Save as").fill(label);
@@ -193,10 +185,10 @@ test.describe("account", () => {
       const grid = page.getByRole("list", { name: "Saved products" });
       await expect(grid.getByRole("listitem")).toHaveCount(2);
 
-      // The wishlist API returns the backend name, which is what the wishlist cards show.
-      await page.getByRole("button", { name: `Remove ${serum.name} from wishlist` }).click();
+      // The wishlist API returns the backend name, which is what the wishlist cards show. Suggestions below may repeat a product.
+      await grid.getByRole("button", { name: `Remove ${serum.name} from wishlist` }).click();
       await expect(grid.getByRole("listitem")).toHaveCount(1);
-      await expect(page.getByRole("heading", { name: serum.name })).toHaveCount(0);
+      await expect(grid.getByRole("heading", { name: serum.name })).toHaveCount(0);
 
       const card = grid.getByRole("listitem").filter({ has: page.getByRole("heading", { name: cleanser.name }) });
       // Products have no sizes: one tap adds the product itself.
@@ -209,7 +201,7 @@ test.describe("account", () => {
       const wishlist = await api<{ items: { productId: string }[] }>(page, "GET", "/wishlist");
       expect(wishlist.items.map((item) => item.productId)).toEqual([cleanser.id]);
 
-      await page.getByRole("button", { name: `Remove ${cleanser.name} from wishlist` }).click();
+      await grid.getByRole("button", { name: `Remove ${cleanser.name} from wishlist` }).click();
       await expect(page.getByRole("heading", { name: "Your wishlist is empty" })).toBeVisible();
       await expect(page.getByRole("link", { name: "Continue shopping" })).toHaveAttribute("href", "/categories");
     } finally {

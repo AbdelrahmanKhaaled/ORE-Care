@@ -33,7 +33,7 @@ export function BrandsView() {
             The brands behind your <span className="text-brand-gradient italic">glow</span>.
           </>
         }
-        description="Dermatologist-trusted labels, sourced directly from official partners and stocked in their original formulas."
+        description="Skincare labels, sourced directly from official partners and stocked in their original formulas."
         aside={
           <div className="relative rounded-3xl border border-white/80 bg-white/90 p-5 sm:p-6 shadow-soft backdrop-blur-md transition-transform hover:-translate-y-0.5">
             <div className="flex items-center justify-between border-b border-line/60 pb-3.5">

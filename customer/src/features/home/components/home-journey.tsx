@@ -3,22 +3,16 @@
 import Image from "next/image";
 import {
   ArrowRight,
-  Compass,
+  ClipboardList,
   Gem,
   HeartHandshake,
-  Layers,
-  ScanFace,
-  ShieldCheck,
   Sparkles,
-  Star,
   Tag,
   Truck,
 } from "lucide-react";
 
 import { ButtonLink } from "@/components/ui/button";
-import { AI_ANALYSIS_HREF } from "@/config/navigation";
-import { CatalogImage } from "@/features/catalog/components/catalog-image";
-import { HOME_MEDIA } from "@/features/home/lib/home-media";
+import { SKIN_ANALYSIS_HREF } from "@/config/navigation";
 
 /* -------------------------------------------------------------------------- */
 /*                                WHY ORÉ CARE                                */
@@ -27,8 +21,8 @@ import { HOME_MEDIA } from "@/features/home/lib/home-media";
 const WHY_CARDS = [
   {
     icon: Sparkles,
-    title: "AI Skin Intelligence",
-    text: "Advanced analysis for real results",
+    title: "Your Skin Profile",
+    text: "Built from your own answers",
   },
   {
     icon: Gem,
@@ -38,7 +32,7 @@ const WHY_CARDS = [
   {
     icon: HeartHandshake,
     title: "Personalized Recommendations",
-    text: "Products that match your unique needs",
+    text: "Products that match what you tell us",
   },
   {
     icon: Truck,
@@ -48,39 +42,12 @@ const WHY_CARDS = [
 ];
 
 /* -------------------------------------------------------------------------- */
-/*                                TESTIMONIALS                                */
-/* -------------------------------------------------------------------------- */
-
-const TESTIMONIALS = [
-  {
-    name: "Sarah M.",
-    avatar: HOME_MEDIA.avatars[0],
-    quote:
-      "The AI skin analysis was incredibly accurate! I found the perfect products for my skin and my acne has improved so much.",
-  },
-  {
-    name: "Jessica L.",
-    avatar: HOME_MEDIA.avatars[1],
-    quote:
-      "I love how personalized the recommendations are. The routine really works and my skin has never looked better!",
-  },
-  {
-    name: "Emily R.",
-    avatar: HOME_MEDIA.avatars[2],
-    quote:
-      "Fast shipping, authentic products, and amazing customer service. ORÉ CARE is now my go-to for all things skincare!",
-  },
-];
-
-/* -------------------------------------------------------------------------- */
 /*                                 APP SECTION                                */
 /* -------------------------------------------------------------------------- */
 
 const APP_FEATURES = [
-  { icon: ScanFace, text: "AI skin analysis on the go" },
-  { icon: Layers, text: "Personalized routines" },
+  { icon: ClipboardList, text: "Your skin profile with you" },
   { icon: Tag, text: "Exclusive app deals" },
-  { icon: Compass, text: "Track your progress" },
 ];
 
 function AppleMark() {
@@ -165,89 +132,12 @@ export function HomeJourney() {
         </div>
 
         {/* ==================================================================== */}
-        {/* SECTION 2: WHAT OUR CUSTOMERS SAY                                    */}
-        {/* ==================================================================== */}
-        <div id="reviews" className="flex scroll-mt-24 flex-col gap-8">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="flex flex-col gap-2 text-left">
-              <h2
-                id="home-testimonials"
-                className="text-2xl sm:text-[2.25rem] font-extrabold tracking-tight text-ink leading-tight"
-              >
-                What Our Customers Say
-              </h2>
-              <p className="text-xs sm:text-sm text-muted leading-relaxed">
-                Real stories from people who found their glow with ORÉ CARE.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <Star className="size-8 sm:size-9 fill-[#FBBF24] text-[#FBBF24] shrink-0" />
-              <div className="flex flex-col">
-                <span className="text-xl sm:text-2xl font-black text-ink leading-none">
-                  4.9/5
-                </span>
-                <span className="text-[10px] sm:text-[11px] font-medium text-muted mt-1 leading-tight">
-                  Loved by 50,000+ skincare shoppers
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-            {TESTIMONIALS.map((item) => (
-              <div
-                key={item.name}
-                className="flex flex-col justify-between rounded-[24px] border border-white/80 bg-white/95 p-5 sm:p-6 shadow-[0_4px_20px_rgba(36,29,94,0.04)] backdrop-blur-xs transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-md"
-              >
-                <div>
-                  <div className="flex items-center gap-3">
-                    <div className="relative size-11 sm:size-12 shrink-0 overflow-hidden rounded-full ring-2 ring-[#EDE9FE]">
-                      <CatalogImage
-                        src={item.avatar}
-                        alt={item.name}
-                        sizes="48px"
-                        className="object-cover"
-                      />
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-sm font-extrabold text-ink leading-snug">
-                        {item.name}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted leading-tight mt-0.5">
-                        <ShieldCheck className="size-3 text-brand-600" />
-                        Verified Customer
-                      </span>
-                      <div
-                        className="flex items-center gap-0.5 mt-1"
-                        aria-label="5 stars rating"
-                      >
-                        {Array.from({ length: 5 }).map((_, i) => (
-                          <Star
-                            key={i}
-                            className="size-3 fill-[#FBBF24] text-[#FBBF24]"
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <blockquote className="mt-4 text-xs sm:text-[13px] leading-relaxed text-ink-soft">
-                    &ldquo;{item.quote}&rdquo;
-                  </blockquote>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* ==================================================================== */}
-        {/* SECTION 3: TAKE YOUR SKINCARE JOURNEY ANYWHERE                      */}
+        {/* SECTION 2: TAKE YOUR SKINCARE JOURNEY ANYWHERE                      */}
         {/* ==================================================================== */}
         <div
           id="app"
           aria-labelledby="home-app"
-          className="grid grid-cols-1 items-center gap-8 lg:grid-cols-[1.1fr_1.15fr_0.9fr] xl:grid-cols-[1.15fr_1.2fr_0.85fr] lg:gap-4 pt-2"
+          className="grid grid-cols-1 items-center gap-8 lg:grid-cols-[1.4fr_1fr] lg:gap-10 pt-2"
         >
           {/* Column 1: Links of apps & CTA */}
           <div className="flex flex-col gap-4">
@@ -272,7 +162,7 @@ export function HomeJourney() {
                 Journey Anywhere
               </h2>
               <p className="max-w-md text-xs sm:text-sm text-muted leading-relaxed">
-                Download the ORÉ CARE app for AI skin analysis, personalized routines, exclusive deals, and more.
+                Download the ORÉ CARE app for shopping on the go, exclusive deals, and more.
               </p>
             </div>
 
@@ -305,7 +195,7 @@ export function HomeJourney() {
 
               {/* Start Skin Analysis CTA */}
               <ButtonLink
-                href={AI_ANALYSIS_HREF}
+                href={SKIN_ANALYSIS_HREF}
                 className="h-11 rounded-full bg-[#6440FE] px-5 text-xs sm:text-sm font-bold text-white shadow-md hover:bg-[#5230e0] transition-colors gap-2"
               >
                 Start Skin Analysis
@@ -314,20 +204,7 @@ export function HomeJourney() {
             </div>
           </div>
 
-          {/* Column 2: Mockups Image (Image 3) */}
-          <div className="relative flex items-end justify-center w-full h-[340px] sm:h-[400px] lg:h-[300px] mb-[-110px]">
-            <div className="relative w-full max-w-[460px] h-full flex items-end justify-center " >
-              <Image
-                src="/images/app-phones.png"
-                alt="ORÈ CARE Mobile App Mockup"
-                fill
-                sizes="(min-width: 1024px) 460px, 85vw"
-                className="object-contain object-bottom drop-shadow-[0_16px_36px_rgba(100,64,254,0.12)] select-none"
-              />
-            </div>
-          </div>
-
-          {/* Column 3: The Feature List on the right */}
+          {/* Column 2: The Feature List on the right */}
           <div className="flex flex-col gap-3 w-full max-w-sm lg:max-w-none justify-center">
             {APP_FEATURES.map((item) => (
               <div
@@ -351,5 +228,4 @@ export function HomeJourney() {
 
 // Re-exports for modularity
 export { HomeJourney as HomeWhy };
-export { HomeJourney as HomeTestimonials };
 export { HomeJourney as HomeApp };

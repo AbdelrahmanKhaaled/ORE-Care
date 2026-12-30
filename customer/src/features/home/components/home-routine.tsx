@@ -6,6 +6,7 @@ import { Droplets, Moon, Plus, ShieldCheck, Sparkles, Sun, Target } from "lucide
 import { useId, useState } from "react";
 
 import { searchHref } from "@/features/catalog/lib/catalog-routes";
+import { SKIN_PROFILE_PATH } from "@/features/skin-profile/lib/skin-profile";
 import { cn } from "@/lib/utils";
 
 /**
@@ -35,21 +36,19 @@ const ROUTINES: Record<"morning" | "evening", { label: string; icon: typeof Sun;
     icon: Moon,
     steps: [
       { name: "Cleanse", tip: "Remove sunscreen and the day", search: "cleanser", imageUrl: "/images/routine-prod-1.webp" },
-      { name: "Treat", tip: "Targeted actives for your concerns", search: "treatment", imageUrl: "/images/routine-prod-2.webp" },
-      { name: "Serum", tip: "Repair and replenish overnight", search: "serum", imageUrl: "/images/routine-prod-3.webp" },
+      { name: "Treat", tip: "Optional, if you already use one", search: "treatment", imageUrl: "/images/routine-prod-2.webp" },
+      { name: "Serum", tip: "A light layer before your cream", search: "serum", imageUrl: "/images/routine-prod-3.webp" },
       { name: "Night Moisturizer", tip: "Rich hydration while you sleep", search: "night cream", imageUrl: "/images/routine-prod-3.webp" },
     ],
   },
 };
 
 const BENEFITS = [
-  { icon: Droplets, title: "Deep Hydration", text: "Keeps your skin plump & healthy" },
-  { icon: Target, title: "Acne Control", text: "Helps reduce breakouts & blemishes" },
-  { icon: ShieldCheck, title: "Stronger Skin Barrier", text: "Repairs and protects your skin" },
-  { icon: Sparkles, title: "Natural Glow", text: "Reveals brighter, more radiant skin" },
+  { icon: Droplets, title: "Start Simple", text: "Cleanse, moisturize, and sunscreen in the morning" },
+  { icon: Target, title: "Right Order", text: "From the lightest texture to the richest" },
+  { icon: ShieldCheck, title: "Take It Slowly", text: "Add one new product at a time" },
+  { icon: Sparkles, title: "Read the Label", text: "Follow the directions on each product" },
 ];
-
-const PROFILE = ["Combination Skin", "Acne Concern", "Clear & Hydrated Goal"];
 
 export function HomeRoutine() {
   const [period, setPeriod] = useState<keyof typeof ROUTINES>("morning");
@@ -158,13 +157,13 @@ export function HomeRoutine() {
         {/* Right Content */}
         <div className="flex flex-col gap-6 lg:pt-2">
           <div className="flex flex-col gap-2">
-            <p className="text-xs font-bold tracking-[0.16em] text-[#6440FE] uppercase">Personalized for you</p>
+            <p className="text-xs font-bold tracking-[0.16em] text-[#6440FE] uppercase">Everyday routine guide</p>
             <h2 id="home-routine" className="text-2xl sm:text-[2.25rem] font-extrabold tracking-tight text-ink leading-tight">
-              A routine made just <br className="hidden sm:inline" />
-              for your skin
+              A simple routine for <br className="hidden sm:inline" />
+              morning and evening
             </h2>
             <p className="max-w-lg text-sm sm:text-[0.9375rem] text-muted leading-relaxed">
-              Based on your skin analysis, we create a personalized routine that targets your unique concerns and helps you achieve your skincare goals.
+              General guidance for the order of your products. Tell us about your skin to see products matched to your own answers.
             </p>
           </div>
 
@@ -183,20 +182,12 @@ export function HomeRoutine() {
             ))}
           </div>
 
-          {/* Your Skin Profile */}
-          <div className="flex flex-col gap-2.5 pt-2">
-            <p className="text-xs sm:text-sm font-bold text-ink">Your Skin Profile</p>
-            <div className="flex flex-wrap gap-2">
-              {PROFILE.map((chip) => (
-                <span
-                  key={chip}
-                  className="inline-flex items-center rounded-full bg-[#EDE9FE] px-3.5 py-1.5 text-xs font-semibold text-[#6440FE]"
-                >
-                  {chip}
-                </span>
-              ))}
-            </div>
-          </div>
+          <Link
+            href={SKIN_PROFILE_PATH}
+            className="inline-flex min-h-11 w-fit items-center rounded-full bg-[#6440FE] px-5 py-2.5 text-sm font-bold text-white transition-opacity hover:opacity-90"
+          >
+            Build your skin profile
+          </Link>
         </div>
 
         {/* Cursive handwritten calligraphic text matching Image 1 */}

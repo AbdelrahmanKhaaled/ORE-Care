@@ -1,6 +1,9 @@
 import { AppError } from '../../common/errors/AppError.js';
-import { generateUuidV7 } from '../../common/utils/uuid.js';
-import type { SkinProfileRecord, SkinProfileRepository } from './skin-profile.repository.js';
+import { canonicalLabels } from '../../common/utils/skin-taxonomy.js';
+import { EMPTY_ANSWERS, legacyAgeRange, legacyProductPreference, toSnapshot, type AnswersSnapshot } from './skin-answers.js';
+import { eraseBehaviourUnlessAdult } from './activity-permission.js';
+import { eraseRoutines, lockCustomer } from './skin-data-erasure.js';
+import type { LegacySkinProfileRecord, SkinProfileRepository } from './skin-profile.repository.js';
 import type {
   BeautyGoalOption,
   CreateSkinProfileInput,
@@ -44,7 +47,7 @@ export class SkinProfileService {
   // ---------------------------------------------------------------------------
 
   async getProfile(userId: string): Promise<SkinProfileResponse> {
-    const profile = await this.skinProfileRepository.getSkinProfileByUserId(userId);
+    const profile = await this.skinProfileRepository.getLegacySkinProfile(userId);
     return profile ? this.toProfileResponse(profile) : { ...EMPTY_PROFILE };
   }
 
@@ -52,85 +55,74 @@ export class SkinProfileService {
    * Creates the user's skin profile; a user can have only one.
    */
   async createProfile(userId: string, input: CreateSkinProfileInput): Promise<SkinProfileResponse> {
-    const existing = await this.skinProfileRepository.getSkinProfileByUserId(userId);
-    if (existing) {
-      throw AppError.conflict('Skin profile already exists. Use PATCH /skin-profile to update it.');
-    }
+    const alreadyExists = () => AppError.conflict('Skin profile already exists. Use PATCH /skin-profile to update it.');
+    if (await this.skinProfileRepository.getLegacySkinProfile(userId)) throw alreadyExists();
 
     await this.assertReferencesExist(input);
-
-    try {
-      await this.skinProfileRepository.runInTransaction(async (tx) => {
-        const response = await this.skinProfileRepository.createQuestionnaireResponse(
-          { id: generateUuidV7(), userId, ...input },
-          tx,
-        );
-        await this.skinProfileRepository.createSkinProfile(
-          { id: generateUuidV7(), userId, currentResponseId: response.id },
-          tx,
-        );
-      });
-    } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        throw AppError.conflict('Skin profile already exists. Use PATCH /skin-profile to update it.');
-      }
-      throw error;
-    }
-
-    return this.getProfile(userId);
-  }
-
-  /**
-   * Updates the user's skin profile. Provided selections replace the previous ones;
-   * omitted fields keep their current values. Each update is stored as a new
-   * questionnaire response so earlier answers (and analyses linked to them) stay intact.
-   */
-  async updateProfile(userId: string, input: UpdateSkinProfileInput): Promise<SkinProfileResponse> {
-    const existing = await this.skinProfileRepository.getSkinProfileByUserId(userId);
-    if (!existing) {
-      throw AppError.notFound('Skin profile not found. Use POST /skin-profile to create it.');
-    }
-
-    await this.assertReferencesExist(input);
-
-    const current = existing.currentResponse;
-    const merged: CreateSkinProfileInput = {
-      skinTypeId: input.skinTypeId ?? current.skinTypeId,
-      ageRange: input.ageRange ?? current.ageRange,
-      productPreference: input.productPreference ?? current.productPreference,
-      concernIds: input.concernIds ?? current.concerns.map((c) => c.skinConcern.id),
-      beautyGoalIds: input.beautyGoalIds ?? current.goals.map((g) => g.beautyGoal.id),
-    };
 
     await this.skinProfileRepository.runInTransaction(async (tx) => {
-      const response = await this.skinProfileRepository.createQuestionnaireResponse(
-        { id: generateUuidV7(), userId, ...merged },
-        tx,
-      );
-      await this.skinProfileRepository.updateSkinProfile(userId, { currentResponseId: response.id }, tx);
+      await lockCustomer(tx, userId);
+      if (await this.skinProfileRepository.getSkinProfileByUserId(userId, tx)) throw alreadyExists();
+      await this.skinProfileRepository.saveAnswers(userId, { ...EMPTY_ANSWERS, ...input }, false, tx);
     });
 
     return this.getProfile(userId);
   }
 
   /**
-   * Deletes the user's skin profile so they can start over; afterwards GET returns the empty state.
+   * Updates the user's skin profile. Provided selections replace the previous ones; omitted fields and every answer this
+   * endpoint does not know (allergies, preferences, ...) keep their current values. The answers are merged while the
+   * customer is locked, so two updates at the same time cannot undo each other.
+   */
+  async updateProfile(userId: string, input: UpdateSkinProfileInput): Promise<SkinProfileResponse> {
+    const notFound = () => AppError.notFound('Skin profile not found. Use POST /skin-profile to create it.');
+    if (!(await this.skinProfileRepository.getLegacySkinProfile(userId))) throw notFound();
+
+    await this.assertReferencesExist(input);
+
+    await this.skinProfileRepository.runInTransaction(async (tx) => {
+      await lockCustomer(tx, userId);
+      const existing = await this.skinProfileRepository.getSkinProfileByUserId(userId, tx);
+      if (!existing) throw notFound();
+      const current = toSnapshot(existing.currentResponse);
+      const merged: AnswersSnapshot = {
+        ...current,
+        skinTypeId: input.skinTypeId ?? current.skinTypeId,
+        skinTypeUnknown: input.skinTypeId ? false : current.skinTypeUnknown,
+        ageRange: input.ageRange ?? current.ageRange,
+        productPreference: input.productPreference ?? current.productPreference,
+        concernIds: input.concernIds ?? current.concernIds,
+        noSpecificConcerns: input.concernIds?.length ? false : current.noSpecificConcerns,
+        beautyGoalIds: input.beautyGoalIds ?? current.beautyGoalIds,
+      };
+      await this.skinProfileRepository.saveAnswers(userId, merged, true, tx);
+      await eraseBehaviourUnlessAdult(tx, userId);
+    });
+
+    return this.getProfile(userId);
+  }
+
+  /**
+   * Deletes the user's skin profile so they can start over; afterwards GET returns the empty state. Past analyses stay;
+   * `DELETE /skin-profile/data` removes those too.
    */
   async deleteProfile(userId: string): Promise<{ message: string }> {
-    const existing = await this.skinProfileRepository.getSkinProfileByUserId(userId);
-    if (!existing) {
-      throw AppError.notFound('Skin profile not found');
-    }
-
-    await this.skinProfileRepository.runInTransaction((tx) => this.skinProfileRepository.deleteSkinProfile(userId, tx));
+    await this.skinProfileRepository.runInTransaction(async (tx) => {
+      await lockCustomer(tx, userId);
+      if (!(await this.skinProfileRepository.getSkinProfileByUserId(userId, tx))) throw AppError.notFound('Skin profile not found');
+      // A routine is chosen from the profile, so it cannot outlive it.
+      await eraseRoutines(tx, userId);
+      await this.skinProfileRepository.deleteSkinProfile(userId, tx);
+      await eraseBehaviourUnlessAdult(tx, userId);
+    });
     return { message: 'Skin profile deleted successfully' };
   }
 
   /**
-   * Verifies that every referenced skin type, concern and goal exists and is active.
+   * Also used by the questionnaire. Verifies that every referenced skin type, concern and goal exists and is active.
    * Only the fields present in the input are checked.
    */
-  private async assertReferencesExist(input: UpdateSkinProfileInput): Promise<void> {
+  async assertReferencesExist(input: UpdateSkinProfileInput): Promise<void> {
     if (input.skinTypeId !== undefined) {
       const skinType = await this.skinProfileRepository.findActiveSkinType(input.skinTypeId);
       if (!skinType) {
@@ -157,7 +149,7 @@ export class SkinProfileService {
     }
   }
 
-  private toProfileResponse(profile: SkinProfileRecord): SkinProfileResponse {
+  private toProfileResponse(profile: LegacySkinProfileRecord): SkinProfileResponse {
     const response = profile.currentResponse;
     const bySortOrder = <T extends { sortOrder: number; name: string }>(a: T, b: T) =>
       a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
@@ -165,8 +157,8 @@ export class SkinProfileService {
     return {
       exists: true,
       skinType: response.skinType,
-      concerns: response.concerns
-        .map((c) => c.skinConcern)
+      // Answers are stored as submitted; merged concerns are shown as the canonical option they belong to.
+      concerns: canonicalLabels(response.concerns.map((c) => c.skinConcern))
         .sort(bySortOrder)
         .map(({ sortOrder: _sortOrder, ...concern }) => concern),
       goals: response.goals
@@ -174,21 +166,12 @@ export class SkinProfileService {
         .sort(bySortOrder)
         .map(({ sortOrder: _sortOrder, ...goal }) => goal),
       questionnaire: {
-        ageRange: response.ageRange,
-        productPreference: response.productPreference,
+        ageRange: legacyAgeRange(response.ageRange),
+        productPreference: legacyProductPreference(response.productPreference),
         submittedAt: response.submittedAt,
       },
       createdAt: profile.createdAt,
       updatedAt: profile.updatedAt,
     };
   }
-}
-
-function isUniqueConstraintError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code: unknown }).code === 'P2002'
-  );
 }

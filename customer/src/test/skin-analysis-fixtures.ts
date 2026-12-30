@@ -1,7 +1,8 @@
-import type { Recommendation, RecommendationsPage, SkinAnalysis, SkinAnalysisPage, SkinAnalysisSummary } from "@/types/skin-analysis";
+import type { Recommendation, RecommendationsPage, SkinAnalysis, SkinAnalysisPage, SkinAnalysisSummary, SkinAssessment } from "@/types/skin-analysis";
 
-/** Shaped like a completed `POST /skin-analysis` answer from the backend's analyzer. */
-export function completedAnalysis(overrides: Partial<SkinAnalysis> = {}): SkinAnalysis {
+/** Shaped like `POST /skin-analysis`, including the fields kept for older apps. */
+export function completedAnalysis(overrides: Partial<SkinAnalysis> = {}, assessment: Partial<SkinAssessment> = {}): SkinAnalysis {
+  const legacyFields = { skinType: { id: "st-oily", code: "OILY", name: "Oily" }, concerns: [], confidenceScore: null, metrics: [], headlineGoal: null, summary: "Based on your answers: oily.", recommendations: [] };
   return {
     id: "an-1",
     imageUrl: null,
@@ -10,19 +11,22 @@ export function completedAnalysis(overrides: Partial<SkinAnalysis> = {}): SkinAn
     startedAt: "2026-10-02T09:00:00.000Z",
     completedAt: "2026-10-02T09:00:01.000Z",
     result: {
-      skinType: { id: "st-oily", code: "OILY", name: "Oily Skin" },
-      concerns: [{ id: "sc-acne", code: "ACNE", name: "Acne & Blemishes" }],
-      confidenceScore: 0.86,
-      metrics: [
-        { metric: "HYDRATION", score: 52 },
-        { metric: "BRIGHTNESS", score: 71 },
-        { metric: "PORES", score: 64 },
-        { metric: "SENSITIVITY", score: 80 },
-        { metric: "TEXTURE", score: 90 },
-      ],
-      headlineGoal: "Boost hydration",
-      summary: "Your skin appears oily skin with signs of acne & blemishes.",
-      recommendations: [],
+      ...legacyFields,
+      assessment: {
+        method: "QUESTIONNAIRE",
+        provenance: "QUESTIONNAIRE",
+        questionnaireVersion: 1,
+        completion: { status: "COMPLETE", missing: [] },
+        carePath: "STANDARD",
+        skinType: { status: "SELECTED", value: { id: "st-oily", code: "OILY", nameEn: "Oily", nameAr: "دهنية" } },
+        sensitivity: { status: "UNKNOWN", value: null },
+        concerns: { status: "SELECTED", values: [{ id: "sc-acne", code: "ACNE", nameEn: "Acne", nameAr: "حب الشباب" }] },
+        goals: { status: "NOT_ANSWERED", values: [] },
+        allergies: { status: "SELECTED", ingredients: [{ id: "in-1", nameEn: "Lanolin", nameAr: "لانولين" }], hasUnlisted: true },
+        preferences: { currentRoutine: "BASIC", routineComplexity: null, textures: null, fragrance: null, productPreference: null },
+        notices: [{ code: "NOT_MEDICAL", textEn: "This is general information, not medical advice.", textAr: "هذه معلومات عامة وليست نصيحة طبية." }],
+        ...assessment,
+      },
     },
     ...overrides,
   };
@@ -66,13 +70,13 @@ export const recommendation: Recommendation = {
     ratingCount: 9,
   },
   score: 92,
-  reasons: ["Matches your oily skin skin detected by skin analysis", "Targets acne & blemishes concern"],
+  reasons: ["Matches oily skin"],
 };
 
 export function recommendationsPage(items: Recommendation[] = [recommendation]): RecommendationsPage {
   return {
     items,
-    basedOn: { skinProfile: true, skinAnalysis: true },
+    basedOn: { skinProfile: true, skinAnalysis: false },
     pagination: { page: 1, limit: 8, total: items.length, totalPages: items.length > 0 ? 1 : 0 },
   };
 }

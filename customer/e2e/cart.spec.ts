@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { API_URL, displayName, inStockProducts, type CatalogProduct } from "./support/catalog";
+import { signIn } from "./support/session";
 
 /**
  * Runs against the real backend (seeded password Customer@123456) and the catalog synced from INBUCO.
  * Cart lines are per product (no variants); the spec uses two in-stock products from the live catalog.
  */
-const CUSTOMER_PASSWORD = "Customer@123456";
 
 // The tests share one customer's cart per project, so they run in order.
 test.describe.configure({ mode: "serial" });
@@ -14,13 +14,6 @@ test.describe.configure({ mode: "serial" });
 function cartCustomerPhone(projectName: string) {
   // Separate from the auth and product specs' customers so parallel runs never share a cart.
   return projectName === "mobile" ? "01000000016" : "01000000015";
-}
-
-async function signIn(page: Page, phone: string, next = "") {
-  await page.goto(`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`);
-  await page.getByLabel("Mobile number").fill(phone);
-  await page.getByLabel("Password", { exact: true }).fill(CUSTOMER_PASSWORD);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
 /** Calls the cart API with the signed-in customer's token, exactly as the app does. */
@@ -109,8 +102,6 @@ test.describe("cart", () => {
 
     await page.getByRole("region", { name: "Order summary" }).getByRole("button", { name: "Proceed to checkout" }).click();
     await expect(page).toHaveURL(/\/checkout$/);
-    // Let the session restore finish: it rotates the refresh cookie, and aborting it mid-flight drops the session.
-    await page.waitForLoadState("networkidle");
 
     await page.goto("/cart");
     await expect(line(page, first)).toBeVisible();

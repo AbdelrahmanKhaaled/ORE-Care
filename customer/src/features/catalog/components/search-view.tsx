@@ -3,7 +3,7 @@
 import { Sparkles } from "lucide-react";
 
 import { ButtonLink } from "@/components/ui/button";
-import { AI_ANALYSIS_HREF } from "@/config/navigation";
+import { SKIN_QUIZ_HREF } from "@/config/navigation";
 import { PageIntro } from "@/features/catalog/components/page-intro";
 import { ProductBrowser } from "@/features/catalog/components/product-browser";
 import { useBrands, useCategories } from "@/features/catalog/hooks/use-catalog";
@@ -61,12 +61,12 @@ export function SearchView() {
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-brand-50/80 p-3 text-xs">
               <span className="font-semibold text-brand-800">Not sure what your skin needs?</span>
               <ButtonLink
-                href={AI_ANALYSIS_HREF}
+                href={SKIN_QUIZ_HREF}
                 size="sm"
                 variant="outline"
                 className="rounded-full bg-white text-xs font-bold text-brand-700 shadow-xs hover:bg-white"
               >
-                AI Skin Scan
+                Skin Profile
               </ButtonLink>
             </div>
           </div>
